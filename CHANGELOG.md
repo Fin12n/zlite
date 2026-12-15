@@ -5,6 +5,19 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.1.9-beta] - 2026-12-15
+
+> **Bản thử nghiệm (Pre-release / Beta):** Phát hành cho người dùng bật kênh cập nhật Beta để trải nghiệm sớm giao diện Cài đặt mới, bộ chọn Nhãn dán/Emoji nổi và sửa bố cục khung chat. Bản này **không tự động nhắc cập nhật** cho người dùng bản ổn định (`0.1.8`).
+
+### Điểm nhấn giao diện & trải nghiệm (UI / UX)
+
+- **Làm mới giao diện Cài đặt** (`src/gui/modals.rs`, `src/gui/app_lock_ui.rs`, `src/gui/theme.rs`): Bố cục nhóm thẻ (grouped cards) đồng nhất Dark/Light Mode, thanh kéo tùy chỉnh gọn gàng (`settings_slider_row`), công tắc gạt & đường phân tách rõ ràng, cùng tối ưu bố cục Khóa PIN 4 số trong Cài đặt.
+- **Bộ chọn Nhãn dán & Emoji nổi theo phong cách Zalo PC** (`src/gui/stickers.rs`, `src/gui.rs`, `src/gui/workspace.rs`): Chuyển từ ngăn kéo cố định sang popover nổi (`egui::Area`) với thanh đầu 1 hàng (`Sticker` / `Emoji` / `Kho`), tìm kiếm nhãn dán tích hợp, lưới 4/6 cột giữ tỉ lệ khung hình có chế độ mở rộng, tab Emoji Twemoji theo danh mục, thanh dock thumbnail bộ nhãn dán có nút `<`/`>`/`+`, và thanh gợi ý sticker theo ngữ cảnh (`Gợi ý`) tinh gọn.
+
+### Sửa lỗi
+
+- **Sửa triệt để lỗi cắt mép phải & sát mép dưới khung nhập liệu** (`src/gui/workspace.rs`): Cách ly vùng cuộn tin nhắn (`chat_scroll_host`) để tin nhắn rộng không làm phình `ui.available_width()` của `CentralPanel`, chuẩn hóa ngân sách bề rộng (`compute_composer_layout`) & chiều cao cơ sở (`COMPOSER_BASE_HEIGHT = 118.0`), cho phép thanh công cụ Row 1 tự xuống dòng trên cửa sổ hẹp (`horizontal_wrapped`) và bổ sung unit test hồi quy (`composer_layout_tests`, `sticker_popover_layout_tests`).
+
 ## [0.1.8] - 2026-12-15
 
 ### Điểm nổi bật & Tính năng mới

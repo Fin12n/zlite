@@ -2717,6 +2717,10 @@ pub struct ZaloGuiApp {
     // Sticker picker & image cache state
     sticker_picker_open: bool,
     sticker_tab: StickerTab,
+    sticker_picker_expanded: bool,
+    sticker_emoji_category: usize,
+    sticker_dock_scroll_delta: f32,
+    sticker_picker_last_rect: Option<Rect>,
     sticker_textures: HashMap<String, TextureHandle>,
     texture_lru: crate::media_resources::ResourceLru,
     last_frame_textures: HashSet<String>,
@@ -3226,6 +3230,10 @@ impl ZaloGuiApp {
             vanish_picker_open: false,
             sticker_picker_open: false,
             sticker_tab: StickerTab::Popular,
+            sticker_picker_expanded: false,
+            sticker_emoji_category: 0,
+            sticker_dock_scroll_delta: 0.0,
+            sticker_picker_last_rect: None,
             sticker_textures: HashMap::new(),
             texture_lru: crate::media_resources::ResourceLru::new(24 * 1024 * 1024),
             last_frame_textures: HashSet::new(),
@@ -4741,6 +4749,7 @@ impl ZaloGuiApp {
         self.remind_pick_msg = None;
         self.vanish_picker_open = false;
         self.sticker_picker_open = false;
+        self.sticker_picker_last_rect = None;
         self.in_chat_search_open = false;
         self.unlocked_hidden_threads.clear();
         self.hidden_pin_modal = None;

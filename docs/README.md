@@ -15,7 +15,7 @@
 
 | Tài liệu | Nội dung |
 | :--- | :--- |
-| [Ghi chú v0.1.7](../CHANGELOG.md#017---2026-12-12) | Pure-Rust Sync V2 (`#274`), macOS `Cmd+V` (`#273`), mute/download (`#269`, `#275`), `session_vault`, RAM ~97 MB & cô lập đa tài khoản |
+| [Ghi chú v0.1.8](../CHANGELOG.md#018---2026-12-15) | OpenH264 Video Call & RTCP/TWCC/NACK, In ảnh trực tiếp (`#277`), chuẩn mã nhóm (`#296`), Sync V2 (`#295`, `#264`) & sửa UI (`#270`, `#283`, `#292`) |
 | [**Bắt đầu nhanh (Người dùng phổ thông)**](BAT_DAU_NHANH.md) | **Hướng dẫn dễ hiểu từng bước cài đặt, quét QR, đồng bộ & dùng hằng ngày (không cần biết kỹ thuật)** |
 | [0. Tính năng & giới hạn](TINH_NANG.md) | Trạng thái hoạt động thực tế của từng tính năng kèm Issue theo dõi |
 | [0b. Đã biết](DA_BIET.md) | Danh sách lỗi đã biết *(tự sinh từ GitHub Issues — không sửa tay)* |

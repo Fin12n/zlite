@@ -5432,12 +5432,28 @@ fn extract_meta_attr(tag: &str, attr_name: &str) -> Option<String> {
 
 /// Scrape OpenGraph / Twitter Card / HTML `<meta>` tags directly from a webpage URL.
 pub async fn scrape_opengraph_metadata(url: &str, proxy_url: Option<&str>) -> Option<LinkMetadata> {
-    let client = crate::session::proxied_client_builder(proxy_url)
-        .ok()?
-        .timeout(std::time::Duration::from_millis(3800))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .build()
-        .ok()?;
+    static OG_CLIENT: std::sync::OnceLock<Option<reqwest::Client>> = std::sync::OnceLock::new();
+    let owned_client;
+    let client = if proxy_url.is_none() {
+        OG_CLIENT
+            .get_or_init(|| {
+                crate::session::proxied_client_builder(None)
+                    .ok()?
+                    .timeout(std::time::Duration::from_millis(3800))
+                    .redirect(reqwest::redirect::Policy::limited(5))
+                    .build()
+                    .ok()
+            })
+            .as_ref()?
+    } else {
+        owned_client = crate::session::proxied_client_builder(proxy_url)
+            .ok()?
+            .timeout(std::time::Duration::from_millis(3800))
+            .redirect(reqwest::redirect::Policy::limited(5))
+            .build()
+            .ok()?;
+        &owned_client
+    };
     let resp = client
         .get(url)
         .header(

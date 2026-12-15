@@ -5848,6 +5848,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                                 threads: vec![t],
                                                                 account_uin: uin.clone(),
                                                                 epoch: poll_epoch,
+                                                                user_initiated: current_req
+                                                                    .user_initiated,
                                                                 window_edge_ts,
                                                             },
                                                         );

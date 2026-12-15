@@ -893,6 +893,8 @@ pub enum GuiEvent {
         threads: Vec<Thread>,
         account_uin: String,
         epoch: u64,
+        /// From a "Tải thêm" click: draw the rows it adds above the open chat's window.
+        user_initiated: bool,
         /// Trim the thread below this (`history_sync::history_window_edge`); `None` keeps all.
         window_edge_ts: Option<i64>,
     },
@@ -5200,6 +5202,13 @@ impl ZaloGuiApp {
             let startup_summaries = matches!(&event, GuiEvent::StartupThreadsLoaded { .. });
             let live_delivery = matches!(&event, GuiEvent::LiveThreadsUpdated { .. });
             let is_history_delivery = matches!(&event, GuiEvent::HistoryThreadsLoaded { .. });
+            let history_user_initiated = matches!(
+                &event,
+                GuiEvent::HistoryThreadsLoaded {
+                    user_initiated: true,
+                    ..
+                }
+            );
             let history_window_edge = match &event {
                 GuiEvent::HistoryThreadsLoaded { window_edge_ts, .. } => *window_edge_ts,
                 _ => None,
@@ -5270,6 +5279,7 @@ impl ZaloGuiApp {
                     threads,
                     account_uin,
                     epoch,
+                    user_initiated,
                     window_edge_ts,
                 } => {
                     if !event_matches_active
@@ -5283,6 +5293,7 @@ impl ZaloGuiApp {
                         threads,
                         account_uin,
                         epoch,
+                        user_initiated,
                         window_edge_ts,
                     }
                 }
@@ -5889,7 +5900,14 @@ impl ZaloGuiApp {
                                         }
                                     }
                                     if existing.id == self.chat_render_window.0 {
-                                        self.chat_render_window.1 += added;
+                                        self.chat_render_window.1 =
+                                            crate::message_navigation::render_limit_after_merge(
+                                                &existing.messages,
+                                                (!was_empty).then_some(old_max_ts),
+                                                self.chat_render_window.1,
+                                                added,
+                                                history_user_initiated,
+                                            );
                                     }
                                 }
                             } else if let Some(existing) = self.threads.iter_mut().find(|t| {

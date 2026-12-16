@@ -674,6 +674,27 @@ pub fn image_viewer_fetch_exhausted(
     has_any && thumb_done && hd_done
 }
 
+/// Zoom change per wheel notch in the image viewer, the same step as the toolbar buttons.
+pub const IMAGE_VIEWER_WHEEL_ZOOM_STEP: f32 = 0.25;
+
+/// Applies one frame of wheel input to the image viewer zoom.
+///
+/// `scroll_y` is the raw wheel delta in points and `notch` the points one wheel notch
+/// produces (`line_scroll_speed`). Each full notch moves the zoom by
+/// [`IMAGE_VIEWER_WHEEL_ZOOM_STEP`] within 25%..800%; partial trackpad deltas are carried in
+/// the returned accumulator until they add up to a notch (resetting at the clamp bounds).
+pub fn image_viewer_wheel_zoom(zoom: f32, accum: f32, scroll_y: f32, notch: f32) -> (f32, f32) {
+    let total = accum + scroll_y / notch.max(1.0);
+    let steps = total.trunc();
+    let new_zoom = (zoom + steps * IMAGE_VIEWER_WHEEL_ZOOM_STEP).clamp(0.25, 8.0);
+    let next_accum = if (new_zoom <= 0.25 && total < 0.0) || (new_zoom >= 8.0 && total > 0.0) {
+        0.0
+    } else {
+        total - steps
+    };
+    (new_zoom, next_accum)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PhoneSyncUiAction {
     None,
@@ -12564,18 +12585,15 @@ impl ZaloGuiApp {
             (340.0_f32.min(max_stage_w), 220.0_f32.min(max_stage_h), None)
         };
 
-        // Mouse-wheel zoom (zooms smoothly around cursor without clamping disp_w/disp_h to max_stage)
-        let scroll_y = ctx.input(|i| {
-            if i.raw_scroll_delta.y.abs() > 0.1 {
-                i.raw_scroll_delta.y
-            } else {
-                i.smooth_scroll_delta.y
-            }
-        });
-        if scroll_y.abs() > 0.1 {
+        // Mouse-wheel zoom around cursor using raw_scroll_delta only (smooth_scroll_delta replays one notch over multiple frames).
+        let scroll_y = ctx.input(|i| i.raw_scroll_delta.y);
+        let notch = ctx.options(|o| o.line_scroll_speed);
+        let accum_id = Id::new("image_viewer_wheel_zoom_accum");
+        let accum = ctx.data(|d| d.get_temp::<f32>(accum_id).unwrap_or(0.0));
+        let (new_zoom, accum) = image_viewer_wheel_zoom(viewer.zoom, accum, scroll_y, notch);
+        ctx.data_mut(|d| d.insert_temp(accum_id, accum));
+        if new_zoom != viewer.zoom {
             let old_zoom = viewer.zoom;
-            let factor = if scroll_y > 0.0 { 1.15 } else { 1.0 / 1.15 };
-            let new_zoom = (old_zoom * factor).clamp(0.25, 8.0);
             if let Some(ptr) = ctx.input(|i| i.pointer.hover_pos()) {
                 if stage_area_rect.contains(ptr) {
                     let rel = ptr - (stage_area_rect.center() + viewer.pan);

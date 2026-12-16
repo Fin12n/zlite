@@ -5,6 +5,27 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.1.9-beta.2] - 2026-12-16
+
+> **Bản thử nghiệm (Pre-release / Beta 2):** Bổ sung tính năng tin nhắn thoại native hoàn chỉnh (`#285`), khắc phục loạt lỗi Windows (`#301`–`#304`), sửa cuộn zoom ảnh (`#282`) và tiếp nối giao diện Cài đặt / Nhãn dán nổi từ `v0.1.9-beta`. Bản này **không tự động nhắc cập nhật** cho người dùng kênh ổn định (`0.1.8`).
+
+### Tính năng mới & Cải tiến
+
+- **Tin nhắn thoại (Voice) native hoàn chỉnh (`#285`):** Hỗ trợ ghi âm kèm thanh mức âm thanh trực tiếp, gửi tin nhắn thoại ngay trong khung chat, phát lại có thanh tiến độ + chọn tốc độ (`1x` / `1.5x` / `2x`), đồng thời phân loại và phục hồi chính xác tin nhắn thoại đến từ Zalo chính thức (`f2-voice-aac-dl`, không còn hiển thị nhầm `"Video"` kèm đường dẫn thô).
+- **Zoom trình xem ảnh chuẩn `±25%` mỗi nấc cuộn (`#282`):** Đọc thuần `raw_scroll_delta.y` kèm bộ tích lũy mượt cho trackpad (reset phần dư khi chạm biên `25%`–`800%`), khớp chính xác với nút `+/-` trên thanh công cụ.
+- **Ghi danh cộng đồng (`124+` thành viên):** Cập nhật Bảng vàng Contributors ([contributors.html](https://ctdozlite.ctdo.net/contributors.html)) và README đa ngôn ngữ.
+
+### Sửa lỗi
+
+- **Thông báo góc khi thu xuống khay hệ thống Windows (`#301`):** Giữ nguyên tên người gửi, nội dung tin nhắn và ảnh đại diện trên popup thông báo góc khi cửa sổ chính thu gọn về system tray (vẫn tuân thủ chế độ ẩn nội dung khi khóa ứng dụng).
+- **Trạng thái mic người gọi trong cuộc gọi (`#302`):** Khắc phục lỗi hiển thị ngược giữa trạng thái bật và tắt mic của đối phương.
+- **Khử nháy khung đen / viền trắng trên Windows 11 (`#303`):** Chặn `WM_ERASEBKGND` / `WM_NCACTIVATE` trong `win32_frameless` và đồng bộ `clear_color` theo giao diện hiện tại.
+- **Đồng bộ trạng thái đã đọc theo thời gian thực (`#304`):** Xử lý đúng sự kiện `502`/`522`/`504`/`524` và payload `seenv2` để tự động xóa chấm chưa đọc ngay khi người dùng đọc tin trên Zalo chính thức.
+
+### Cảm ơn đóng góp
+
+Cảm ơn [@teexiii](https://github.com/teexiii) ([PR #282](https://github.com/ctdoteam1110/ctdozlite/pull/282)) cùng cộng đồng báo lỗi & kiểm thử cho các issue `#285`, `#301`, `#302`, `#303`, `#304`.
+
 ## [0.1.9-beta] - 2026-12-15
 
 > **Bản thử nghiệm (Pre-release / Beta):** Phát hành cho người dùng bật kênh cập nhật Beta để trải nghiệm sớm giao diện Cài đặt mới, bộ chọn Nhãn dán/Emoji nổi và sửa bố cục khung chat. Bản này **không tự động nhắc cập nhật** cho người dùng bản ổn định (`0.1.8`).

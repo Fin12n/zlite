@@ -23,9 +23,9 @@ Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối 
 
 ---
 
-## Có gì mới trong v0.1.8 & bản thử nghiệm v0.1.9-beta
+## Có gì mới trong v0.1.8 & bản thử nghiệm v0.1.9-beta.2
 
-- **Thử nghiệm ([`v0.1.9-beta` Pre-release](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.9-beta)):** Làm mới giao diện **Cài đặt** theo nhóm thẻ đồng nhất Dark/Light Mode, thiết kế lại bộ chọn **Nhãn dán & Emoji** dạng popover nổi theo phong cách Zalo PC (lưới 4/6 cột mở rộng, tìm kiếm tích hợp, thanh dock bộ nhãn dán, tab Emoji Twemoji và gợi ý ngữ cảnh tinh gọn), đồng thời sửa triệt để lỗi cắt mép phải / sát mép dưới khung nhập chat. Xem [Changelog v0.1.9-beta](CHANGELOG.md#019-beta---2026-12-15).
+- **Thử nghiệm ([`v0.1.9-beta.2` Pre-release](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.9-beta.2)):** Hoàn thiện tính năng **tin nhắn thoại (Voice) native** (`#285` — ghi âm, gửi, thanh tiến độ/tốc độ phát và nhận diện đúng tin thoại đến), khắc phục 4 lỗi nóng trên Windows (`#301` popup khay hệ thống giữ đủ tên/nội dung/avatar, `#302` trạng thái mic người gọi, `#303` khử nháy khung đen Windows 11, `#304` đồng bộ trạng thái đã đọc theo thời gian thực), sửa zoom xem ảnh `±25%` mỗi nấc cuộn (`#282`), tiếp nối giao diện **Cài đặt** & bộ chọn **Nhãn dán & Emoji** nổi từ `v0.1.9-beta`. Xem [Changelog v0.1.9-beta.2](CHANGELOG.md#019-beta2---2026-12-16).
 - **Ổn định ([`v0.1.8`](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.8) — mới nhất cho mọi người dùng):**
   - **Nâng cấp toàn diện gọi thoại & gọi video (Call / Video Call):** Giải mã video nhận & PIP bằng OpenH264 native (hỗ trợ dọc tới 1080p), tối ưu truyền webcam `640×480 @ 24fps` độ trễ thấp giữ nguyên thứ tự P-frame FIFO, sửa trễ âm thanh và bổ sung đầy đủ RTCP `SR+SDES`, TWCC feedback, Audio/Video NACK retransmission, Opus FEC cùng bảo mật log ở Production Mode.
   - **In ảnh trực tiếp ngay trong ứng dụng (`#277`):** Cửa sổ in ảnh native chuyên dụng với xem trước trực tiếp (WYSIWYG), xoay/lật, 8 khổ giấy, lưới `1`–`9` ảnh, chế độ Tài liệu, lưu PNG và in trực tiếp qua Win32 GDI / CUPS `lp`.

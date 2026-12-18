@@ -103,3 +103,4 @@ pub mod startup_diagnostics;
 
 /// Clipboard DIB/PNG encoding & checked decoding across platforms.
 pub mod clipboard_dib;
+mod native_video_session;

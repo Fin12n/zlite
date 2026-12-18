@@ -1402,6 +1402,19 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// Returns `true` when `name` is a real displayable sender name rather than empty,
+/// `"0"`, numeric UIDs, generic placeholders (`"Hội thoại ..."`, `"Người dùng ..."`),
+/// or unresolved 20-40 char base32 `globalNoisedId` strings.
+pub fn is_displayable_sender_name(name: &str) -> bool {
+    let t = name.trim();
+    !t.is_empty()
+        && t != "0"
+        && !t.starts_with("Hội thoại ")
+        && !t.starts_with("Người dùng ")
+        && !t.bytes().all(|b| b.is_ascii_digit())
+        && !crate::sync_proto::is_opaque_global_sender_id(t)
+}
+
 /// Names tagged in `msg`, taken from `mentions` (live) or `meta/mentionsList` (history).
 /// `pos`/`len` are UTF-16 offsets into the text, as produced by the Zalo web client.
 /// `None` when the message carries no mention data.
@@ -1416,7 +1429,7 @@ fn mention_names(msg: &ChatMessage, text: &str) -> Option<Vec<String>> {
             .reply_to_sender
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty() && *s != "0" && !s.chars().all(|c| c.is_ascii_digit()))
+            .filter(|s| is_displayable_sender_name(s))
         {
             if text.contains(&format!("@{rs}")) {
                 return Some(vec![rs.to_string()]);
@@ -2674,10 +2687,13 @@ pub(super) fn render_message_body(
                                     text_col.linear_multiply(0.4),
                                 );
                                 ui.add_space(4.0);
-                                ui.label(
-                                    RichText::new("Ảnh đã hết hạn trên Zalo")
-                                        .size(12.5)
-                                        .color(text_col.linear_multiply(0.6)),
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new("Ảnh đã hết hạn trên Zalo")
+                                            .size(12.5)
+                                            .color(text_col.linear_multiply(0.6)),
+                                    )
+                                    .wrap(),
                                 );
                             });
                         });
@@ -3499,6 +3515,60 @@ fn render_oa_divider(ui: &mut egui::Ui, width: f32, pal: &ThemePalette) {
         .rect_filled(rect, Rounding::ZERO, pal.border);
 }
 
+/// Render an incoming OA rich-card chat bubble inside an active `egui::Ui` row
+/// using the exact production width clamping and bubble frame geometry. Used by `tests/oa_ui_regressions.rs`.
+pub fn render_oa_card_for_test(
+    ui: &mut eframe::egui::Ui,
+    msg: &ChatMessage,
+    card: &crate::chat::OaRichCard,
+    is_dark: bool,
+) -> Rect {
+    let pal = if is_dark {
+        ThemePalette::dark()
+    } else {
+        ThemePalette::light()
+    };
+    let raw_avail_w = (ui.available_width() - 8.0).max(0.0);
+    let avail_w = raw_avail_w.max(140.0_f32.min(raw_avail_w));
+    let max_bubble_width = (avail_w * 0.72).clamp(140.0_f32.min(avail_w), 520.0).min(avail_w);
+    let max_text_width = (max_bubble_width - 24.0).max(0.0);
+    let card_width = compute_oa_card_width(
+        max_text_width,
+        oa_card_has_banner(card),
+        !card.items.is_empty(),
+    );
+    let max_inner_w = (ui.available_width() - 24.0 - 16.0).max(0.0);
+    let content_width = card_width.min(max_inner_w);
+    let stickers = HashMap::new();
+    let mut loading = HashSet::new();
+    let failed = HashMap::new();
+    let row = ui.horizontal_top(|ui| {
+        let (_av_rect, _) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), Sense::hover());
+        let fr = egui::Frame::none()
+            .fill(pal.bubble_in_bg)
+            .inner_margin(Margin::symmetric(12.0, 10.0))
+            .show(ui, |ui| {
+                ui.set_min_width(content_width);
+                ui.set_max_width(content_width);
+                render_oa_rich_card(
+                    ui,
+                    msg,
+                    card,
+                    &msg.sender,
+                    &pal,
+                    pal.bubble_in_text,
+                    pal.bubble_in_meta,
+                    content_width,
+                    &stickers,
+                    &mut loading,
+                    &failed,
+                );
+            });
+        fr.response.rect
+    });
+    row.inner
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_oa_rich_card(
     ui: &mut egui::Ui,
@@ -3540,11 +3610,14 @@ fn render_oa_rich_card(
     ui.set_max_width(card_width);
 
     if let Some(badge) = oa_card_badge_label(card) {
-        ui.label(
-            RichText::new(badge)
-                .size(11.5)
-                .color(pal.text_secondary)
-                .strong(),
+        ui.add(
+            egui::Label::new(
+                RichText::new(badge)
+                    .size(11.5)
+                    .color(pal.text_secondary)
+                    .strong(),
+            )
+            .wrap(),
         );
         ui.add_space(4.0);
         rendered_any_top = true;
@@ -3641,6 +3714,7 @@ fn render_oa_rich_card(
                     }
                     let mut open_popup = false;
                     let mut print_banner = false;
+                    let mut copy_banner = false;
                     resp.context_menu(|ui| {
                         let menu_pal = if ui.visuals().dark_mode {
                             ThemePalette::dark()
@@ -3658,6 +3732,18 @@ fn render_oa_rich_card(
                         .clicked()
                         {
                             open_popup = true;
+                            ui.close_menu();
+                        }
+                        if context_menu_item(
+                            ui,
+                            Some(lucide::COPY),
+                            "Sao chép hình ảnh",
+                            &menu_pal,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            copy_banner = true;
                             ui.close_menu();
                         }
                         if context_menu_item(
@@ -3687,7 +3773,11 @@ fn render_oa_rich_card(
                             }
                         }
                     });
-                    if print_banner && action.is_none() {
+                    if copy_banner && action.is_none() {
+                        action = Some(BubbleAction::CopyImage {
+                            url: b_url.to_string(),
+                        });
+                    } else if print_banner && action.is_none() {
                         action = Some(BubbleAction::PrintImage {
                             url: b_url.to_string(),
                             fallback_url: None,
@@ -5653,6 +5743,62 @@ pub(super) fn attachment_download_target(msg: &ChatMessage) -> Option<&str> {
         .find(|url| !url.is_empty())
 }
 
+/// Best image source URL or `backup-media:` reference for copying a photo or image attachment.
+pub(super) fn copyable_image_url(msg: &ChatMessage) -> Option<String> {
+    let trimmed = msg.text.trim();
+    if trimmed == crate::chat::VANISH_EXPIRED_TEXT
+        || trimmed == "[Tin nhắn đã thu hồi]"
+        || (msg.is_outgoing && trimmed.starts_with("[Đã thu hồi]"))
+        || is_sticker_message(msg).is_some()
+    {
+        return None;
+    }
+    if is_zalo_photo_message(msg) {
+        if let Some(local_ref) = msg
+            .backup_media_ref
+            .as_deref()
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+        {
+            return Some(local_ref.to_string());
+        }
+        if let Some(orig) = msg
+            .photo_original_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|u| {
+                !u.is_empty()
+                    && (crate::chat::is_safe_external_image_url(u)
+                        || crate::chat::is_zalo_photo_cdn_url(u))
+            })
+        {
+            return Some(orig.to_string());
+        }
+        if let Some(thumb) = photo_primary_url(msg) {
+            return Some(photo_open_target(msg, thumb));
+        }
+        return msg
+            .link_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|u| !u.is_empty() && !u.to_ascii_lowercase().contains("/renewmedia"))
+            .map(str::to_string);
+    }
+    if is_zalo_file_or_video_message(msg)
+        && matches!(classify_attachment(msg), Some(AttachmentKind::Image))
+    {
+        return attachment_download_target(msg)
+            .or_else(|| {
+                msg.link_thumb
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|u| !u.is_empty() && !u.to_ascii_lowercase().contains("/renewmedia"))
+            })
+            .map(str::to_string);
+    }
+    None
+}
+
 /// Full-size URL the image viewer opens for a photo message (falls back to the thumb).
 pub(super) fn photo_open_target(msg: &ChatMessage, thumb_url: &str) -> String {
     if let Some(url) = &msg.backup_media_ref {
@@ -5993,9 +6139,10 @@ pub(super) fn render_chat_bubble(
     md: MdOptions,
     voice_playback: Option<&VoicePlaybackView<'_>>,
 ) -> Option<BubbleAction> {
-    let avail_w = (ui.available_width() - 8.0).max(140.0);
-    let max_bubble_width = (avail_w * 0.72).clamp(140.0, 520.0).min(avail_w);
-    let max_text_width = (max_bubble_width - 24.0).max(90.0);
+    let raw_avail_w = (ui.available_width() - 8.0).max(0.0);
+    let avail_w = raw_avail_w.max(140.0_f32.min(raw_avail_w));
+    let max_bubble_width = (avail_w * 0.72).clamp(140.0_f32.min(avail_w), 520.0).min(avail_w);
+    let max_text_width = (max_bubble_width - 24.0).max(0.0);
     // Tin đã biến mất: vô hiệu mọi media/link card — chỉ render text hệ thống.
     let vanished = msg.text.trim() == crate::chat::VANISH_EXPIRED_TEXT;
     let recalled_plain = msg.text.trim() == "[Tin nhắn đã thu hồi]"
@@ -6073,7 +6220,7 @@ pub(super) fn render_chat_bubble(
         let who = msg
             .reply_to_sender
             .as_deref()
-            .filter(|sn| !sn.is_empty() && !sn.chars().all(|c| c.is_ascii_digit()))
+            .filter(|sn| is_displayable_sender_name(sn))
             .unwrap_or("Tin nhắn trích dẫn");
         let q_who_w = ui.fonts(|f| {
             f.layout_no_wrap(who.to_string(), FontId::proportional(11.5), Color32::WHITE)
@@ -6096,9 +6243,7 @@ pub(super) fn render_chat_bubble(
         && !is_anti_recalled_msg
         && quote_view.is_none();
 
-    let sender_is_name = !msg.sender.is_empty()
-        && msg.sender != "0"
-        && !msg.sender.chars().all(|c| c.is_ascii_digit());
+    let sender_is_name = is_displayable_sender_name(&msg.sender);
     let show_group_sender = !msg.is_outgoing && !prev_same_sender && is_group && sender_is_name;
 
     // Pre-measure exact content width for both outgoing and incoming bubbles so every bubble,
@@ -6373,7 +6518,8 @@ pub(super) fn render_chat_bubble(
     } else {
         10.0_f32
     };
-    let content_width = content_width.min((ui.available_width() - h_margin * 2.0 - 16.0).max(120.0));
+    let max_inner_w = (ui.available_width() - h_margin * 2.0 - 16.0).max(0.0);
+    let content_width = content_width.min(max_inner_w);
     let total_bubble_w = content_width + h_margin * 2.0 + 2.0;
 
     if msg.is_outgoing {
@@ -6582,9 +6728,11 @@ pub(super) fn render_chat_bubble(
     } else {
         ui.horizontal_top(|ui| {
             let display_sender = if sender_is_name {
-                &msg.sender
-            } else {
+                msg.sender.as_str()
+            } else if is_displayable_sender_name(thread_name) {
                 thread_name
+            } else {
+                "Thành viên"
             };
             let sender_accent = avatar_color_for(display_sender, false);
 
@@ -6848,6 +6996,10 @@ pub(super) enum BubbleAction {
         /// `(full-size url, file-name hint)` per photo, in album order.
         items: Vec<(String, String)>,
     },
+    /// Copy image bitmap/PNG data to the OS clipboard off the UI thread (#306).
+    CopyImage {
+        url: String,
+    },
     RetryMediaFetch {
         key: String,
         url: String,
@@ -6979,6 +7131,9 @@ fn compute_context_menu_metrics(msg: &ChatMessage, now_ms: i64) -> ContextMenuMe
     }
     if !vanished && is_zalo_photo_message(msg) && photo_primary_url(msg).is_some() {
         rows += 2;
+    }
+    if !vanished && copyable_image_url(msg).is_some() {
+        rows += 1;
     }
     if !vanished && is_zalo_file_or_video_message(msg) && attachment_download_target(msg).is_some() {
         if msg.link_url.as_deref().is_some_and(|url| !url.is_empty()) && matches!(
@@ -7304,6 +7459,16 @@ pub(super) fn bubble_context_menu(
                     {
                         ui.ctx().copy_text(msg.text.clone());
                         close_menu = true;
+                    }
+                    if !vanished {
+                        if let Some(copy_url) = copyable_image_url(msg) {
+                            if menu_item(ui, lucide::COPY, "Sao chép hình ảnh", pal.text_primary)
+                                .clicked()
+                            {
+                                action = Some(BubbleAction::CopyImage { url: copy_url });
+                                close_menu = true;
+                            }
+                        }
                     }
                     if !vanished {
                         if let Some(loc) = msg.resolved_location() {
@@ -8007,7 +8172,7 @@ pub(super) fn render_quote_block_with_media(
                     let who = msg
                         .reply_to_sender
                         .as_deref()
-                        .filter(|sn| !sn.is_empty() && !sn.chars().all(|c| c.is_ascii_digit()))
+                        .filter(|sn| is_displayable_sender_name(sn))
                         .unwrap_or("Tin nhắn trích dẫn");
                     ui.label(RichText::new(who).color(bar_col).size(11.5).strong());
                     ui.add(

@@ -1239,16 +1239,39 @@ pub fn emoji_to_tex_key(emoji: &str) -> &'static str {
     }
 }
 
-pub(super) const APP_ICON_PNG: &[u8] = include_bytes!("../assets/app_icon.png");
+pub(super) const APP_ICON_SVG: &[u8] = include_bytes!("../assets/app_icon.svg");
 
-/// Decode the embedded 256x256 RGBA application icon for the OS window/taskbar (`ViewportBuilder::with_icon`).
+/// Rasterize the embedded SVG application logo into a straight (unpremultiplied) RGBA buffer
+/// of `size x size` pixels with transparent corners preserved.
+pub(super) fn render_app_logo_rgba(size: u32) -> Option<Vec<u8>> {
+    if size == 0 {
+        return None;
+    }
+    let opt = resvg::usvg::Options::default();
+    let resolvers = resvg::usvg::Resolvers::default();
+    let tree = resvg::usvg::Tree::from_data(APP_ICON_SVG, &opt, &resolvers).ok()?;
+    let src = tree.size();
+    let sx = size as f32 / src.width().max(1.0);
+    let sy = size as f32 / src.height().max(1.0);
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)?;
+    let transform = resvg::tiny_skia::Transform::from_scale(sx, sy);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    let mut rgba = Vec::with_capacity((size as usize) * (size as usize) * 4);
+    for px in pixmap.pixels() {
+        let c = px.demultiply();
+        rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
+    }
+    Some(rgba)
+}
+
+/// Rasterize the embedded SVG application icon to a 256x256 RGBA bitmap for the OS window/taskbar (`ViewportBuilder::with_icon`).
 pub fn load_app_icon() -> Option<egui::IconData> {
-    let img = image::load_from_memory(APP_ICON_PNG).ok()?.into_rgba8();
-    let (width, height) = img.dimensions();
+    let size: u32 = 256;
+    let rgba = render_app_logo_rgba(size)?;
     Some(egui::IconData {
-        rgba: img.into_raw(),
-        width,
-        height,
+        rgba,
+        width: size,
+        height: size,
     })
 }
 
@@ -1258,15 +1281,8 @@ pub fn load_app_icon_with_badge(unread_count: usize) -> Option<egui::IconData> {
     if unread_count == 0 {
         return load_app_icon();
     }
-    let base = image::load_from_memory(APP_ICON_PNG).ok()?;
     let size: u32 = 64;
-    let mut rgba = image::imageops::resize(
-        &base.to_rgba8(),
-        size,
-        size,
-        image::imageops::FilterType::Lanczos3,
-    )
-    .into_raw();
+    let mut rgba = render_app_logo_rgba(size)?;
 
     let label = if unread_count > 99 {
         "99+".to_string()
@@ -1404,10 +1420,10 @@ pub fn load_app_icon_with_badge(unread_count: usize) -> Option<egui::IconData> {
 }
 
 pub(super) fn load_app_logo_texture(ctx: &egui::Context) -> Option<TextureHandle> {
-    let img = image::load_from_memory(APP_ICON_PNG).ok()?.into_rgba8();
-    let (w, h) = img.dimensions();
+    let size: u32 = 256;
+    let rgba = render_app_logo_rgba(size)?;
     let color_img =
-        egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
+        egui::ColorImage::from_rgba_unmultiplied([size as usize, size as usize], &rgba);
     Some(ctx.load_texture("zalo_app_logo", color_img, TextureOptions::LINEAR))
 }
 

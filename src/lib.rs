@@ -81,6 +81,7 @@ pub mod tg_bridge;
 pub mod native_notifications;
 /// Direct cross-platform image layout and OS printing backend (#277).
 pub mod image_print;
+pub mod startup_diagnostics;
 
-#[cfg(any(windows, test))]
-mod clipboard_dib;
+/// Clipboard DIB/PNG encoding & checked decoding across platforms.
+pub mod clipboard_dib;

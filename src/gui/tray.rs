@@ -106,10 +106,10 @@ struct AppTray {
 
 impl AppTray {
     fn show_window(&self) {
-        self.ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-        self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-        self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        self.ctx.request_repaint();
+        crate::window_activate::capture_ksni_xdg_token();
+        let activated = crate::window_activate::try_activate_pending_on_cached_surface();
+        // Attention only when activate did not submit (no token / no ptrs / local fail).
+        crate::window_activate::request_show_window(&self.ctx, !activated);
     }
 }
 

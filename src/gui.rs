@@ -8942,6 +8942,8 @@ impl eframe::App for ZaloGuiApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(target_os = "linux")]
+        crate::window_activate::clear_wayland_handles();
         self.reset_backup_ui();
         if !self.allow_quit {
             use std::io::Write;
@@ -8969,11 +8971,22 @@ impl eframe::App for ZaloGuiApp {
 }
 
 impl ZaloGuiApp {
-    fn update_frame(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update_frame(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         #[cfg(windows)]
         self.update_windows_close(ctx);
         if !self.is_parked_in_windows_tray() {
             self.ensure_windows_frameless_subclass(ctx);
+        }
+        // Cache Wayland ptrs + leftover token feed; Focus retries for X11 YesWait.
+        #[cfg(target_os = "linux")]
+        crate::window_activate::on_ui_frame(ctx, frame);
+        #[cfg(target_os = "linux")]
+        if crate::window_activate::take_activate_retry() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+                egui::viewport::WindowLevel::Normal,
+            ));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.request_repaint();
         }
         self.memory_compact_ticks = self.memory_compact_ticks.wrapping_add(1);
         if self.memory_compact_ticks == 16 || self.memory_compact_ticks % 128 == 0 {

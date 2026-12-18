@@ -5,6 +5,29 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.1.9-beta.3] - 2026-12-18
+
+> **Bản thử nghiệm (Pre-release / Beta 3):** Bổ sung sao chép ảnh bitmap/PNG ra clipboard (`#306`), lưới album ảnh + lưu tất cả + chống giật `ImageViewer` (`#280`), hiện avatar cache trên thông báo desktop Linux (`#313`), chuyển đổi ngôn ngữ Tiếng Việt / English bền vững (`#261`), sửa căn lề thẻ OA (`#309`), sửa hiển thị tên người gửi nhóm, chẩn đoán OpenGL/Win32 SEH (`#314`), hardening đồng bộ và sửa mở lại cửa sổ từ system tray Linux (`#316`). Bản này **không tự động nhắc cập nhật** cho người dùng kênh ổn định (`0.1.8`).
+
+### Tính năng mới & Cải tiến
+
+- **Sao chép dữ liệu hình ảnh trực tiếp vào clipboard (`#306`):** Hỗ trợ mục **"Sao chép hình ảnh"** trong menu chuột phải, phím tắt **`Ctrl+C`** trong `ImageViewer`, tách rõ nút **"Sao chép ảnh"** và **"Sao chép link"**, đồng thời giải mã off-UI-thread để ghi cả **PNG** lẫn **32-bit DIB** trên Windows và **PNG** trên macOS/Linux.
+- **Lưới album ảnh (Photo Album Mosaic) & chống giật `ImageViewer` (`#280`):** Gom nhóm ảnh album gọn đẹp kèm nút **Lưu toàn bộ album** vào thư mục con theo tên hội thoại & thời gian tải, cuộn nhảy chính xác tới từng ảnh trong album khi bấm trích dẫn và bảo vệ texture đang xem khỏi bị LRU đẩy sớm.
+- **Hiện avatar đã cache trên thông báo desktop Linux ([PR #313](https://github.com/ctdoteam1110/ctdozlite/pull/313)):** Gắn đường dẫn tuyệt đối tệp avatar đã cache cho thông báo tin nhắn mới và phản hồi cảm xúc.
+- **Biểu tượng ứng dụng & badge chưa đọc vector SVG:** Render sắc nét biểu tượng ứng dụng và khay hệ thống từ nguồn SVG đa kích thước.
+
+### Sửa lỗi
+
+- **Chuyển ngôn ngữ hiển thị Tiếng Việt / English (`#261`):** Lưu ngay lựa chọn ngôn ngữ vào `app_settings.json` qua các lần khởi động lại và bản địa hóa trực tiếp Cài đặt, thanh điều hướng, tìm kiếm/bộ lọc hội thoại, menu hồ sơ, popover đồng bộ và khung soạn tin.
+- **Sửa thẻ OA & bong bóng tin nhắn bị lệch/cắt mép trái (`#309`):** Khóa chặt chiều rộng `render_clamped_centered_banner` và giữ tỷ lệ sàn responsive ở `render_chat_bubble` trên khung chat hẹp.
+- **Hiển thị đúng tên người gửi trong nhóm:** Ngăn hiển thị chuỗi global ID thô ở danh sách hội thoại/trích dẫn và tự sửa các bản ghi DB cũ bị nhiễm global ID.
+- **Chẩn đoán lỗi khởi chạy GUI & hardening đồng bộ (`#314`):** Bổ sung hộp thoại hướng dẫn tiếng Việt cho lỗi thiếu OpenGL 2.0+ (driver GPU / Mesa3D / `--tui`) trên Windows, ghi nhận mã lỗi Win32 SEH vào `crash.log`, tăng kích thước stack Windows lên `8 MB` và gia cố luồng đồng bộ lịch sử.
+- **Mở lại / đưa cửa sổ lên từ system tray trên Linux X11 & Wayland ([PR #316](https://github.com/ctdoteam1110/ctdozlite/pull/316)):** Sử dụng `xdg_activation_v1` kèm token từ `ksni` để đưa cửa sổ lên trước trên Wayland/X11 (liên quan `#310`).
+
+### Cảm ơn đóng góp
+
+Cảm ơn [@bangpham9706](https://github.com/bangpham9706) ([PR #313](https://github.com/ctdoteam1110/ctdozlite/pull/313), [PR #316](https://github.com/ctdoteam1110/ctdozlite/pull/316)) cùng các bạn [@thanhlouis](https://github.com/thanhlouis) (`#306`), [@Lexus101987](https://github.com/Lexus101987) (`#261`), [@tunkyothedev](https://github.com/tunkyothedev) (`#309`, `#310`) và [@atoneusmax](https://github.com/atoneusmax) (`#314`) đã đóng góp & báo lỗi.
+
 ## [0.1.9-beta.2] - 2026-12-16
 
 > **Bản thử nghiệm (Pre-release / Beta 2):** Bổ sung tính năng tin nhắn thoại native hoàn chỉnh (`#285`), khắc phục loạt lỗi Windows (`#301`–`#304`), sửa cuộn zoom ảnh (`#282`) và tiếp nối giao diện Cài đặt / Nhãn dán nổi từ `v0.1.9-beta`. Bản này **không tự động nhắc cập nhật** cho người dùng kênh ổn định (`0.1.8`).

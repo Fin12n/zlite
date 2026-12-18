@@ -23,9 +23,9 @@ Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối 
 
 ---
 
-## Có gì mới trong v0.1.8 & bản thử nghiệm v0.1.9-beta.2
+## Có gì mới trong v0.1.8 & bản thử nghiệm v0.1.9-beta.3
 
-- **Thử nghiệm ([`v0.1.9-beta.2` Pre-release](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.9-beta.2)):** Hoàn thiện tính năng **tin nhắn thoại (Voice) native** (`#285` — ghi âm, gửi, thanh tiến độ/tốc độ phát và nhận diện đúng tin thoại đến), khắc phục 4 lỗi nóng trên Windows (`#301` popup khay hệ thống giữ đủ tên/nội dung/avatar, `#302` trạng thái mic người gọi, `#303` khử nháy khung đen Windows 11, `#304` đồng bộ trạng thái đã đọc theo thời gian thực), sửa zoom xem ảnh `±25%` mỗi nấc cuộn (`#282`), tiếp nối giao diện **Cài đặt** & bộ chọn **Nhãn dán & Emoji** nổi từ `v0.1.9-beta`. Xem [Changelog v0.1.9-beta.2](CHANGELOG.md#019-beta2---2026-12-16).
+- **Thử nghiệm ([`v0.1.9-beta.3` Pre-release](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.9-beta.3)):** Bổ sung **sao chép dữ liệu ảnh (bitmap/PNG) ra clipboard** (`#306`), **lưới album ảnh mosaic & lưu toàn bộ album** (`#280`), hiện avatar cache trên thông báo Linux ([PR #313](https://github.com/ctdoteam1110/ctdozlite/pull/313)), chuyển ngôn ngữ **Tiếng Việt / English** bền vững qua restart (`#261`), sửa căn lề thẻ OA (`#309`), sửa tên người gửi nhóm, chẩn đoán OpenGL/Win32 SEH (`#314`), hardening đồng bộ và sửa mở lại cửa sổ từ tray Linux ([PR #316](https://github.com/ctdoteam1110/ctdozlite/pull/316)), tiếp nối Voice & các bản vá từ `v0.1.9-beta.2`. Xem [Changelog v0.1.9-beta.3](CHANGELOG.md#019-beta3---2026-12-18).
 - **Ổn định ([`v0.1.8`](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.8) — mới nhất cho mọi người dùng):**
   - **Nâng cấp toàn diện gọi thoại & gọi video (Call / Video Call):** Giải mã video nhận & PIP bằng OpenH264 native (hỗ trợ dọc tới 1080p), tối ưu truyền webcam `640×480 @ 24fps` độ trễ thấp giữ nguyên thứ tự P-frame FIFO, sửa trễ âm thanh và bổ sung đầy đủ RTCP `SR+SDES`, TWCC feedback, Audio/Video NACK retransmission, Opus FEC cùng bảo mật log ở Production Mode.
   - **In ảnh trực tiếp ngay trong ứng dụng (`#277`):** Cửa sổ in ảnh native chuyên dụng với xem trước trực tiếp (WYSIWYG), xoay/lật, 8 khổ giấy, lưới `1`–`9` ảnh, chế độ Tài liệu, lưu PNG và in trực tiếp qua Win32 GDI / CUPS `lp`.

@@ -86,8 +86,7 @@ impl VideoFanout {
             if let Some(enabled) = slot.enabled.upgrade() {
                 enabled.store(false, Ordering::Release);
             }
-            // Mirror the disabled-leg branch in publish so a leg re-enabled
-            // before the next publish still raises a keyframe request.
+            // Keep disabled legs primed to request a keyframe when re-enabled.
             slot.was_enabled = false;
         }
     }
@@ -97,7 +96,6 @@ impl VideoFanout {
         self.prune_dead();
         for slot in self.slots.values_mut() {
             let Some(enabled) = slot.enabled.upgrade() else {
-                // The owner dropped its flag after pruning; the next publish removes it.
                 continue;
             };
             if !enabled.load(Ordering::Acquire) {
@@ -114,7 +112,6 @@ impl VideoFanout {
             if slot.frames.len() >= QUEUE_CAPACITY {
                 slot.frames.clear();
                 slot.waiting_idr = true;
-                // An incoming IDR already satisfies the request.
                 if !idr {
                     self.need_idr = true;
                 }

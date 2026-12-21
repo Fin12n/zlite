@@ -1737,6 +1737,27 @@ pub enum GuiEvent {
     },
     ProxyUpdated(Result<Option<String>, String>),
     FileDownloaded(Result<(String, String), String>),
+    /// An attachment download for account `origin` started; `id` cancels it with
+    /// `WorkerCmd::CancelDownload`.
+    DownloadStarted {
+        id: u64,
+        origin: crate::download::DownloadOrigin,
+        file_name: String,
+    },
+    /// Bytes received so far of download `id`; `total` when the server sent a length.
+    DownloadProgress {
+        id: u64,
+        origin: crate::download::DownloadOrigin,
+        received: u64,
+        total: Option<u64>,
+    },
+    /// Download `id` ended: `result` is `(file_name, full_path)` or the error, `None` when the
+    /// task was dropped before it finished.
+    DownloadFinished {
+        id: u64,
+        origin: crate::download::DownloadOrigin,
+        result: Option<Result<(String, String), String>>,
+    },
     /// Answer to `WorkerCmd::SaveMedia`; `result` is `(file_name, full_path)`.
     MediaSaved {
         url: String,
@@ -2891,6 +2912,14 @@ impl QuoteJump {
 /// Bubbles rendered per step in the chat view; "Tải thêm tin nhắn cũ" adds another step.
 const CHAT_RENDER_STEP: usize = 150;
 
+/// An attachment download the GUI shows a progress notice for.
+pub(crate) struct ActiveDownload {
+    pub(crate) origin: crate::download::DownloadOrigin,
+    pub(crate) file_name: String,
+    pub(crate) received: u64,
+    pub(crate) total: Option<u64>,
+}
+
 /// Worker → GUI channel that wakes the UI on every send. The GUI no longer repaints on a
 /// 1.2 s timer, so an event sent without a repaint would sit unseen until the next mouse move.
 #[derive(Clone)]
@@ -3449,6 +3478,8 @@ pub struct ZaloGuiApp {
     doc_preview_loading: HashSet<String>,
     /// Media URLs being saved to Downloads, so repeated clicks do not save duplicates.
     saving_media: HashSet<String>,
+    /// Attachment downloads in flight, by worker id.
+    active_downloads: std::collections::BTreeMap<u64, ActiveDownload>,
     /// msg_id xem trước lỗi (msg_id → message): hiện lỗi + cho thử lại.
     doc_preview_errors: HashMap<String, String>,
     /// Popup xem đầy đủ text tài liệu (msg_id, file_name, text).
@@ -4010,6 +4041,7 @@ impl ZaloGuiApp {
             doc_viewer_textures: None,
             doc_preview_loading: HashSet::new(),
             saving_media: HashSet::new(),
+            active_downloads: std::collections::BTreeMap::new(),
             doc_preview_errors: HashMap::new(),
             doc_viewer: None,
             user_online_map: HashMap::new(),
@@ -9665,21 +9697,47 @@ impl ZaloGuiApp {
                         self.show_toast(msg);
                     }
                 },
-                GuiEvent::FileDownloaded(res) => match res {
-                    Ok((fname, path)) => {
-                        // The toast's "Mở thư mục" button reveals the file on demand (#102)
-                        // instead of popping the file manager up after every download.
-                        self.show_toast_with_reveal(
-                            format!("✅ Đã lưu tập tin \"{fname}\" tại {path}"),
-                            path,
+                GuiEvent::DownloadStarted {
+                    id,
+                    origin,
+                    file_name,
+                } => {
+                    if origin.applies_to(&self.user_uin, self.active_account_epoch) {
+                        self.active_downloads.insert(
+                            id,
+                            ActiveDownload {
+                                origin,
+                                file_name,
+                                received: 0,
+                                total: None,
+                            },
                         );
                     }
-                    Err(e) => {
-                        let msg = format!("⚠️ Lỗi lưu tập tin: {e}");
-                        self.status_msg = msg.clone();
-                        self.show_toast(msg);
+                }
+                GuiEvent::DownloadProgress {
+                    id,
+                    origin,
+                    received,
+                    total,
+                } => {
+                    if let Some(entry) = self
+                        .active_downloads
+                        .get_mut(&id)
+                        .filter(|d| d.origin == origin)
+                    {
+                        entry.received = received;
+                        entry.total = total;
                     }
-                },
+                }
+                GuiEvent::DownloadFinished { id, origin, result } => {
+                    self.active_downloads.remove(&id);
+                    if let Some(res) = result.filter(|_| {
+                        origin.applies_to(&self.user_uin, self.active_account_epoch)
+                    }) {
+                        self.report_file_download(res);
+                    }
+                }
+                GuiEvent::FileDownloaded(res) => self.report_file_download(res),
                 GuiEvent::MediaSaved { url, result } => {
                     self.saving_media.remove(&url);
                     match result {
@@ -12718,6 +12776,34 @@ impl ZaloGuiApp {
     }
 
     /// Toast with an "Mở thư mục" button that reveals `path` in the OS file manager.
+    /// Toast for a finished file download: the saved path, a plain note for a cancel, or the
+    /// error.
+    fn report_file_download(&mut self, res: Result<(String, String), String>) {
+        match res {
+            Ok((fname, path)) => {
+                // The toast's "Mở thư mục" button reveals the file on demand (#102)
+                // instead of popping the file manager up after every download.
+                self.show_toast_with_reveal(
+                    format!("✅ Đã lưu tập tin \"{fname}\" tại {path}"),
+                    path,
+                );
+            }
+            Err(e) if e == crate::download::DownloadError::Cancelled.to_string() => {
+                self.show_toast(e)
+            }
+            Err(e) => {
+                let msg = format!("⚠️ Lỗi lưu tập tin: {e}");
+                self.status_msg = msg.clone();
+                self.show_toast(msg);
+            }
+        }
+    }
+
+    /// The account and account epoch a download started now belongs to.
+    fn download_origin(&self) -> crate::download::DownloadOrigin {
+        crate::download::DownloadOrigin::new(self.user_uin.clone(), self.active_account_epoch)
+    }
+
     fn show_toast_with_reveal(&mut self, msg: impl Into<String>, path: String) {
         let (_, reveal) = prepare_toast_payload(
             self.app_locked,

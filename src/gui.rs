@@ -10150,6 +10150,8 @@ impl eframe::App for ZaloGuiApp {
                 );
             }
         }
+        #[cfg(target_os = "macos")]
+        crate::os_notify::set_macos_dock_badge(0);
         #[cfg(windows)]
         drop(self.windows_tray.take());
         #[cfg(not(windows))]
@@ -10220,6 +10222,11 @@ impl ZaloGuiApp {
         if let Some(tray) = self.tray.as_mut() {
             tray.set_unread(self.unread_counts.values().sum());
         }
+        #[cfg(target_os = "macos")]
+        crate::os_notify::set_macos_dock_badge(
+            self.unread_counts.values().sum::<usize>()
+                + self.background_unread.values().sum::<usize>(),
+        );
         if !self.app_locked
             && self.app_lock_config.enabled
             && ctx.input(|i| {

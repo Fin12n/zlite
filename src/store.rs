@@ -3846,6 +3846,7 @@ impl MessageStore {
                 let mut reactions = Vec::new();
                 let mut reaction_summaries = Vec::new();
                 let mut is_pinned = false;
+                let mut board_topic_id = String::new();
                 let mut is_starred = false;
                 let mut is_edited = false;
                 let mut link_url = None;
@@ -3973,6 +3974,11 @@ impl MessageStore {
                             .get("is_pinned")
                             .and_then(|v| v.as_bool())
                             .unwrap_or(false);
+                        board_topic_id = val
+                            .get("board_topic_id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string();
                         is_starred = val
                             .get("is_starred")
                             .and_then(|v| v.as_bool())
@@ -4198,6 +4204,7 @@ impl MessageStore {
                     reactions,
                     reaction_summaries,
                     is_pinned,
+                    board_topic_id,
                     is_starred,
                     edited: is_edited,
                     link_url,
@@ -4380,6 +4387,9 @@ impl MessageStore {
                         existing.reaction_summaries = cm.reaction_summaries;
                     }
                     existing.is_pinned = existing.is_pinned || cm.is_pinned;
+                    if existing.board_topic_id.is_empty() && !cm.board_topic_id.is_empty() {
+                        existing.board_topic_id = cm.board_topic_id;
+                    }
                     existing.is_starred = existing.is_starred || cm.is_starred;
                     existing.edited = existing.edited || cm.edited;
                     if existing.media_size.is_none() {
@@ -4606,6 +4616,9 @@ impl From<&ChatMessage> for StoredMessage {
         }
         if m.is_pinned {
             meta.insert("is_pinned".into(), serde_json::json!(true));
+        }
+        if !m.board_topic_id.is_empty() {
+            meta.insert("board_topic_id".into(), serde_json::json!(m.board_topic_id));
         }
         if m.is_starred {
             meta.insert("is_starred".into(), serde_json::json!(true));

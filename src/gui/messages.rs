@@ -7575,14 +7575,16 @@ pub(super) fn bubble_context_menu(
                         }
                     }
 
-                    let pin_label = if msg.is_pinned {
-                        "Bỏ ghim tin nhắn"
-                    } else {
-                        "Ghim tin nhắn"
-                    };
-                    if menu_item(ui, lucide::PIN, pin_label, pal.text_primary).clicked() {
-                        action = Some(BubbleAction::TogglePin);
-                        close_menu = true;
+                    if !vanished || msg.is_pinned {
+                        let pin_label = if msg.is_pinned {
+                            "Bỏ ghim tin nhắn"
+                        } else {
+                            "Ghim tin nhắn"
+                        };
+                        if menu_item(ui, lucide::PIN, pin_label, pal.text_primary).clicked() {
+                            action = Some(BubbleAction::TogglePin);
+                            close_menu = true;
+                        }
                     }
 
                     let star_label = if msg.is_starred {

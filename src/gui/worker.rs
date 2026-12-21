@@ -887,6 +887,7 @@ pub enum WorkerCmd {
     },
     /// Reload pinned board items for one conversation (server is the source of truth).
     RefreshBoardPins {
+        epoch: u64,
         thread_id: String,
         is_group: bool,
     },
@@ -900,13 +901,14 @@ pub enum WorkerCmd {
         poll_id: String,
         option_ids: Vec<i64>,
     },
-    /// Pin/unpin a single chat message through the group-board API (#119 follow-up).
+    /// Pin/unpin a single chat message through the group/friend board API (#119 follow-up).
     PinMessage {
+        epoch: u64,
         thread_id: String,
         is_group: bool,
         msg: crate::chat::ChatMessage,
         pin: bool,
-        /// Board topic id, required to unpin a previously pinned message.
+        /// Board topic id, required to unpin a previously pinned message (resolved from server if empty).
         topic_id: String,
     },
     MarkThreadUnread {
@@ -3805,11 +3807,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             egui_ctx.request_repaint();
                         }
                         WorkerCmd::RefreshBoardPins {
+                            epoch,
                             thread_id,
                             is_group,
                         } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
+                            let ctx = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
                                 let result =
@@ -3819,10 +3823,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     Err(e) => (Vec::new(), Some(e.to_string())),
                                 };
                                 let _ = gui_tx_clone.send(GuiEvent::BoardPinsUpdated {
+                                    epoch,
                                     thread_id,
                                     topics,
                                     error,
                                 });
+                                ctx.request_repaint();
                             });
                         }
                         WorkerCmd::FetchPoll { poll_id } => {
@@ -3882,6 +3888,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::PinMessage {
+                            epoch,
                             thread_id,
                             is_group,
                             msg,
@@ -3890,38 +3897,26 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
+                            let ctx = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
                                 let result = if pin {
                                     crate::chat::pin_message(&s, &thread_id, is_group, &msg).await
                                 } else {
-                                    crate::chat::unpin_message(&s, &thread_id, is_group, &topic_id)
-                                        .await
+                                    crate::chat::unpin_message_for_msg(
+                                        &s, &thread_id, is_group, &topic_id, &msg,
+                                    )
+                                    .await
                                 };
                                 match result {
                                     Ok(v) => {
-                                        // The server answers with the board topic; keep its id so a
-                                        // later unpin targets the right item. `data` may be a JSON
-                                        // object or a JSON string, depending on the endpoint.
-                                        let data = match v.get("data") {
-                                            Some(serde_json::Value::String(txt)) => {
-                                                serde_json::from_str::<serde_json::Value>(txt)
-                                                    .unwrap_or(serde_json::Value::Null)
-                                            }
-                                            Some(other) => other.clone(),
-                                            None => serde_json::Value::Null,
+                                        let topic = if pin {
+                                            crate::chat::extract_created_topic_id(&v)
+                                        } else {
+                                            String::new()
                                         };
-                                        let pick = |val: &serde_json::Value| {
-                                            val.as_str()
-                                                .map(str::to_string)
-                                                .or_else(|| val.as_i64().map(|n| n.to_string()))
-                                        };
-                                        let topic = pick(&data)
-                                            .or_else(|| data.pointer("/topic/id").and_then(pick))
-                                            .or_else(|| data.pointer("/id").and_then(pick))
-                                            .or_else(|| data.pointer("/topicId").and_then(pick))
-                                            .unwrap_or_default();
                                         let _ = gui_tx_clone.send(GuiEvent::MessagePinResult {
+                                            epoch,
                                             thread_id,
                                             msg_id: msg.id.clone(),
                                             pin,
@@ -3931,6 +3926,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                     Err(e) => {
                                         let _ = gui_tx_clone.send(GuiEvent::MessagePinResult {
+                                            epoch,
                                             thread_id,
                                             msg_id: msg.id.clone(),
                                             pin,
@@ -3939,6 +3935,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         });
                                     }
                                 }
+                                ctx.request_repaint();
                             });
                         }
                         WorkerCmd::PinThread {

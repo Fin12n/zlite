@@ -1886,6 +1886,9 @@ pub fn merge_thread_into(
                 existing_msg.reactions = msg.reactions;
             }
             existing_msg.is_pinned = existing_msg.is_pinned || msg.is_pinned;
+            if existing_msg.board_topic_id.is_empty() && !msg.board_topic_id.is_empty() {
+                existing_msg.board_topic_id = msg.board_topic_id;
+            }
             existing_msg.is_starred = existing_msg.is_starred || msg.is_starred;
             identities.insert(existing_msg, idx);
         } else {
@@ -11159,6 +11162,9 @@ pub fn merge_previews_for_account(
                         existing.reaction_summaries = parsed.reaction_summaries;
                     }
                     existing.is_pinned = existing.is_pinned || parsed.is_pinned;
+                    if existing.board_topic_id.is_empty() && !parsed.board_topic_id.is_empty() {
+                        existing.board_topic_id = parsed.board_topic_id;
+                    }
                     existing.is_starred = existing.is_starred || parsed.is_starred;
                     identities.insert(existing, row);
                 } else {
@@ -11839,20 +11845,35 @@ pub async fn vote_poll(
 /// `TEXT_TOPIC=0`, `LINK_TOPIC=1`, `MSG_TOPIC=2`, `POLL_TOPIC=3`, `REMINDER_TOPIC=4`).
 pub const MSG_TOPIC: i32 = 2;
 
-/// Group id as the board API expects it: no `g`/`group_` prefix.
-fn board_grid(thread_id: &str) -> String {
-    thread_id
-        .trim_start_matches("group_")
-        .trim_start_matches('g')
-        .trim_start_matches('G')
-        .trim()
-        .to_string()
+/// Conversation id as the board API expects it: no `g`/`group_` or `u`/`oneone_` prefix.
+fn board_grid(thread_id: &str, is_group: bool) -> String {
+    if is_group {
+        thread_id
+            .trim_start_matches("group_")
+            .trim_start_matches('g')
+            .trim_start_matches('G')
+            .trim()
+            .to_string()
+    } else {
+        thread_id
+            .trim_start_matches("oneone/")
+            .trim_start_matches("oneone_")
+            .trim_start_matches('u')
+            .trim_start_matches('U')
+            .trim()
+            .to_string()
+    }
+}
+
+/// Extract the numeric `error_code` from a decrypted board response (`0` on success).
+fn board_error_code(resp: &Value) -> i64 {
+    resp.get("error_code").and_then(Value::as_i64).unwrap_or(0)
 }
 
 /// Zalo answers HTTP 200 with `error_code` in the body; non-zero means the board call was refused
 /// (permissions, stale grid, unsupported thread) and nothing changed server-side.
 fn board_reject_nonzero(resp: Value) -> Result<Value> {
-    let code = resp.get("error_code").and_then(Value::as_i64).unwrap_or(0);
+    let code = board_error_code(&resp);
     if code != 0 {
         let msg = resp
             .get("error_message")
@@ -11864,10 +11885,39 @@ fn board_reject_nonzero(resp: Value) -> Result<Value> {
     Ok(resp)
 }
 
-/// Topic `params` object for a pinned message, using the field names Zalo reads back
-/// (`params.global_msg_id`, `params.client_msg_id`, `params.senderUid`, `params.msg_type`,
-/// `params.title` — `getTopicDataFromMessage` in `compact-app-pc.js`).
-fn message_topic_params(msg: &ChatMessage, thread_id: &str) -> Value {
+/// Map a chat message to Zalo PC's `CLI_MSG_TYPE_*` numeric code for pinned topic params.
+pub(crate) fn message_cli_msg_type(msg: &ChatMessage) -> i32 {
+    if msg.sticker_id.is_some() {
+        return 36;
+    }
+    match msg.kind {
+        crate::message_model::MessageKind::Voice => 31,
+        crate::message_model::MessageKind::Photo => 32,
+        crate::message_model::MessageKind::Sticker => 36,
+        crate::message_model::MessageKind::Contact => 38,
+        crate::message_model::MessageKind::Link => 40,
+        crate::message_model::MessageKind::Location => 43,
+        crate::message_model::MessageKind::Video => 44,
+        crate::message_model::MessageKind::File => 46,
+        crate::message_model::MessageKind::Gif => 49,
+        _ => {
+            if msg.link_url.is_some() {
+                40
+            } else {
+                1
+            }
+        }
+    }
+}
+
+/// Topic `params` object for a pinned message, using the field names Zalo PC reads and writes
+/// (`client_msg_id`, `global_msg_id`, `senderUid`, `senderName`, `title`, `msg_type`).
+pub(crate) fn message_topic_params(
+    msg: &ChatMessage,
+    thread_id: &str,
+    self_uid: &str,
+    self_name: &str,
+) -> Value {
     let title = if msg.sticker_id.is_some() {
         "[Nhãn dán]".to_string()
     } else {
@@ -11877,26 +11927,49 @@ fn message_topic_params(msg: &ChatMessage, thread_id: &str) -> Value {
             s.push('…');
         }
         if s.is_empty() {
-            "[Tin nhắn]".to_string()
+            match msg.kind {
+                crate::message_model::MessageKind::Photo => "[Hình ảnh]".to_string(),
+                crate::message_model::MessageKind::Video => "[Video]".to_string(),
+                crate::message_model::MessageKind::Voice => "[Tin nhắn thoại]".to_string(),
+                crate::message_model::MessageKind::File => "[Tệp đính kèm]".to_string(),
+                crate::message_model::MessageKind::Location => "[Vị trí]".to_string(),
+                crate::message_model::MessageKind::Contact => "[Danh thiếp]".to_string(),
+                crate::message_model::MessageKind::Gif => "[GIF]".to_string(),
+                _ => "[Tin nhắn]".to_string(),
+            }
         } else {
             s
         }
     };
-    let sender = if msg.is_outgoing {
-        "0".to_string()
+    let sender_uid = if msg.is_outgoing {
+        if !self_uid.trim().is_empty() {
+            self_uid.trim().to_string()
+        } else {
+            "0".to_string()
+        }
     } else {
-        sidebar_sender_id(msg).unwrap_or_else(|| thread_id.to_string())
+        sidebar_sender_id(msg)
+            .filter(|id| !id.is_empty() && id != "0")
+            .unwrap_or_else(|| board_grid(thread_id, false))
+    };
+    let sender_name = if msg.is_outgoing && !self_name.trim().is_empty() {
+        self_name.trim().to_string()
+    } else {
+        msg.sender.trim().to_string()
     };
     json!({
-        "global_msg_id": msg.id,
         "client_msg_id": msg.client_message_id,
-        "senderUid": sender,
+        "global_msg_id": msg.id,
+        "senderUid": sender_uid,
+        "senderName": sender_name,
         "title": title,
-        "createTime": msg.ts,
+        "msg_type": message_cli_msg_type(msg),
     })
 }
 
-fn board_topic_body(grid: &str, thread_id: &str, msg: &ChatMessage, imei: &str) -> Value {
+/// Group pin payload for `POST /api/board/topic/createv2` (cmd `12007`).
+/// Zalo PC omits `needPin` and `src` for `createv2` with `MSG_TOPIC`.
+pub(crate) fn group_pin_topic_body(grid: &str, params_json: String, imei: &str) -> Value {
     json!({
         "grid": grid,
         "type": MSG_TOPIC,
@@ -11904,86 +11977,152 @@ fn board_topic_body(grid: &str, thread_id: &str, msg: &ChatMessage, imei: &str) 
         "emoji": "",
         "startTime": -1,
         "duration": -1,
-        "params": message_topic_params(msg, thread_id).to_string(),
-        "needPin": true,
+        "params": params_json,
         "pinAct": 1,
         "repeat": 0,
-        "src": 0,
         "imei": imei,
     })
+}
+
+/// 1-1 pin payload for `GET /api/friendboard/create` (cmd `12067`).
+pub(crate) fn oneone_pin_topic_body(
+    conversation_id: &str,
+    params_json: String,
+    version: i64,
+) -> Value {
+    json!({
+        "conversationId": conversation_id,
+        "topic": {
+            "type": MSG_TOPIC,
+            "color": -16777216,
+            "emoji": "",
+            "startTime": -1,
+            "duration": -1,
+            "repeat": 0,
+            "src": -1,
+            "pinAct": 1,
+            "params": params_json,
+        },
+        "version": version,
+        "lang": "vi",
+    })
+}
+
+/// Unpin payload for `GET /api/board/multi_unpin` (group) or `GET /api/friendboard/multi_unpin` (1-1).
+pub(crate) fn unpin_topic_body(grid: &str, is_group: bool, topic_id: &str, version: i64) -> Value {
+    let topic_entry = json!({ "topicId": topic_id, "topicType": MSG_TOPIC });
+    if is_group {
+        json!({
+            "grid": grid,
+            "topics": [topic_entry],
+            "boardVersion": version,
+        })
+    } else {
+        json!({
+            "conversationId": grid,
+            "topics": [topic_entry],
+            "version": version,
+            "lang": "vi",
+        })
+    }
+}
+
+/// Extract the newly created board topic id from a `pin_message` response.
+pub fn extract_created_topic_id(resp: &Value) -> String {
+    let data = match resp.get("data") {
+        Some(Value::String(txt)) => serde_json::from_str::<Value>(txt).unwrap_or(Value::Null),
+        Some(other) => other.clone(),
+        None => Value::Null,
+    };
+    let pick = |val: &Value| {
+        val.as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| val.as_i64().map(|n| n.to_string()))
+    };
+    pick(&data)
+        .or_else(|| data.pointer("/topic/id").and_then(pick))
+        .or_else(|| data.pointer("/topic/topicId").and_then(pick))
+        .or_else(|| data.pointer("/id").and_then(pick))
+        .or_else(|| data.pointer("/topicId").and_then(pick))
+        .or_else(|| data.pointer("/data/id").and_then(pick))
+        .or_else(|| data.pointer("/data/topicId").and_then(pick))
+        .unwrap_or_default()
 }
 
 /// Pin one chat message.
 ///
 /// Zalo stores a pinned message as a *board topic* of type `MSG_TOPIC` and pins it in the same
 /// call. Groups: POST `groupboard-wpa` `/api/board/topic/createv2` (cmd `12007`). 1-1 chats:
-/// GET `friendboard-wpa` `/api/friendboard/create` (cmd `12067`, confirmed by a live web capture).
+/// GET `friendboard-wpa` `/api/friendboard/create` (cmd `12067`).
+/// Automatically retries once with the live board version on error `183` (`INVALID_BOARD_VERSION`).
 pub async fn pin_message(
     s: &Session,
     thread_id: &str,
     is_group: bool,
     msg: &ChatMessage,
 ) -> Result<Value> {
-    if s.login.is_none() {
-        anyhow::bail!("chưa đăng nhập");
-    }
-    let grid = board_grid(thread_id);
-    let body = if is_group {
-        board_topic_body(&grid, thread_id, msg, &s.imei)
-    } else {
-        // 1-1 uses the friend board: same topic fields, keyed by the peer uid.
-        let mut v = board_topic_body(&grid, thread_id, msg, &s.imei);
-        if let Some(obj) = v.as_object_mut() {
-            obj.remove("grid");
-            obj.insert("uid".into(), json!(grid));
-        }
-        v
-    };
-    let params = s.encoded_params(&body)?;
+    let login = s
+        .login
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("chưa đăng nhập"))?;
+    let grid = board_grid(thread_id, is_group);
+    let params_json =
+        message_topic_params(msg, thread_id, &login.uin, &login.display_name).to_string();
+
     if is_group {
+        let body = group_pin_topic_body(&grid, params_json, &s.imei);
+        let params = s.encoded_params(&body)?;
         let url = format!(
             "{}/api/board/topic/createv2?{}",
             crate::endpoints::GROUP_BOARD,
             s.common_params()
         );
         let resp = s.post_form(&url, format!("params={params}")).await?;
-        board_reject_nonzero(s.maybe_decrypt(resp, s.session_key_bytes()).await)
-    } else {
-        let url = format!(
-            "{}/api/friendboard/create?{}&params={params}",
-            crate::endpoints::FRIEND_BOARD,
-            s.common_params()
-        );
-        let resp = s.get(&url).await?;
-        board_reject_nonzero(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+        let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+        board_trace("pin/group", &format!("code={}", board_error_code(&dec)));
+        return board_reject_nonzero(dec);
     }
+
+    let send_oneone = |version: i64| {
+        let body = oneone_pin_topic_body(&grid, params_json.clone(), version);
+        let s = s.clone();
+        async move {
+            let params = s.encoded_params(&body)?;
+            let url = format!(
+                "{}/api/friendboard/create?{}&params={params}",
+                crate::endpoints::FRIEND_BOARD,
+                s.common_params()
+            );
+            let resp = s.get(&url).await?;
+            Ok::<Value, anyhow::Error>(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+        }
+    };
+
+    let dec = send_oneone(0).await?;
+    let code = board_error_code(&dec);
+    board_trace("pin/1-1", &format!("code={code}"));
+    if code == 183 {
+        if let Ok((_, live_ver)) = list_board_topics_with_version(s, thread_id, false).await {
+            let retry = send_oneone(live_ver).await?;
+            board_trace(
+                "pin/1-1-retry",
+                &format!("ver={live_ver} code={}", board_error_code(&retry)),
+            );
+            return board_reject_nonzero(retry);
+        }
+    }
+    board_reject_nonzero(dec)
 }
 
-/// Unpin a chat message previously pinned with [`pin_message`].
-pub async fn unpin_message(
+async fn send_unpin_request(
     s: &Session,
-    thread_id: &str,
+    grid: &str,
     is_group: bool,
     topic_id: &str,
+    version: i64,
 ) -> Result<Value> {
-    if s.login.is_none() {
-        anyhow::bail!("chưa đăng nhập");
-    }
-    if topic_id.trim().is_empty() {
-        // Without the board topic id the server has nothing to address; say so instead of letting
-        // it answer with the opaque 114 "invalid parameter".
-        anyhow::bail!("chưa có mã bảng tin (topic id) của tin nhắn này");
-    }
-    let grid = board_grid(thread_id);
-    // Zalo unpins topics through the multi_unpin GET endpoint. Its `topics` array carries
-    // `{topicId, topicType}` objects (module `L()` in `compact-app-pc.js`), not bare id strings —
-    // sending strings is rejected with error 114 "invalid parameter".
-    let topic_entry = json!({ "topicId": topic_id, "topicType": MSG_TOPIC });
-    let body = if is_group {
-        json!({ "grid": grid, "topics": [topic_entry], "boardVersion": 0 })
-    } else {
-        json!({ "uid": grid, "topics": [topic_entry], "boardVersion": 0 })
-    };
+    let body = unpin_topic_body(grid, is_group, topic_id, version);
     let params = s.encoded_params(&body)?;
     let url = if is_group {
         format!(
@@ -11999,7 +12138,75 @@ pub async fn unpin_message(
         )
     };
     let resp = s.get(&url).await?;
-    board_reject_nonzero(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
+/// Unpin a chat message previously pinned with [`pin_message`].
+/// Automatically retries once with the live board version on error `183` (`INVALID_BOARD_VERSION`).
+pub async fn unpin_message(
+    s: &Session,
+    thread_id: &str,
+    is_group: bool,
+    topic_id: &str,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    if topic_id.trim().is_empty() {
+        anyhow::bail!("chưa có mã bảng tin (topic id) của tin nhắn này");
+    }
+    let grid = board_grid(thread_id, is_group);
+    let dec = send_unpin_request(s, &grid, is_group, topic_id, 0).await?;
+    let code = board_error_code(&dec);
+    board_trace("unpin", &format!("group={is_group} code={code}"));
+    if code == 183 {
+        if let Ok((_, live_ver)) = list_board_topics_with_version(s, thread_id, is_group).await {
+            let retry = send_unpin_request(s, &grid, is_group, topic_id, live_ver).await?;
+            board_trace(
+                "unpin-retry",
+                &format!("ver={live_ver} code={}", board_error_code(&retry)),
+            );
+            return board_reject_nonzero(retry);
+        }
+    }
+    board_reject_nonzero(dec)
+}
+
+/// Unpin a chat message, resolving its missing `topic_id` from the server board if needed.
+/// If the message is already absent from the server's pinned board, succeeds cleanly so stale
+/// local pin flags can be cleared.
+pub async fn unpin_message_for_msg(
+    s: &Session,
+    thread_id: &str,
+    is_group: bool,
+    topic_id: &str,
+    msg: &ChatMessage,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    if !topic_id.trim().is_empty() {
+        return unpin_message(s, thread_id, is_group, topic_id).await;
+    }
+    let (topics, live_ver) = list_board_topics_with_version(s, thread_id, is_group).await?;
+    let matched = topics.iter().find(|t| {
+        t.msg_ids.iter().any(|id| {
+            id == &msg.id || (!msg.client_message_id.is_empty() && id == &msg.client_message_id)
+        })
+    });
+    let Some(topic) = matched else {
+        board_trace("unpin/resolve", "not found on server board; clearing local pin");
+        return Ok(json!({ "error_code": 0, "already_unpinned": true }));
+    };
+    let grid = board_grid(thread_id, is_group);
+    let dec = send_unpin_request(s, &grid, is_group, &topic.id, live_ver).await?;
+    if board_error_code(&dec) == 183 {
+        if let Ok((_, fresh_ver)) = list_board_topics_with_version(s, thread_id, is_group).await {
+            let retry = send_unpin_request(s, &grid, is_group, &topic.id, fresh_ver).await?;
+            return board_reject_nonzero(retry);
+        }
+    }
+    board_reject_nonzero(dec)
 }
 
 /// One pinned board item as the server reports it.
@@ -12009,6 +12216,10 @@ pub struct BoardTopic {
     /// Message ids from `topic.params` (`global_msg_id` / `client_msg_id`), used to match the
     /// pinned message back to a loaded bubble.
     pub msg_ids: Vec<String>,
+    /// Sender display name extracted from `topic.params.senderName`, if present.
+    pub sender: String,
+    /// Preview text extracted from `topic.params.title`, if present.
+    pub preview: String,
 }
 
 fn collect_msg_ids(params: &Value, out: &mut Vec<String>) {
@@ -12026,13 +12237,21 @@ fn collect_msg_ids(params: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// Parse a board list response into topics. `data` is normally a JSON object, but some endpoints
-/// hand it back as a JSON string.
-pub fn parse_board_topics(resp: &Value) -> Vec<BoardTopic> {
+/// Parse a board list response into `(topics, board_version)`. `data` is normally a JSON object,
+/// but some endpoints hand it back as a JSON string.
+pub fn parse_board_topics_with_version(resp: &Value) -> (Vec<BoardTopic>, i64) {
     let mut data = resp.get("data").cloned().unwrap_or(Value::Null);
     if let Value::String(txt) = &data {
         data = serde_json::from_str::<Value>(txt).unwrap_or(Value::Null);
     }
+    let version = data
+        .get("version")
+        .or_else(|| data.get("boardVersion"))
+        .or_else(|| resp.get("version"))
+        .or_else(|| resp.get("boardVersion"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+
     let mut raw: Vec<Value> = Vec::new();
     match &data {
         Value::Array(items) => raw.extend(items.iter().cloned()),
@@ -12063,21 +12282,45 @@ pub fn parse_board_topics(resp: &Value) -> Vec<BoardTopic> {
             continue;
         }
         let mut msg_ids: Vec<String> = Vec::new();
+        let mut sender = String::new();
+        let mut preview = String::new();
         if let Some(params) = item.get("params") {
             let params = match params {
                 Value::String(txt) => serde_json::from_str::<Value>(txt).unwrap_or(Value::Null),
                 other => other.clone(),
             };
             collect_msg_ids(&params, &mut msg_ids);
+            if let Some(s) = params
+                .get("senderName")
+                .or_else(|| params.get("sender"))
+                .and_then(Value::as_str)
+            {
+                sender = s.trim().to_string();
+            }
+            if let Some(p) = params
+                .get("title")
+                .or_else(|| params.get("msg"))
+                .and_then(Value::as_str)
+            {
+                preview = p.trim().to_string();
+            }
         }
-        out.push(BoardTopic { id, msg_ids });
+        out.push(BoardTopic {
+            id,
+            msg_ids,
+            sender,
+            preview,
+        });
     }
-    out
+    (out, version)
+}
+
+/// Parse a board list response into topics.
+pub fn parse_board_topics(resp: &Value) -> Vec<BoardTopic> {
+    parse_board_topics_with_version(resp).0
 }
 
 fn board_trace(label: &str, detail: &str) {
-    // Opt-in diagnostics: `CTDOZLITE_BOARD_TRACE=1` appends the board calls to `board_trace.log`
-    // (gitignored). Off by default: payloads carry conversation content.
     if std::env::var("CTDOZLITE_BOARD_TRACE").ok().as_deref() != Some("1") {
         return;
     }
@@ -12105,21 +12348,19 @@ async fn board_post_json(s: &Session, url: &str, body: &Value) -> Result<Value> 
     board_reject_nonzero(dec)
 }
 
-/// Fetch the pinned board items of a conversation, so pins made elsewhere show up here too.
+/// Fetch the pinned board items and current board version of a conversation.
 ///
-/// Zalo has two generations of this API and which one answers depends on the account/session, so
-/// both are tried in order and the first accepted reply wins:
-/// - 1-1: `GET /api/friendboard/list` (cmd `12065`), then `POST /api/board/oneone/list` (cmd `12432`).
-/// - group: `GET /api/board/pin/list` (cmd `12001`), then `GET /api/board/list` (cmd `12140`).
-pub async fn list_board_topics(
+/// - 1-1: `GET /api/friendboard/list` (cmd `12065`, `{ conversationId, version: 0 }`).
+/// - group: `GET /api/board/pin/list` (cmd `12001`), fallback `GET /api/board/list` (cmd `12140`).
+pub async fn list_board_topics_with_version(
     s: &Session,
     thread_id: &str,
     is_group: bool,
-) -> Result<Vec<BoardTopic>> {
+) -> Result<(Vec<BoardTopic>, i64)> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let grid = board_grid(thread_id);
+    let grid = board_grid(thread_id, is_group);
     let mut errors: Vec<String> = Vec::new();
 
     if is_group {
@@ -12132,9 +12373,9 @@ pub async fn list_board_topics(
             );
             match board_get_json(s, &url).await {
                 Ok(v) => {
-                    let topics = parse_board_topics(&v);
-                    board_trace("pin/list", &format!("ok topics={}", topics.len()));
-                    return Ok(topics);
+                    let (topics, ver) = parse_board_topics_with_version(&v);
+                    board_trace("pin/list", &format!("ok topics={} ver={ver}", topics.len()));
+                    return Ok((topics, ver));
                 }
                 Err(e) => {
                     board_trace("pin/list", &format!("err {e}"));
@@ -12154,9 +12395,12 @@ pub async fn list_board_topics(
             );
             match board_get_json(s, &url).await {
                 Ok(v) => {
-                    let topics = parse_board_topics(&v);
-                    board_trace("board/list", &format!("ok topics={}", topics.len()));
-                    return Ok(topics);
+                    let (topics, ver) = parse_board_topics_with_version(&v);
+                    board_trace(
+                        "board/list",
+                        &format!("ok topics={} ver={ver}", topics.len()),
+                    );
+                    return Ok((topics, ver));
                 }
                 Err(e) => {
                     board_trace("board/list", &format!("err {e}"));
@@ -12166,7 +12410,8 @@ pub async fn list_board_topics(
         }
     } else {
         let body = json!({
-            "uid": grid, "page": 0, "count": 50, "boardVersion": 0, "imei": s.imei,
+            "conversationId": grid,
+            "version": 0,
         });
         if let Ok(params) = s.encoded_params(&body) {
             let url = format!(
@@ -12176,9 +12421,12 @@ pub async fn list_board_topics(
             );
             match board_get_json(s, &url).await {
                 Ok(v) => {
-                    let topics = parse_board_topics(&v);
-                    board_trace("friendboard/list", &format!("ok topics={}", topics.len()));
-                    return Ok(topics);
+                    let (topics, ver) = parse_board_topics_with_version(&v);
+                    board_trace(
+                        "friendboard/list",
+                        &format!("ok topics={} ver={ver}", topics.len()),
+                    );
+                    return Ok((topics, ver));
                 }
                 Err(e) => {
                     board_trace("friendboard/list", &format!("err {e}"));
@@ -12186,34 +12434,20 @@ pub async fn list_board_topics(
                 }
             }
         }
-        // `getListBoardOneOne`: GET, and everything except `objectData` sits inside that JSON
-        // string — sending it as a POST body is what returned a generic -1.
-        let object = json!({
-            "uid": grid, "board_type": 0, "page": 0, "count": 50,
-            "last_id": 0, "last_type": 0,
-        });
-        let body = json!({ "objectData": object.to_string() });
-        if let Ok(params) = s.encoded_params(&body) {
-            let url = format!(
-                "{}/api/board/oneone/list?{}&params={params}",
-                crate::endpoints::GROUP_BOARD,
-                s.common_params()
-            );
-            match board_get_json(s, &url).await {
-                Ok(v) => {
-                    let topics = parse_board_topics(&v);
-                    board_trace("oneone/list", &format!("ok topics={}", topics.len()));
-                    return Ok(topics);
-                }
-                Err(e) => {
-                    board_trace("oneone/list", &format!("err {e}"));
-                    errors.push(format!("oneone/list: {e}"));
-                }
-            }
-        }
     }
 
     anyhow::bail!("{}", errors.join(" · "))
+}
+
+/// Fetch the pinned board items of a conversation, so pins made elsewhere show up here too.
+pub async fn list_board_topics(
+    s: &Session,
+    thread_id: &str,
+    is_group: bool,
+) -> Result<Vec<BoardTopic>> {
+    list_board_topics_with_version(s, thread_id, is_group)
+        .await
+        .map(|(topics, _)| topics)
 }
 
 /// Pin or unpin a conversation (`updatePinnedConversationsV2` @ `compact-app-pc.js:14354215`, cmd `12122`).
@@ -16104,5 +16338,108 @@ mod voice_parse_tests {
         });
         let parsed_text = parse_chat_message(&plain_text_link).expect("plain text link");
         assert_ne!(parsed_text.kind, crate::message_model::MessageKind::Voice);
+    }
+}
+
+#[cfg(test)]
+mod board_pin_protocol_tests {
+    use super::*;
+
+    #[test]
+    fn oneone_pin_body_uses_nested_topic_and_conversation_id() {
+        let msg = ChatMessage {
+            id: "9001".to_string(),
+            client_message_id: "1700001".to_string(),
+            sender: "Bạn".to_string(),
+            text: "Ghim tin 1-1".to_string(),
+            is_outgoing: true,
+            kind: crate::message_model::MessageKind::Text,
+            ..Default::default()
+        };
+        let params = message_topic_params(&msg, "u123456", "999888", "Alice");
+        assert_eq!(params["global_msg_id"], "9001");
+        assert_eq!(params["client_msg_id"], "1700001");
+        assert_eq!(params["senderUid"], "999888");
+        assert_eq!(params["senderName"], "Alice");
+        assert_eq!(params["title"], "Ghim tin 1-1");
+        assert_eq!(params["msg_type"], 1);
+
+        let body = oneone_pin_topic_body(&board_grid("u123456", false), params.to_string(), 7);
+        assert_eq!(body["conversationId"], "123456");
+        assert_eq!(body["version"], 7);
+        assert_eq!(body["lang"], "vi");
+        assert!(body.get("uid").is_none());
+        assert!(body.get("needPin").is_none());
+        assert_eq!(body["topic"]["type"], MSG_TOPIC);
+        assert_eq!(body["topic"]["pinAct"], 1);
+        assert_eq!(body["topic"]["src"], -1);
+    }
+
+    #[test]
+    fn group_pin_body_omits_need_pin_and_src() {
+        let msg = ChatMessage {
+            id: "9002".to_string(),
+            client_message_id: "1700002".to_string(),
+            sender: "Bob".to_string(),
+            text: "".to_string(),
+            is_outgoing: false,
+            kind: crate::message_model::MessageKind::Photo,
+            ..Default::default()
+        };
+        let params = message_topic_params(&msg, "g555000", "999888", "Alice");
+        assert_eq!(params["msg_type"], 32);
+        assert_eq!(params["title"], "[Hình ảnh]");
+        assert_eq!(params["senderName"], "Bob");
+
+        let body = group_pin_topic_body(&board_grid("g555000", true), params.to_string(), "imei-1");
+        assert_eq!(body["grid"], "555000");
+        assert_eq!(body["type"], MSG_TOPIC);
+        assert_eq!(body["pinAct"], 1);
+        assert_eq!(body["imei"], "imei-1");
+        assert!(body.get("needPin").is_none());
+        assert!(body.get("src").is_none());
+    }
+
+    #[test]
+    fn unpin_body_matches_oneone_and_group_schemas() {
+        let g = unpin_topic_body("555000", true, "t-group-1", 4);
+        assert_eq!(g["grid"], "555000");
+        assert_eq!(g["boardVersion"], 4);
+        assert_eq!(g["topics"][0]["topicId"], "t-group-1");
+        assert_eq!(g["topics"][0]["topicType"], MSG_TOPIC);
+
+        let f = unpin_topic_body("123456", false, "t-11-1", 9);
+        assert_eq!(f["conversationId"], "123456");
+        assert_eq!(f["version"], 9);
+        assert_eq!(f["lang"], "vi");
+        assert!(f.get("uid").is_none());
+        assert_eq!(f["topics"][0]["topicId"], "t-11-1");
+        assert_eq!(f["topics"][0]["topicType"], MSG_TOPIC);
+    }
+
+    #[test]
+    fn parse_board_topics_extracts_version_sender_and_preview() {
+        let resp = json!({
+            "error_code": 0,
+            "data": {
+                "version": 12,
+                "data": [
+                    {
+                        "id": "topic-abc",
+                        "params": "{\"global_msg_id\":\"8881\",\"client_msg_id\":\"1701\",\"senderName\":\"Alice\",\"title\":\"Hello pinned\"}"
+                    }
+                ]
+            }
+        });
+        let (topics, ver) = parse_board_topics_with_version(&resp);
+        assert_eq!(ver, 12);
+        assert_eq!(topics.len(), 1);
+        assert_eq!(topics[0].id, "topic-abc");
+        assert_eq!(topics[0].msg_ids, vec!["8881", "1701"]);
+        assert_eq!(topics[0].sender, "Alice");
+        assert_eq!(topics[0].preview, "Hello pinned");
+
+        let created = json!({ "error_code": 0, "data": { "topic": { "id": "topic-xyz" } } });
+        assert_eq!(extract_created_topic_id(&created), "topic-xyz");
     }
 }

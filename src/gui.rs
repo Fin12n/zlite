@@ -1709,8 +1709,9 @@ pub enum GuiEvent {
         phone_error: Option<String>,
         warnings: Vec<String>,
     },
-    /// Result of pinning/unpinning a single chat message through the group-board API.
+    /// Result of pinning/unpinning a single chat message through the board API.
     MessagePinResult {
+        epoch: u64,
         thread_id: String,
         msg_id: String,
         pin: bool,
@@ -1729,6 +1730,7 @@ pub enum GuiEvent {
     },
     /// Server-side pinned board items for one conversation.
     BoardPinsUpdated {
+        epoch: u64,
         thread_id: String,
         topics: Vec<crate::chat::BoardTopic>,
         error: Option<String>,
@@ -3433,6 +3435,10 @@ pub struct ZaloGuiApp {
     pub(crate) pending_leave_group: Option<(usize, String, String)>,
     /// Group poll cards (session-only), keyed by poll id.
     polls: HashMap<String, PollCardState>,
+    /// Server-side pinned board topics cached per thread id.
+    board_pins_by_thread: HashMap<String, Vec<crate::chat::BoardTopic>>,
+    /// Unix timestamp (seconds) of the last board pin refresh per thread id.
+    board_pins_fetched_at: HashMap<String, i64>,
     /// Xem trước tài liệu (session-only): msg_id → text đã trích.
     doc_previews: crate::mem_compact::CompressedTextCache,
     memory_compact_ticks: u32,
@@ -3995,6 +4001,8 @@ impl ZaloGuiApp {
             pending_delete_thread: None,
             pending_leave_group: None,
             polls: HashMap::new(),
+            board_pins_by_thread: HashMap::new(),
+            board_pins_fetched_at: HashMap::new(),
             doc_previews: crate::mem_compact::CompressedTextCache::new(32, 1024 * 1024),
             memory_compact_ticks: 0,
             doc_preview_blobs: crate::mem_compact::BoundedCache::new(4, 4 * 1024 * 1024),
@@ -5695,12 +5703,36 @@ impl ZaloGuiApp {
         }
     }
 
-    /// Re-read the pinned board of the open thread, throttled.
-    ///
-    /// Parked for now: `friendboard/list` rejects the request shapes we can build (error 114), so
-    /// polling only produced a toast on every thread switch. The read-back will come from the
-    /// socket control events (`pin_message` / `unpin_topic`) instead.
-    fn maybe_refresh_board_pins(&mut self) {}
+    /// Re-read the pinned board of the open thread, throttled to once per 30s unless `force`.
+    fn maybe_refresh_board_pins(&mut self, force: bool) {
+        if !self.is_logged_in || self.account_switch_in_flight {
+            return;
+        }
+        let Some(thread) = self.threads.get(self.selected_thread_index) else {
+            return;
+        };
+        let thread_id = thread.id.clone();
+        let is_group = thread.is_group;
+        if thread_id.is_empty() {
+            return;
+        }
+        let now = crate::login::unix_now();
+        if !force {
+            if let Some(&last) = self.board_pins_fetched_at.get(&thread_id) {
+                if now.saturating_sub(last) < 30 {
+                    return;
+                }
+            }
+        }
+        self.board_pins_fetched_at.insert(thread_id.clone(), now);
+        if let Some(wtx) = WORKER_TX.get() {
+            let _ = wtx.send(WorkerCmd::RefreshBoardPins {
+                epoch: self.active_account_epoch,
+                thread_id,
+                is_group,
+            });
+        }
+    }
 
     fn persist_threads_async(&self) {
         self.publish_known_threads();
@@ -6173,6 +6205,8 @@ impl ZaloGuiApp {
         self.status_msg = "Đã đăng xuất".into();
         // Đăng xuất → cache nhóm không còn giá trị.
         self.group_note_drafts.clear();
+        self.board_pins_by_thread.clear();
+        self.board_pins_fetched_at.clear();
         self.group_note_loaded.clear();
         self.group_note_edited_at.clear();
         self.group_note_save_retry_at.clear();
@@ -6654,6 +6688,8 @@ impl ZaloGuiApp {
                         self.image_print_modal = None;
                         self.flush_group_note_pending();
                         self.group_note_drafts.clear();
+        self.board_pins_by_thread.clear();
+        self.board_pins_fetched_at.clear();
                         self.group_note_loaded.clear();
                         self.group_note_edited_at.clear();
                         self.group_note_save_retry_at.clear();
@@ -7384,7 +7420,7 @@ impl ZaloGuiApp {
                         }
                         // A pin/unpin from another device arrives only as an event message, so the
                         // board has to be re-read before the banner/chips can match the server.
-                        self.maybe_refresh_board_pins();
+                        self.maybe_refresh_board_pins(false);
                         self.reconcile_draft_reply_quotes();
                     }
                     self.status_msg = format!("Trực tuyến · Cập nhật {}", crate::ui::clock());
@@ -7439,6 +7475,8 @@ impl ZaloGuiApp {
                     }
                     // Group Workspace cache theo DB cũ → xoá cùng.
                     self.group_note_drafts.clear();
+        self.board_pins_by_thread.clear();
+        self.board_pins_fetched_at.clear();
                     self.group_note_loaded.clear();
                     self.group_note_edited_at.clear();
                     self.group_note_save_retry_at.clear();
@@ -7545,6 +7583,8 @@ impl ZaloGuiApp {
                     self.hydrating_threads.clear();
                     self.vanish_user_disabled.clear();
                     self.group_note_drafts.clear();
+        self.board_pins_by_thread.clear();
+        self.board_pins_fetched_at.clear();
                     self.group_note_loaded.clear();
                     self.group_note_edited_at.clear();
                     self.group_note_save_retry_at.clear();
@@ -9463,32 +9503,63 @@ impl ZaloGuiApp {
                     self.show_toast(msg);
                 }
                 GuiEvent::MessagePinResult {
+                    epoch,
                     thread_id,
                     msg_id,
                     pin,
                     topic_id,
                     error,
                 } => {
+                    if epoch != self.active_account_epoch {
+                        continue;
+                    }
                     if let Some(err) = error {
-                        // The server refused the board call: roll the optimistic flip back.
                         if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
                             if let Some(m) = t.messages.iter_mut().find(|m| m.id == msg_id) {
                                 m.is_pinned = !pin;
-                                if !pin {
+                                if pin {
                                     m.board_topic_id.clear();
                                 }
                             }
                         }
-                        let msg = format!("⚠️ Không ghim được tin nhắn: {err}");
+                        self.persist_threads_async();
+                        let action_label = if pin {
+                            "Không ghim được tin nhắn"
+                        } else {
+                            "Không bỏ ghim được tin nhắn"
+                        };
+                        let msg = format!("⚠️ {action_label}: {err}");
                         self.status_msg = msg.clone();
                         self.show_toast(msg);
-                    } else if !topic_id.is_empty() {
+                    } else {
                         if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
                             if let Some(m) = t.messages.iter_mut().find(|m| m.id == msg_id) {
-                                m.board_topic_id = topic_id;
+                                m.is_pinned = pin;
+                                if pin {
+                                    if !topic_id.is_empty() {
+                                        m.board_topic_id = topic_id.clone();
+                                    }
+                                } else {
+                                    m.board_topic_id.clear();
+                                }
                             }
                         }
+                        if !pin {
+                            if let Some(list) = self.board_pins_by_thread.get_mut(&thread_id) {
+                                list.retain(|topic| {
+                                    !topic.msg_ids.iter().any(|id| id == &msg_id)
+                                });
+                            }
+                        }
+                        let ok_msg = if pin {
+                            "Đã ghim tin nhắn".to_string()
+                        } else {
+                            "Đã bỏ ghim tin nhắn".to_string()
+                        };
+                        self.status_msg = ok_msg.clone();
+                        self.show_toast(ok_msg);
                         self.persist_threads_async();
+                        self.maybe_refresh_board_pins(true);
                     }
                 }
                 GuiEvent::PollDetailLoaded { poll_id, result } => {
@@ -9522,16 +9593,17 @@ impl ZaloGuiApp {
                     self.show_toast(toast);
                 }
                 GuiEvent::BoardPinsUpdated {
+                    epoch,
                     thread_id,
                     topics,
                     error,
                 } => {
-                    if let Some(_err) = error {
-                        // Board read-back is parked (the list API rejects every shape we can build),
-                        // so stay completely silent: a toast on each thread switch is unacceptable.
-                    } else {
-                        // The server is authoritative: match each topic back to its bubble and drop
-                        // stale local pin flags inside this thread.
+                    if epoch != self.active_account_epoch {
+                        continue;
+                    }
+                    if error.is_none() {
+                        self.board_pins_by_thread
+                            .insert(thread_id.clone(), topics.clone());
                         let pinned_ids: Vec<String> =
                             topics.iter().map(|t| t.id.clone()).collect();
                         if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {

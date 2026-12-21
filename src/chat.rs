@@ -155,6 +155,9 @@ pub struct TextEffect {
     /// Strikethrough text style (`s` in Zalo `textProperties`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub strike: bool,
+    /// Zalo Mobile `propertyExt.ext.decorInfo.typoId` (`decorType: 4`, e.g. `13598` = Young, `15433` = Pixel).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typo_id: Option<u64>,
     /// Lossless raw `propertyExt` payload when received from Zalo Mobile/WS.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_property_ext: Option<Value>,
@@ -170,10 +173,11 @@ impl TextEffect {
             && !self.bold
             && !self.underline
             && !self.strike
+            && self.typo_id.is_none()
             && self.raw_property_ext.is_none()
     }
 
-    /// Returns `true` when any user-visible style (size, color, font, italic, bold, underline, strike) is set.
+    /// Returns `true` when any user-visible style (size, color, font, italic, bold, underline, strike, typo_id) is set.
     pub fn has_visual_style(&self) -> bool {
         !self.size.is_empty()
             || !self.color.is_empty()
@@ -182,6 +186,7 @@ impl TextEffect {
             || self.bold
             || self.underline
             || self.strike
+            || self.typo_id.is_some()
     }
 
     /// Optional trace helper for `CTDOZLITE_TEXTFX_TRACE=1` (logs formatting metadata only).
@@ -275,6 +280,27 @@ impl TextEffect {
                         _ => None,
                     };
                     if let Some(ev) = ext_val {
+                        if let Some(tid) = ev
+                            .get("decorInfo")
+                            .and_then(|d| d.get("typoId"))
+                            .and_then(Value::as_u64)
+                        {
+                            fx.typo_id = Some(tid);
+                            meaningful = true;
+                            match tid {
+                                13598 => {
+                                    fx.font = "young".to_string();
+                                    if fx.color.is_empty() {
+                                        fx.color = "f7b503".to_string();
+                                    }
+                                    fx.italic = true;
+                                }
+                                15433 => {
+                                    fx.font = "pixel".to_string();
+                                }
+                                _ => {}
+                            }
+                        }
                         if let Some(fs) = ev
                             .get("fontStyle")
                             .or_else(|| ev.get("font"))
@@ -3004,6 +3030,25 @@ pub(crate) async fn send_message_with_client_id_and_effect(
     if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
         map.insert("textProperties".into(), json!(tp));
     }
+    if let (Some(tid), Some(map)) = (
+        text_effect.and_then(|e| e.typo_id),
+        body.as_object_mut(),
+    ) {
+        let ext_json = json!({
+            "decorInfo": { "decorType": 4, "typoId": tid }
+        })
+        .to_string();
+        map.insert(
+            "propertyExt".into(),
+            json!({
+                "color": -1,
+                "size": -1,
+                "type": -1,
+                "subType": 0,
+                "ext": ext_json,
+            }),
+        );
+    }
     let params = s.encoded_params(&body)?;
 
     let host = if s.domains.chat.contains("-msg-chat.")
@@ -3071,6 +3116,25 @@ pub(crate) async fn send_group_message_with_client_id_and_effect(
     ]);
     if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
         map.insert("textProperties".into(), json!(tp));
+    }
+    if let (Some(tid), Some(map)) = (
+        text_effect.and_then(|e| e.typo_id),
+        body.as_object_mut(),
+    ) {
+        let ext_json = json!({
+            "decorInfo": { "decorType": 4, "typoId": tid }
+        })
+        .to_string();
+        map.insert(
+            "propertyExt".into(),
+            json!({
+                "color": -1,
+                "size": -1,
+                "type": -1,
+                "subType": 0,
+                "ext": ext_json,
+            }),
+        );
     }
     let params = s.encoded_params(&body)?;
     let url = format!(
@@ -16794,6 +16858,7 @@ mod text_effect_protocol_tests {
             bold: false,
             underline: true,
             strike: false,
+            typo_id: None,
             raw_property_ext: None,
         };
         let (clean, props) = extract_zalo_rtf_text_properties_with_effect("Hi", Some(&fx));
@@ -16864,5 +16929,43 @@ mod text_effect_protocol_tests {
         });
         let parsed_unset = parse_chat_message(&unset_item).expect("unset msg");
         assert!(parsed_unset.text_effect.is_none());
+
+        let decor_young = json!({
+            "msgId": "505",
+            "msgType": "webchat",
+            "uidFrom": "123",
+            "content": "Yuu",
+            "propertyExt": {
+                "size": -1,
+                "color": -1,
+                "type": -1,
+                "subType": 0,
+                "ext": "{\"decorInfo\":{\"decorType\":4,\"typoId\":13598}}"
+            }
+        });
+        let parsed_young = parse_chat_message(&decor_young).expect("young decor");
+        let fx_y = parsed_young.text_effect.expect("young fx");
+        assert_eq!(fx_y.typo_id, Some(13598));
+        assert_eq!(fx_y.font, "young");
+        assert_eq!(fx_y.color, "f7b503");
+        assert!(fx_y.italic);
+
+        let decor_pixel = json!({
+            "msgId": "506",
+            "msgType": "webchat",
+            "uidFrom": "123",
+            "content": "Hhy",
+            "propertyExt": {
+                "size": -1,
+                "color": -1,
+                "type": -1,
+                "subType": 0,
+                "ext": "{\"decorInfo\":{\"decorType\":4,\"typoId\":15433}}"
+            }
+        });
+        let parsed_pixel = parse_chat_message(&decor_pixel).expect("pixel decor");
+        let fx_p = parsed_pixel.text_effect.expect("pixel fx");
+        assert_eq!(fx_p.typo_id, Some(15433));
+        assert_eq!(fx_p.font, "pixel");
     }
 }

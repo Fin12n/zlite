@@ -10458,14 +10458,38 @@ impl ZaloGuiApp {
                                                         &str,
                                                         &str,
                                                         &str,
+                                                        &str,
+                                                        Option<u64>,
                                                         Color32,
                                                         bool,
                                                         bool,
-                                                    ); 7] = [
+                                                    ); 9] = [
                                                         (
                                                             "Mặc định",
                                                             "",
                                                             "",
+                                                            "",
+                                                            None,
+                                                            pill_default_ink,
+                                                            false,
+                                                            false,
+                                                        ),
+                                                        (
+                                                            "Young",
+                                                            "",
+                                                            "f7b503",
+                                                            "young",
+                                                            Some(13598),
+                                                            Color32::from_rgb(214, 152, 0),
+                                                            true,
+                                                            false,
+                                                        ),
+                                                        (
+                                                            "Pixel",
+                                                            "",
+                                                            "",
+                                                            "pixel",
+                                                            Some(15433),
                                                             pill_default_ink,
                                                             false,
                                                             false,
@@ -10474,6 +10498,8 @@ impl ZaloGuiApp {
                                                             "Nổi bật",
                                                             "",
                                                             "db342e",
+                                                            "",
+                                                            None,
                                                             Color32::from_rgb(219, 52, 46),
                                                             false,
                                                             true,
@@ -10482,6 +10508,8 @@ impl ZaloGuiApp {
                                                             "Ấm áp",
                                                             "large",
                                                             "f27806",
+                                                            "",
+                                                            None,
                                                             Color32::from_rgb(242, 120, 6),
                                                             false,
                                                             false,
@@ -10490,6 +10518,8 @@ impl ZaloGuiApp {
                                                             "Nắng",
                                                             "",
                                                             "f7b503",
+                                                            "",
+                                                            None,
                                                             Color32::from_rgb(214, 152, 0),
                                                             true,
                                                             false,
@@ -10498,6 +10528,8 @@ impl ZaloGuiApp {
                                                             "Tươi mới",
                                                             "",
                                                             "15a85f",
+                                                            "",
+                                                            None,
                                                             Color32::from_rgb(21, 168, 95),
                                                             false,
                                                             true,
@@ -10506,6 +10538,8 @@ impl ZaloGuiApp {
                                                             "Siêu to",
                                                             "giant",
                                                             "",
+                                                            "",
+                                                            None,
                                                             pill_default_ink,
                                                             false,
                                                             true,
@@ -10514,6 +10548,8 @@ impl ZaloGuiApp {
                                                             "Chữ nhỏ",
                                                             "small",
                                                             "",
+                                                            "",
+                                                            None,
                                                             Color32::from_rgb(80, 90, 108),
                                                             false,
                                                             false,
@@ -10523,6 +10559,8 @@ impl ZaloGuiApp {
                                                         flabel,
                                                         fsize,
                                                         fhex,
+                                                        ffont,
+                                                        ftypo,
                                                         fink,
                                                         fitalic,
                                                         fbold,
@@ -10532,16 +10570,21 @@ impl ZaloGuiApp {
                                                             == fsize
                                                             && self.composer_text_effect.color
                                                                 == fhex
+                                                            && self.composer_text_effect.font
+                                                                == ffont
+                                                            && self.composer_text_effect.typo_id
+                                                                == ftypo
                                                             && self.composer_text_effect.italic
                                                                 == fitalic
                                                             && self.composer_text_effect.bold
                                                                 == fbold
                                                             && !self.composer_text_effect.underline
                                                             && !self.composer_text_effect.strike;
-                                                        let fam = if fbold {
-                                                            font_family_semibold()
-                                                        } else {
-                                                            egui::FontFamily::Proportional
+                                                        let fam = match ffont {
+                                                            "young" => font_family_textfx_script(),
+                                                            "pixel" => font_family_textfx_mono(),
+                                                            _ if fbold => font_family_semibold(),
+                                                            _ => egui::FontFamily::Proportional,
                                                         };
                                                         let fpx = match fsize {
                                                             "giant" => 15.0,
@@ -10608,11 +10651,12 @@ impl ZaloGuiApp {
                                                                 crate::chat::TextEffect {
                                                                     size: fsize.to_string(),
                                                                     color: fhex.to_string(),
-                                                                    font: String::new(),
+                                                                    font: ffont.to_string(),
                                                                     italic: fitalic,
                                                                     bold: fbold,
                                                                     underline: false,
                                                                     strike: false,
+                                                                    typo_id: ftypo,
                                                                     raw_property_ext: None,
                                                                 };
                                                         }

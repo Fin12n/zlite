@@ -132,6 +132,78 @@ impl OaRichCard {
 
 /// Optional rich text effect (size, color, font style) decoded from Zalo `propertyExt`
 /// or `textProperties` (`styles`), and encoded to Zalo's native `textProperties` on send.
+/// A char-indexed rich-text formatting span within a plain text message.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RtfSpan {
+    /// Inclusive character index in the plain text.
+    pub start: usize,
+    /// Exclusive character index in the plain text.
+    pub end: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bold: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub italic: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub underline: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub strike: bool,
+    /// Size preset: `"giant"` (`f_20`), `"large"` (`f_18`), `"small"` (`f_13`), or empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub size: String,
+    /// Optional 6-digit lowercase hex color without `#`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color: String,
+}
+
+impl RtfSpan {
+    /// Returns `true` when this span carries at least one visual style attribute.
+    pub fn has_style(&self) -> bool {
+        self.bold
+            || self.italic
+            || self.underline
+            || self.strike
+            || !self.size.is_empty()
+            || !self.color.is_empty()
+    }
+
+    /// Returns `true` when two spans share identical visual style attributes.
+    pub fn same_style(&self, other: &Self) -> bool {
+        self.bold == other.bold
+            && self.italic == other.italic
+            && self.underline == other.underline
+            && self.strike == other.strike
+            && self.size == other.size
+            && self.color == other.color
+    }
+
+    /// Encode this span's style attributes into Zalo's comma-separated `st` token string.
+    pub fn to_zalo_st_tokens(&self) -> String {
+        let mut tokens: Vec<String> = Vec::new();
+        match self.size.as_str() {
+            "giant" => tokens.push("f_20".to_string()),
+            "large" => tokens.push("f_18".to_string()),
+            "small" => tokens.push("f_13".to_string()),
+            _ => {}
+        }
+        if self.color.len() == 6 && self.color.chars().all(|c| c.is_ascii_hexdigit()) {
+            tokens.push(format!("c_{}", self.color.to_ascii_lowercase()));
+        }
+        if self.bold {
+            tokens.push("b".to_string());
+        }
+        if self.italic {
+            tokens.push("i".to_string());
+        }
+        if self.underline {
+            tokens.push("u".to_string());
+        }
+        if self.strike {
+            tokens.push("s".to_string());
+        }
+        tokens.join(",")
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TextEffect {
     /// Size preset: `"giant"` (`f_20`), `"large"` (`f_18`), `"small"` (`f_13`), or empty (`normal`).
@@ -155,6 +227,9 @@ pub struct TextEffect {
     /// Strikethrough text style (`s` in Zalo `textProperties`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub strike: bool,
+    /// Per-range rich-text formatting spans (normalized, sorted, non-overlapping char ranges).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spans: Vec<RtfSpan>,
     /// Zalo Mobile `propertyExt.ext.decorInfo.typoId` (`decorType: 4`, e.g. `15433` = Young, `13598` = Pixel).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typo_id: Option<u64>,
@@ -173,11 +248,12 @@ impl TextEffect {
             && !self.bold
             && !self.underline
             && !self.strike
+            && self.spans.is_empty()
             && self.typo_id.is_none()
             && self.raw_property_ext.is_none()
     }
 
-    /// Returns `true` when any user-visible style (size, color, font, italic, bold, underline, strike, typo_id) is set.
+    /// Returns `true` when any user-visible style (size, color, font, italic, bold, underline, strike, spans, typo_id) is set.
     pub fn has_visual_style(&self) -> bool {
         !self.size.is_empty()
             || !self.color.is_empty()
@@ -186,7 +262,224 @@ impl TextEffect {
             || self.bold
             || self.underline
             || self.strike
+            || !self.spans.is_empty()
             || self.typo_id.is_some()
+    }
+
+    /// Returns `true` when caret-level inline typing flags are set (excluding `spans`).
+    pub fn has_caret_style(&self) -> bool {
+        !self.size.is_empty()
+            || !self.color.is_empty()
+            || self.italic
+            || self.bold
+            || self.underline
+            || self.strike
+    }
+
+    /// Convert current caret typing flags into an [`RtfSpan`] template for `start..end`.
+    pub fn caret_span(&self, start: usize, end: usize) -> RtfSpan {
+        RtfSpan {
+            start,
+            end,
+            bold: self.bold,
+            italic: self.italic,
+            underline: self.underline,
+            strike: self.strike,
+            size: self.size.clone(),
+            color: self.color.clone(),
+        }
+    }
+
+    /// Normalize `self.spans`: sort by `start`, drop empty/unstyled, and merge adjacent identical spans.
+    pub fn normalize_spans(&mut self) {
+        self.spans.retain(|s| s.start < s.end && s.has_style());
+        self.spans.sort_by_key(|s| (s.start, s.end));
+        let mut merged: Vec<RtfSpan> = Vec::with_capacity(self.spans.len());
+        for sp in self.spans.drain(..) {
+            if let Some(last) = merged.last_mut() {
+                if last.end == sp.start && last.same_style(&sp) {
+                    last.end = sp.end;
+                    continue;
+                }
+            }
+            merged.push(sp);
+        }
+        self.spans = merged;
+    }
+
+    /// Apply a style mutation to the char range `start..end`, splitting/merging existing spans cleanly.
+    pub fn apply_style_range<F>(&mut self, start: usize, end: usize, mutate: F)
+    where
+        F: Fn(&mut RtfSpan),
+    {
+        if start >= end {
+            return;
+        }
+        let mut pts: Vec<usize> = Vec::with_capacity(self.spans.len() * 2 + 2);
+        pts.push(start);
+        pts.push(end);
+        for sp in &self.spans {
+            if sp.start < sp.end {
+                pts.push(sp.start);
+                pts.push(sp.end);
+            }
+        }
+        pts.sort_unstable();
+        pts.dedup();
+        let old = std::mem::take(&mut self.spans);
+        let mut out: Vec<RtfSpan> = Vec::with_capacity(pts.len());
+        for win in pts.windows(2) {
+            let a = win[0];
+            let b = win[1];
+            if a >= b {
+                continue;
+            }
+            let mut seg = old
+                .iter()
+                .find(|s| s.start <= a && s.end >= b)
+                .cloned()
+                .unwrap_or_default();
+            seg.start = a;
+            seg.end = b;
+            if a >= start && b <= end {
+                mutate(&mut seg);
+            }
+            if seg.has_style() {
+                out.push(seg);
+            }
+        }
+        self.spans = out;
+        self.normalize_spans();
+    }
+
+    /// Inspect the active style across char range `start..end` (a flag is `true` iff every char in the range has it).
+    pub fn selection_style_flags(&self, start: usize, end: usize) -> RtfSpan {
+        if start >= end {
+            return self.caret_span(0, 0);
+        }
+        let mut all_bold = true;
+        let mut all_italic = true;
+        let mut all_under = true;
+        let mut all_strike = true;
+        let mut common_size: Option<String> = None;
+        let mut common_color: Option<String> = None;
+        let mut pos = start;
+        while pos < end {
+            let (seg_end, sp_opt) = match self.spans.iter().find(|s| s.start <= pos && s.end > pos)
+            {
+                Some(sp) => (sp.end.min(end), Some(sp)),
+                None => {
+                    let next_start = self
+                        .spans
+                        .iter()
+                        .filter(|s| s.start > pos)
+                        .map(|s| s.start)
+                        .min()
+                        .unwrap_or(end);
+                    (next_start.min(end), None)
+                }
+            };
+            let (b, i, u, s, sz, col) = match sp_opt {
+                Some(sp) => (
+                    sp.bold,
+                    sp.italic,
+                    sp.underline,
+                    sp.strike,
+                    sp.size.as_str(),
+                    sp.color.as_str(),
+                ),
+                None => (false, false, false, false, "", ""),
+            };
+            all_bold &= b;
+            all_italic &= i;
+            all_under &= u;
+            all_strike &= s;
+            match &common_size {
+                None => common_size = Some(sz.to_string()),
+                Some(prev) if prev.as_str() != sz => common_size = Some(String::new()),
+                _ => {}
+            }
+            match &common_color {
+                None => common_color = Some(col.to_string()),
+                Some(prev) if prev.as_str() != col => common_color = Some(String::new()),
+                _ => {}
+            }
+            pos = seg_end.max(pos + 1);
+        }
+        RtfSpan {
+            start,
+            end,
+            bold: all_bold,
+            italic: all_italic,
+            underline: all_under,
+            strike: all_strike,
+            size: common_size.unwrap_or_default(),
+            color: common_color.unwrap_or_default(),
+        }
+    }
+
+    /// Shift/trim `self.spans` after `prev_text` is edited into `new_text`, stamping active caret style onto inserted chars.
+    pub fn adjust_spans_for_text_edit(&mut self, prev_text: &str, new_text: &str) {
+        if prev_text == new_text {
+            return;
+        }
+        if new_text.is_empty() {
+            self.spans.clear();
+            return;
+        }
+        let old_chars: Vec<char> = prev_text.chars().collect();
+        let new_chars: Vec<char> = new_text.chars().collect();
+        let old_len = old_chars.len();
+        let new_len = new_chars.len();
+        let mut prefix = 0usize;
+        while prefix < old_len && prefix < new_len && old_chars[prefix] == new_chars[prefix] {
+            prefix += 1;
+        }
+        let mut suffix = 0usize;
+        while suffix < (old_len - prefix)
+            && suffix < (new_len - prefix)
+            && old_chars[old_len - 1 - suffix] == new_chars[new_len - 1 - suffix]
+        {
+            suffix += 1;
+        }
+        let old_end = old_len - suffix;
+        let new_end = new_len - suffix;
+        let delta = new_end as isize - old_end as isize;
+
+        let mut updated: Vec<RtfSpan> = Vec::with_capacity(self.spans.len() + 1);
+        for mut sp in self.spans.drain(..) {
+            if sp.end <= prefix {
+                updated.push(sp);
+            } else if sp.start >= old_end {
+                sp.start = (sp.start as isize + delta).max(0) as usize;
+                sp.end = (sp.end as isize + delta).max(0) as usize;
+                if sp.start < sp.end {
+                    updated.push(sp);
+                }
+            } else {
+                if sp.start < prefix {
+                    let mut left = sp.clone();
+                    left.end = prefix;
+                    if left.start < left.end {
+                        updated.push(left);
+                    }
+                }
+                if sp.end > old_end {
+                    let mut right = sp;
+                    right.start = new_end;
+                    right.end = (right.end as isize + delta).max(new_end as isize) as usize;
+                    if right.start < right.end {
+                        updated.push(right);
+                    }
+                }
+            }
+        }
+        self.spans = updated;
+        if new_end > prefix && self.has_caret_style() {
+            let caret = self.caret_span(prefix, new_end);
+            self.spans.push(caret);
+        }
+        self.normalize_spans();
     }
 
     /// Optional trace helper for `CTDOZLITE_TEXTFX_TRACE=1` (logs formatting metadata only).
@@ -355,43 +648,109 @@ impl TextEffect {
                         .and_then(|v| v.get("styles"))
                         .and_then(Value::as_array)
                     {
-                        let title_len = rv
-                            .get("title")
-                            .and_then(Value::as_str)
-                            .map(|t| t.encode_utf16().count())
-                            .unwrap_or(0);
+                        let title_str = rv.get("title").and_then(Value::as_str).unwrap_or("");
+                        let title_len = title_str.encode_utf16().count();
+                        let u16_to_char = |u16_idx: usize| -> usize {
+                            let mut u16_acc = 0usize;
+                            for (ci, ch) in title_str.chars().enumerate() {
+                                if u16_acc >= u16_idx {
+                                    return ci;
+                                }
+                                u16_acc += ch.len_utf16();
+                            }
+                            title_str.chars().count()
+                        };
                         for st_obj in styles {
                             let start = st_obj.get("start").and_then(Value::as_u64).unwrap_or(0) as usize;
                             let len = st_obj.get("len").and_then(Value::as_u64).unwrap_or(0) as usize;
                             let covers_msg = title_len == 0 || (start == 0 && len >= title_len);
+                            let Some(st_str) = st_obj.get("st").and_then(Value::as_str) else {
+                                continue;
+                            };
                             if !covers_msg {
+                                if len > 0 && start + len <= title_len {
+                                    let cs = u16_to_char(start);
+                                    let ce = u16_to_char(start + len);
+                                    if cs < ce {
+                                        let mut sp = RtfSpan {
+                                            start: cs,
+                                            end: ce,
+                                            ..Default::default()
+                                        };
+                                        for tok in st_str.split(',').map(str::trim) {
+                                            match tok {
+                                                "f_20" => sp.size = "giant".to_string(),
+                                                "f_18" => {
+                                                    if sp.size.is_empty() {
+                                                        sp.size = "large".to_string();
+                                                    }
+                                                }
+                                                "f_13" => sp.size = "small".to_string(),
+                                                "i" => sp.italic = true,
+                                                "b" => sp.bold = true,
+                                                "u" => sp.underline = true,
+                                                "s" => sp.strike = true,
+                                                _ if tok.starts_with("c_") && tok.len() == 8 => {
+                                                    let hex = tok[2..].to_ascii_lowercase();
+                                                    if hex.chars().all(|c| c.is_ascii_hexdigit())
+                                                        && hex != "000000"
+                                                        && hex != "050a19"
+                                                    {
+                                                        sp.color = hex;
+                                                    }
+                                                }
+                                                _ => {}
+                                            }
+                                        }
+                                        if sp.has_style() {
+                                            fx.apply_style_range(cs, ce, |seg| {
+                                                if sp.bold {
+                                                    seg.bold = true;
+                                                }
+                                                if sp.italic {
+                                                    seg.italic = true;
+                                                }
+                                                if sp.underline {
+                                                    seg.underline = true;
+                                                }
+                                                if sp.strike {
+                                                    seg.strike = true;
+                                                }
+                                                if !sp.size.is_empty() {
+                                                    seg.size = sp.size.clone();
+                                                }
+                                                if !sp.color.is_empty() {
+                                                    seg.color = sp.color.clone();
+                                                }
+                                            });
+                                        }
+                                    }
+                                }
                                 continue;
                             }
-                            if let Some(st_str) = st_obj.get("st").and_then(Value::as_str) {
-                                for tok in st_str.split(',').map(str::trim) {
-                                    match tok {
-                                        "f_20" => fx.size = "giant".to_string(),
-                                        "f_18" => {
-                                            if fx.size.is_empty() {
-                                                fx.size = "large".to_string();
-                                            }
+                            for tok in st_str.split(',').map(str::trim) {
+                                match tok {
+                                    "f_20" => fx.size = "giant".to_string(),
+                                    "f_18" => {
+                                        if fx.size.is_empty() {
+                                            fx.size = "large".to_string();
                                         }
-                                        "f_13" => fx.size = "small".to_string(),
-                                        "i" => fx.italic = true,
-                                        "b" => fx.bold = true,
-                                        "u" => fx.underline = true,
-                                        "s" => fx.strike = true,
-                                        _ if tok.starts_with("c_") && tok.len() == 8 => {
-                                            let hex = tok[2..].to_ascii_lowercase();
-                                            if hex.chars().all(|c| c.is_ascii_hexdigit())
-                                                && hex != "000000"
-                                                && hex != "050a19"
-                                            {
-                                                fx.color = hex;
-                                            }
-                                        }
-                                        _ => {}
                                     }
+                                    "f_13" => fx.size = "small".to_string(),
+                                    "i" => fx.italic = true,
+                                    "b" => fx.bold = true,
+                                    "u" => fx.underline = true,
+                                    "s" => fx.strike = true,
+                                    _ if tok.starts_with("c_") && tok.len() == 8 => {
+                                        let hex = tok[2..].to_ascii_lowercase();
+                                        if hex.chars().all(|c| c.is_ascii_hexdigit())
+                                            && hex != "000000"
+                                            && hex != "050a19"
+                                        {
+                                            fx.color = hex;
+                                        }
+                                    }
+                                    _ => {}
                                 }
                             }
                         }
@@ -2898,36 +3257,49 @@ pub fn extract_zalo_rtf_text_properties_with_effect(
     }
 
     if let Some(fx) = effect.filter(|e| e.has_visual_style()) {
-        let total_u16 = out_text.encode_utf16().count();
-        if total_u16 > 0 {
-            let mut tokens: Vec<String> = Vec::new();
-            match fx.size.as_str() {
-                "giant" => tokens.push("f_20".to_string()),
-                "large" => tokens.push("f_18".to_string()),
-                "small" => tokens.push("f_13".to_string()),
-                _ => {}
+        if !fx.spans.is_empty() {
+            let char_u16_offsets: Vec<usize> = {
+                let mut v = Vec::with_capacity(out_text.chars().count() + 1);
+                let mut acc = 0usize;
+                v.push(0);
+                for ch in out_text.chars() {
+                    acc += ch.len_utf16();
+                    v.push(acc);
+                }
+                v
+            };
+            let max_c = char_u16_offsets.len().saturating_sub(1);
+            for sp in &fx.spans {
+                let cs = sp.start.min(max_c);
+                let ce = sp.end.min(max_c);
+                if cs >= ce {
+                    continue;
+                }
+                let st_str = sp.to_zalo_st_tokens();
+                if st_str.is_empty() {
+                    continue;
+                }
+                let u16_s = char_u16_offsets[cs];
+                let u16_e = char_u16_offsets[ce];
+                if u16_e > u16_s {
+                    styles.push(json!({
+                        "start": u16_s,
+                        "len": u16_e - u16_s,
+                        "st": st_str,
+                    }));
+                }
             }
-            if fx.color.len() == 6 && fx.color.chars().all(|c| c.is_ascii_hexdigit()) {
-                tokens.push(format!("c_{}", fx.color.to_ascii_lowercase()));
-            }
-            if fx.bold {
-                tokens.push("b".to_string());
-            }
-            if fx.italic {
-                tokens.push("i".to_string());
-            }
-            if fx.underline {
-                tokens.push("u".to_string());
-            }
-            if fx.strike {
-                tokens.push("s".to_string());
-            }
-            if !tokens.is_empty() {
-                styles.push(json!({
-                    "start": 0,
-                    "len": total_u16,
-                    "st": tokens.join(","),
-                }));
+        } else {
+            let total_u16 = out_text.encode_utf16().count();
+            if total_u16 > 0 {
+                let st_str = fx.caret_span(0, 1).to_zalo_st_tokens();
+                if !st_str.is_empty() {
+                    styles.push(json!({
+                        "start": 0,
+                        "len": total_u16,
+                        "st": st_str,
+                    }));
+                }
             }
         }
     }
@@ -8960,9 +9332,6 @@ fn extract_content_text(v: &Value) -> Option<String> {
                 });
             if o.get("action").and_then(Value::as_str) == Some("rtf") {
                 if let Some(title) = o.get("title").and_then(Value::as_str) {
-                    if let Some(params_s) = o.get("params").and_then(Value::as_str) {
-                        return Some(format_incoming_zalo_rtf(title, params_s));
-                    }
                     return Some(title.to_string());
                 }
             }
@@ -16838,6 +17207,7 @@ mod text_effect_protocol_tests {
             bold: false,
             underline: true,
             strike: false,
+            spans: Vec::new(),
             typo_id: None,
             raw_property_ext: None,
         };
@@ -16947,5 +17317,30 @@ mod text_effect_protocol_tests {
         let fx_p = parsed_pixel.text_effect.expect("pixel fx");
         assert_eq!(fx_p.typo_id, Some(13598));
         assert_eq!(fx_p.font, "pixel");
+    }
+
+    #[test]
+    fn rtf_per_selection_spans_split_edit_and_encode_utf16() {
+        let mut fx = TextEffect::default();
+        fx.apply_style_range(1, 4, |s| s.bold = true);
+        let (clean, props) = extract_zalo_rtf_text_properties_with_effect("Chào", Some(&fx));
+        assert_eq!(clean, "Chào");
+        let parsed: Value = serde_json::from_str(&props.expect("rtf props")).expect("json");
+        assert_eq!(
+            parsed["styles"],
+            json!([{"start": 1, "len": 3, "st": "b"}])
+        );
+
+        fx.apply_style_range(0, 2, |s| s.italic = true);
+        assert_eq!(fx.spans.len(), 3);
+        assert_eq!((fx.spans[0].start, fx.spans[0].end, fx.spans[0].italic, fx.spans[0].bold), (0, 1, true, false));
+        assert_eq!((fx.spans[1].start, fx.spans[1].end, fx.spans[1].italic, fx.spans[1].bold), (1, 2, true, true));
+        assert_eq!((fx.spans[2].start, fx.spans[2].end, fx.spans[2].italic, fx.spans[2].bold), (2, 4, false, true));
+
+        assert!(fx.selection_style_flags(1, 4).bold);
+        assert!(!fx.selection_style_flags(1, 4).italic);
+
+        fx.adjust_spans_for_text_edit("Chào", "Chào bạn");
+        assert_eq!(fx.spans[2].end, 4);
     }
 }

@@ -10441,7 +10441,87 @@ impl ZaloGuiApp {
                                     .data_mut(|d| d.insert_temp(textfx_bar_id, textfx_bar_open));
                             }
 
+                            let input_char_len = self.input_message.chars().count();
+                            let composer_has_focus = ui.ctx().memory(|m| m.has_focus(composer_id));
+                            if let Some(te_state) =
+                                egui::TextEdit::load_state(ui.ctx(), composer_id)
+                            {
+                                if let Some(cr) = te_state.cursor.char_range() {
+                                    let [lo, hi] = cr.sorted_cursors();
+                                    let s = usize::from(lo.index).min(input_char_len);
+                                    let e = usize::from(hi.index).min(input_char_len);
+                                    if s < e {
+                                        self.composer_last_selection = Some((s, e));
+                                    } else if composer_has_focus {
+                                        self.composer_last_selection = None;
+                                    }
+                                }
+                            }
+                            let active_sel: Option<(usize, usize)> = self
+                                .composer_last_selection
+                                .map(|(s, e)| (s.min(input_char_len), e.min(input_char_len)))
+                                .filter(|(s, e)| s < e);
+                            if active_sel.is_none() {
+                                self.composer_last_selection = None;
+                            }
+
+                            if composer_has_focus {
+                                let (hk_b, hk_i, hk_u) = ui.input_mut(|i| {
+                                    let m = egui::Modifiers::COMMAND;
+                                    (
+                                        i.consume_key(m, Key::B),
+                                        i.consume_key(m, Key::I),
+                                        i.consume_key(m, Key::U),
+                                    )
+                                });
+                                if hk_b {
+                                    if let Some((s, e)) = active_sel {
+                                        let next = !self
+                                            .composer_text_effect
+                                            .selection_style_flags(s, e)
+                                            .bold;
+                                        self.composer_text_effect
+                                            .apply_style_range(s, e, |sp| sp.bold = next);
+                                    } else {
+                                        self.composer_text_effect.bold =
+                                            !self.composer_text_effect.bold;
+                                    }
+                                }
+                                if hk_i {
+                                    if let Some((s, e)) = active_sel {
+                                        let next = !self
+                                            .composer_text_effect
+                                            .selection_style_flags(s, e)
+                                            .italic;
+                                        self.composer_text_effect
+                                            .apply_style_range(s, e, |sp| sp.italic = next);
+                                    } else {
+                                        self.composer_text_effect.italic =
+                                            !self.composer_text_effect.italic;
+                                    }
+                                }
+                                if hk_u {
+                                    if let Some((s, e)) = active_sel {
+                                        let next = !self
+                                            .composer_text_effect
+                                            .selection_style_flags(s, e)
+                                            .underline;
+                                        self.composer_text_effect
+                                            .apply_style_range(s, e, |sp| sp.underline = next);
+                                    } else {
+                                        self.composer_text_effect.underline =
+                                            !self.composer_text_effect.underline;
+                                    }
+                                }
+                            }
+
                             if textfx_bar_open {
+                                let sel_flags = match active_sel {
+                                    Some((s, e)) => {
+                                        self.composer_text_effect.selection_style_flags(s, e)
+                                    }
+                                    None => self.composer_text_effect.caret_span(0, 0),
+                                };
                                 egui::Frame::NONE
                                     .fill(pal.bg_elevated)
                                     .corner_radius(CornerRadius::same(8))
@@ -10477,7 +10557,7 @@ impl ZaloGuiApp {
                                                     .on_hover_text(tip)
                                             };
 
-                                            let b_sel = self.composer_text_effect.bold;
+                                            let b_sel = sel_flags.bold;
                                             if draw_rtf_btn(
                                                 ui,
                                                 RichText::new("B").strong().size(13.0).color(
@@ -10488,14 +10568,25 @@ impl ZaloGuiApp {
                                                     },
                                                 ),
                                                 b_sel,
-                                                "In đậm",
+                                                "In đậm (Ctrl+B)",
                                             )
                                             .clicked()
                                             {
-                                                self.composer_text_effect.bold = !b_sel;
+                                                if let Some((s, e)) = active_sel {
+                                                    self.composer_text_effect.apply_style_range(
+                                                        s,
+                                                        e,
+                                                        |sp| sp.bold = !b_sel,
+                                                    );
+                                                } else {
+                                                    self.composer_text_effect.bold = !b_sel;
+                                                }
+                                                ui.ctx().memory_mut(|m| {
+                                                    m.request_focus(composer_id);
+                                                });
                                             }
 
-                                            let i_sel = self.composer_text_effect.italic;
+                                            let i_sel = sel_flags.italic;
                                             if draw_rtf_btn(
                                                 ui,
                                                 RichText::new("I").italics().size(13.0).color(
@@ -10506,14 +10597,25 @@ impl ZaloGuiApp {
                                                     },
                                                 ),
                                                 i_sel,
-                                                "In nghiêng",
+                                                "In nghiêng (Ctrl+I)",
                                             )
                                             .clicked()
                                             {
-                                                self.composer_text_effect.italic = !i_sel;
+                                                if let Some((s, e)) = active_sel {
+                                                    self.composer_text_effect.apply_style_range(
+                                                        s,
+                                                        e,
+                                                        |sp| sp.italic = !i_sel,
+                                                    );
+                                                } else {
+                                                    self.composer_text_effect.italic = !i_sel;
+                                                }
+                                                ui.ctx().memory_mut(|m| {
+                                                    m.request_focus(composer_id);
+                                                });
                                             }
 
-                                            let u_sel = self.composer_text_effect.underline;
+                                            let u_sel = sel_flags.underline;
                                             if draw_rtf_btn(
                                                 ui,
                                                 RichText::new("U").underline().size(13.0).color(
@@ -10524,14 +10626,25 @@ impl ZaloGuiApp {
                                                     },
                                                 ),
                                                 u_sel,
-                                                "Gạch chân",
+                                                "Gạch chân (Ctrl+U)",
                                             )
                                             .clicked()
                                             {
-                                                self.composer_text_effect.underline = !u_sel;
+                                                if let Some((s, e)) = active_sel {
+                                                    self.composer_text_effect.apply_style_range(
+                                                        s,
+                                                        e,
+                                                        |sp| sp.underline = !u_sel,
+                                                    );
+                                                } else {
+                                                    self.composer_text_effect.underline = !u_sel;
+                                                }
+                                                ui.ctx().memory_mut(|m| {
+                                                    m.request_focus(composer_id);
+                                                });
                                             }
 
-                                            let s_sel = self.composer_text_effect.strike;
+                                            let s_sel = sel_flags.strike;
                                             if draw_rtf_btn(
                                                 ui,
                                                 RichText::new("S")
@@ -10547,10 +10660,21 @@ impl ZaloGuiApp {
                                             )
                                             .clicked()
                                             {
-                                                self.composer_text_effect.strike = !s_sel;
+                                                if let Some((s, e)) = active_sel {
+                                                    self.composer_text_effect.apply_style_range(
+                                                        s,
+                                                        e,
+                                                        |sp| sp.strike = !s_sel,
+                                                    );
+                                                } else {
+                                                    self.composer_text_effect.strike = !s_sel;
+                                                }
+                                                ui.ctx().memory_mut(|m| {
+                                                    m.request_focus(composer_id);
+                                                });
                                             }
 
-                                            let sz_active = !self.composer_text_effect.size.is_empty();
+                                            let sz_active = !sel_flags.size.is_empty();
                                             let sz_resp = draw_rtf_btn(
                                                 ui,
                                                 RichText::new("tT").size(12.5).color(if sz_active {
@@ -10577,8 +10701,7 @@ impl ZaloGuiApp {
                                                         ("large", "Lớn", 15.5),
                                                         ("giant", "Rất lớn", 18.0),
                                                     ] {
-                                                        let sel =
-                                                            self.composer_text_effect.size == code;
+                                                        let sel = sel_flags.size == code;
                                                         if ui
                                                             .selectable_label(
                                                                 sel,
@@ -10586,19 +10709,29 @@ impl ZaloGuiApp {
                                                             )
                                                             .clicked()
                                                         {
-                                                            self.composer_text_effect.size =
-                                                                code.to_string();
+                                                            if let Some((s, e)) = active_sel {
+                                                                self.composer_text_effect
+                                                                    .apply_style_range(
+                                                                        s,
+                                                                        e,
+                                                                        |sp| {
+                                                                            sp.size =
+                                                                                code.to_string();
+                                                                        },
+                                                                    );
+                                                            } else {
+                                                                self.composer_text_effect.size =
+                                                                    code.to_string();
+                                                            }
                                                             ui.close();
                                                         }
                                                     }
                                                 });
 
                                             let active_color_swatch =
-                                                if !self.composer_text_effect.color.is_empty() {
-                                                    parse_hex_color(
-                                                        &self.composer_text_effect.color,
-                                                    )
-                                                    .unwrap_or(pal.text_primary)
+                                                if !sel_flags.color.is_empty() {
+                                                    parse_hex_color(&sel_flags.color)
+                                                        .unwrap_or(pal.text_primary)
                                                 } else {
                                                     pal.text_primary
                                                 };
@@ -10606,13 +10739,11 @@ impl ZaloGuiApp {
                                                 Vec2::new(28.0, 26.0),
                                                 Sense::click(),
                                             );
-                                            if col_resp.hovered()
-                                                || !self.composer_text_effect.color.is_empty()
-                                            {
+                                            if col_resp.hovered() || !sel_flags.color.is_empty() {
                                                 ui.painter().rect_filled(
                                                     col_rect,
                                                     CornerRadius::same(6),
-                                                    if !self.composer_text_effect.color.is_empty() {
+                                                    if !sel_flags.color.is_empty() {
                                                         pal.soft_tint(pal.primary)
                                                     } else {
                                                         pal.bg_hover
@@ -10677,9 +10808,7 @@ impl ZaloGuiApp {
                                                                 Color32::from_rgb(0x15, 0xa8, 0x5f),
                                                             ),
                                                         ] {
-                                                            let sel =
-                                                                self.composer_text_effect.color
-                                                                    == hex;
+                                                            let sel = sel_flags.color == hex;
                                                             let (sr, sresp) = ui
                                                                 .allocate_exact_size(
                                                                     Vec2::splat(22.0),
@@ -10707,8 +10836,20 @@ impl ZaloGuiApp {
                                                                 .on_hover_text(name)
                                                                 .clicked()
                                                             {
-                                                                self.composer_text_effect.color =
-                                                                    hex.to_string();
+                                                                if let Some((s, e)) = active_sel {
+                                                                    self.composer_text_effect
+                                                                        .apply_style_range(
+                                                                            s,
+                                                                            e,
+                                                                            |sp| {
+                                                                                sp.color =
+                                                                                    hex.to_string();
+                                                                            },
+                                                                        );
+                                                                } else {
+                                                                    self.composer_text_effect
+                                                                        .color = hex.to_string();
+                                                                }
                                                                 ui.close();
                                                             }
                                                         }
@@ -10725,8 +10866,23 @@ impl ZaloGuiApp {
                                             )
                                             .clicked()
                                             {
-                                                self.composer_text_effect =
-                                                    crate::chat::TextEffect::default();
+                                                if let Some((s, e)) = active_sel {
+                                                    self.composer_text_effect.apply_style_range(
+                                                        s,
+                                                        e,
+                                                        |sp| {
+                                                            sp.bold = false;
+                                                            sp.italic = false;
+                                                            sp.underline = false;
+                                                            sp.strike = false;
+                                                            sp.size.clear();
+                                                            sp.color.clear();
+                                                        },
+                                                    );
+                                                } else {
+                                                    self.composer_text_effect =
+                                                        crate::chat::TextEffect::default();
+                                                }
                                             }
 
                                             let (sep_r, _) = ui.allocate_exact_size(
@@ -11333,6 +11489,8 @@ impl ZaloGuiApp {
                                             }
                                             let composer_fx_active =
                                                 self.composer_text_effect.has_visual_style();
+                                            let composer_spans =
+                                                self.composer_text_effect.spans.clone();
                                             let composer_bstyle =
                                                 super::messages::BubbleTextStyle::from_effect(
                                                     Some(&self.composer_text_effect),
@@ -11352,25 +11510,99 @@ impl ZaloGuiApp {
                                                  wrap_width: f32| {
                                                     let mut job = egui::text::LayoutJob::default();
                                                     job.wrap.max_width = wrap_width;
-                                                    let color = composer_bstyle.color;
-                                                    let fmt = egui::TextFormat {
-                                                        font_id: composer_bstyle
-                                                            .font_id(composer_font_sz),
-                                                        color,
-                                                        italics: composer_bstyle.italic,
-                                                        underline: if composer_bstyle.underline {
-                                                            Stroke::new(1.0_f32, color)
-                                                        } else {
-                                                            Stroke::NONE
-                                                        },
-                                                        strikethrough: if composer_bstyle.strike {
-                                                            Stroke::new(1.0_f32, color)
-                                                        } else {
-                                                            Stroke::NONE
-                                                        },
-                                                        ..Default::default()
-                                                    };
-                                                    job.append(buf.as_str(), 0.0, fmt);
+                                                    let text = buf.as_str();
+                                                    if !composer_spans.is_empty() {
+                                                        let mut byte_idx: Vec<usize> =
+                                                            text.char_indices().map(|(b, _)| b).collect();
+                                                        byte_idx.push(text.len());
+                                                        let total_c = byte_idx.len().saturating_sub(1);
+                                                        let mut pos = 0usize;
+                                                        let default_fmt = egui::TextFormat {
+                                                            font_id: FontId::proportional(14.0),
+                                                            color: pal.text_primary,
+                                                            ..Default::default()
+                                                        };
+                                                        for sp in &composer_spans {
+                                                            let cs = sp.start.min(total_c);
+                                                            let ce = sp.end.min(total_c);
+                                                            if cs >= ce {
+                                                                continue;
+                                                            }
+                                                            if cs > pos {
+                                                                job.append(
+                                                                    &text[byte_idx[pos]..byte_idx[cs]],
+                                                                    0.0,
+                                                                    default_fmt.clone(),
+                                                                );
+                                                            }
+                                                            let col = if !sp.color.is_empty() {
+                                                                parse_hex_color(&sp.color)
+                                                                    .unwrap_or(pal.text_primary)
+                                                            } else {
+                                                                pal.text_primary
+                                                            };
+                                                            let sz = match sp.size.as_str() {
+                                                                "giant" => 22.0_f32,
+                                                                "large" => 17.5_f32,
+                                                                "small" => 12.0_f32,
+                                                                _ => 14.0_f32,
+                                                            };
+                                                            let fam = if sp.bold {
+                                                                font_family_semibold()
+                                                            } else {
+                                                                egui::FontFamily::Proportional
+                                                            };
+                                                            let fmt = egui::TextFormat {
+                                                                font_id: FontId::new(sz, fam),
+                                                                color: col,
+                                                                italics: sp.italic,
+                                                                underline: if sp.underline {
+                                                                    Stroke::new(1.0_f32, col)
+                                                                } else {
+                                                                    Stroke::NONE
+                                                                },
+                                                                strikethrough: if sp.strike {
+                                                                    Stroke::new(1.0_f32, col)
+                                                                } else {
+                                                                    Stroke::NONE
+                                                                },
+                                                                ..Default::default()
+                                                            };
+                                                            job.append(
+                                                                &text[byte_idx[cs]..byte_idx[ce]],
+                                                                0.0,
+                                                                fmt,
+                                                            );
+                                                            pos = ce;
+                                                        }
+                                                        if pos < total_c {
+                                                            job.append(
+                                                                &text[byte_idx[pos]..],
+                                                                0.0,
+                                                                default_fmt,
+                                                            );
+                                                        }
+                                                    } else {
+                                                        let color = composer_bstyle.color;
+                                                        let fmt = egui::TextFormat {
+                                                            font_id: composer_bstyle
+                                                                .font_id(composer_font_sz),
+                                                            color,
+                                                            italics: composer_bstyle.italic,
+                                                            underline: if composer_bstyle.underline {
+                                                                Stroke::new(1.0_f32, color)
+                                                            } else {
+                                                                Stroke::NONE
+                                                            },
+                                                            strikethrough: if composer_bstyle.strike {
+                                                                Stroke::new(1.0_f32, color)
+                                                            } else {
+                                                                Stroke::NONE
+                                                            },
+                                                            ..Default::default()
+                                                        };
+                                                        job.append(text, 0.0, fmt);
+                                                    }
                                                     ui.fonts_mut(|f| f.layout_job(job))
                                                 };
                                             let resp = ui.scope(|ui| {
@@ -11455,6 +11687,15 @@ impl ZaloGuiApp {
                                                     .inner
                                                 }
                                             }).inner;
+                                            if self.input_message != self.composer_prev_text {
+                                                self.composer_text_effect
+                                                    .adjust_spans_for_text_edit(
+                                                        &self.composer_prev_text,
+                                                        &self.input_message,
+                                                    );
+                                                self.composer_prev_text =
+                                                    self.input_message.clone();
+                                            }
                                             if resp.changed()
                                                 && !self.input_message.trim().is_empty()
                                                 && !self.settings.block_typing
@@ -11944,6 +12185,9 @@ impl ZaloGuiApp {
                                                         is_group,
                                                     });
                                                 }
+                                                self.composer_text_effect.spans.clear();
+                                                self.composer_last_selection = None;
+                                                self.composer_prev_text.clear();
                                             }
                                         }
                                     } else if enter_pressed {

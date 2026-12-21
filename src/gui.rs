@@ -3448,6 +3448,10 @@ pub struct ZaloGuiApp {
     board_pins_fetched_at: HashMap<String, i64>,
     /// Active composer text effect (`Aa` size / color / font style) for outgoing messages.
     composer_text_effect: crate::chat::TextEffect,
+    /// Last non-empty char selection `(start, end)` in the composer `TextEdit` for per-range RTF buttons.
+    composer_last_selection: Option<(usize, usize)>,
+    /// Previous frame's `input_message` snapshot for tracking RTF span offsets on edits.
+    composer_prev_text: String,
     /// Xem trước tài liệu (session-only): msg_id → text đã trích.
     doc_previews: crate::mem_compact::CompressedTextCache,
     memory_compact_ticks: u32,
@@ -4013,6 +4017,8 @@ impl ZaloGuiApp {
             board_pins_by_thread: HashMap::new(),
             board_pins_fetched_at: HashMap::new(),
             composer_text_effect: crate::chat::TextEffect::default(),
+            composer_last_selection: None,
+            composer_prev_text: String::new(),
             doc_previews: crate::mem_compact::CompressedTextCache::new(32, 1024 * 1024),
             memory_compact_ticks: 0,
             doc_preview_blobs: crate::mem_compact::BoundedCache::new(4, 4 * 1024 * 1024),

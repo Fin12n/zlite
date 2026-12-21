@@ -3311,6 +3311,75 @@ pub(super) fn render_message_body(
         };
         let bubble_style =
             BubbleTextStyle::from_effect(msg.text_effect.as_ref(), text_col, pal.is_dark);
+        if let Some(spans) = msg
+            .text_effect
+            .as_ref()
+            .map(|fx| fx.spans.as_slice())
+            .filter(|s| !s.is_empty())
+        {
+            let mut job = egui::text::LayoutJob::default();
+            let mut byte_idx: Vec<usize> = shown.char_indices().map(|(b, _)| b).collect();
+            byte_idx.push(shown.len());
+            let total_c = byte_idx.len().saturating_sub(1);
+            let mut pos = 0usize;
+            let default_fmt = egui::TextFormat {
+                font_id: FontId::proportional(14.0),
+                color: text_col,
+                ..Default::default()
+            };
+            for sp in spans {
+                let cs = sp.start.min(total_c);
+                let ce = sp.end.min(total_c);
+                if cs >= ce {
+                    continue;
+                }
+                if cs > pos {
+                    job.append(&shown[byte_idx[pos]..byte_idx[cs]], 0.0, default_fmt.clone());
+                }
+                let col = if !sp.color.is_empty() {
+                    parse_hex_color(&sp.color).unwrap_or(text_col)
+                } else {
+                    text_col
+                };
+                let sz = match sp.size.as_str() {
+                    "giant" => 24.0_f32,
+                    "large" => 18.0_f32,
+                    "small" => 12.0_f32,
+                    _ => 14.0_f32,
+                };
+                let fam = if sp.bold {
+                    font_family_semibold()
+                } else {
+                    egui::FontFamily::Proportional
+                };
+                job.append(
+                    &shown[byte_idx[cs]..byte_idx[ce]],
+                    0.0,
+                    egui::TextFormat {
+                        font_id: FontId::new(sz, fam),
+                        color: col,
+                        italics: sp.italic,
+                        underline: if sp.underline {
+                            Stroke::new(1.0_f32, col)
+                        } else {
+                            Stroke::NONE
+                        },
+                        strikethrough: if sp.strike {
+                            Stroke::new(1.0_f32, col)
+                        } else {
+                            Stroke::NONE
+                        },
+                        ..Default::default()
+                    },
+                );
+                pos = ce;
+            }
+            if pos < total_c {
+                job.append(&shown[byte_idx[pos]..], 0.0, default_fmt);
+            }
+            ui.add(egui::Label::new(job).wrap());
+            return None;
+        }
         let clicked = with_mention_names(msg, display_text, || {
             render_chat_markdown_block_styled(
                 ui,

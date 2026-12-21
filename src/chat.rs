@@ -174,15 +174,52 @@ impl TextEffect {
             || self.bold
     }
 
+    /// Optional trace helper for `CTDOZLITE_TEXTFX_TRACE=1` (logs formatting metadata only).
+    pub fn trace_wire_metadata(source: &str, msg_type: &str, prop: Option<&Value>, rtf_params: Option<&str>) {
+        if std::env::var("CTDOZLITE_TEXTFX_TRACE").ok().as_deref() != Some("1") {
+            return;
+        }
+        if prop.is_none() && rtf_params.is_none() {
+            return;
+        }
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("textfx_trace.log")
+        {
+            let _ = writeln!(
+                f,
+                "{source} | msgType={msg_type} | prop={} | rtf={}",
+                prop.map(|v| v.to_string()).unwrap_or_else(|| "none".into()),
+                rtf_params.unwrap_or("none")
+            );
+        }
+    }
+
     /// Parse a Zalo `textProperties` / `propertyExt` pair from an incoming wire message item.
     pub fn from_wire_item(it: &Value, raw_content_val: Option<&Value>) -> Option<Self> {
         let mut fx = Self::default();
-
-        if let Some(raw_prop) = it
+        let raw_prop_opt = it
             .get("propertyExt")
             .or_else(|| it.get("properties"))
-            .or_else(|| it.get("property"))
-        {
+            .or_else(|| it.get("property"));
+        let rtf_params_opt = raw_content_val
+            .filter(|rv| {
+                rv.get("action")
+                    .and_then(Value::as_str)
+                    .is_some_and(|a| a.eq_ignore_ascii_case("rtf"))
+            })
+            .and_then(|rv| rv.get("params"))
+            .and_then(Value::as_str);
+        Self::trace_wire_metadata(
+            "chat.rs",
+            it.get("msgType").and_then(Value::as_str).unwrap_or(""),
+            raw_prop_opt,
+            rtf_params_opt,
+        );
+
+        if let Some(raw_prop) = raw_prop_opt {
             let prop_val = match raw_prop {
                 Value::String(s) if !s.trim().is_empty() => {
                     serde_json::from_str::<Value>(s.trim()).ok()
@@ -193,17 +230,17 @@ impl TextEffect {
             if let Some(pv) = prop_val {
                 let mut meaningful = false;
                 if let Some(sz) = pv.get("size").and_then(Value::as_i64) {
-                    if sz != 0 {
-                        meaningful = true;
-                        fx.size = if sz == 2 || sz >= 20 {
-                            "giant".to_string()
-                        } else if sz >= 17 {
-                            "large".to_string()
-                        } else if sz == 1 || sz < 0 || (sz >= 8 && sz <= 13) {
-                            "small".to_string()
-                        } else {
-                            String::new()
-                        };
+                    if sz > 0 {
+                        if sz > 180 {
+                            meaningful = true;
+                            fx.size = "giant".to_string();
+                        } else if sz >= 120 {
+                            meaningful = true;
+                            fx.size = "large".to_string();
+                        } else if sz <= 85 {
+                            meaningful = true;
+                            fx.size = "small".to_string();
+                        }
                     }
                 }
                 if let Some(col) = pv.get("color").and_then(Value::as_i64) {
@@ -16772,7 +16809,7 @@ mod text_effect_protocol_tests {
             "uidFrom": "123",
             "content": "Text",
             "propertyExt": {
-                "size": 2,
+                "size": 256,
                 "color": 0x00f7_b503_i64,
                 "ext": "{\"fontStyle\":\"Young\"}"
             }
@@ -16790,12 +16827,22 @@ mod text_effect_protocol_tests {
             "msgType": "chat.text",
             "uidFrom": "123",
             "content": "Mini",
-            "propertyExt": { "size": 1 }
+            "propertyExt": { "size": 50, "color": -1, "type": -1 }
         });
         let parsed_mini = parse_chat_message(&mini_item).expect("mini msg");
         assert_eq!(
             parsed_mini.text_effect.expect("mini fx").size,
             "small"
         );
+
+        let unset_item = json!({
+            "msgId": "504",
+            "msgType": "chat.text",
+            "uidFrom": "123",
+            "content": "Normal",
+            "propertyExt": { "size": -1, "color": -1, "type": -1 }
+        });
+        let parsed_unset = parse_chat_message(&unset_item).expect("unset msg");
+        assert!(parsed_unset.text_effect.is_none());
     }
 }

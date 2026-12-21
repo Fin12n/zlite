@@ -8521,9 +8521,18 @@ impl ZaloGuiApp {
                         .clamp(1, 5);
                     let composer_extra_h = if posting_restricted { 0.0 } else { (composer_lines.saturating_sub(1) as f32) * 20.0 };
                     let base_composer_h = if posting_restricted { 64.0 } else { COMPOSER_BASE_HEIGHT };
+                    let textfx_bar_reserve = if ui
+                        .ctx()
+                        .data(|d| d.get_temp::<bool>(Id::new("composer_textfx_bar_open")))
+                        .unwrap_or(false)
+                    {
+                        88.0
+                    } else {
+                        0.0
+                    };
                     let msg_area_height = compute_chat_stream_height(
                         ui.available_height(),
-                        base_composer_h + composer_extra_h + picker_reserve,
+                        base_composer_h + composer_extra_h + picker_reserve + textfx_bar_reserve,
                     );
                     let chat_host_w = central_rect.width().max(1.0);
                     let (chat_host_rect, _) = ui.allocate_exact_size(
@@ -10573,20 +10582,44 @@ impl ZaloGuiApp {
                                                                 ..Default::default()
                                                             },
                                                         );
-                                                        let pill = egui::Button::new(job)
-                                                            .fill(pill_bg)
-                                                            .stroke(Stroke::new(
+                                                        let galley = ui.painter().layout_job(job);
+                                                        let pill_w =
+                                                            (galley.size().x + 22.0).max(62.0);
+                                                        let (pill_rect, pill_resp) = ui
+                                                            .allocate_exact_size(
+                                                                Vec2::new(pill_w, 30.0),
+                                                                Sense::click(),
+                                                            );
+                                                        ui.painter().rect_filled(
+                                                            pill_rect,
+                                                            CornerRadius::same(9),
+                                                            pill_bg,
+                                                        );
+                                                        ui.painter().rect_stroke(
+                                                            pill_rect,
+                                                            CornerRadius::same(9),
+                                                            Stroke::new(
                                                                 if sel { 2.0_f32 } else { 1.0_f32 },
                                                                 if sel {
                                                                     pal.primary
                                                                 } else {
                                                                     pal.border
                                                                 },
-                                                            ))
-                                                            .corner_radius(CornerRadius::same(9))
-                                                            .min_size(Vec2::new(62.0, 28.0));
-                                                        if ui
-                                                            .add(pill)
+                                                            ),
+                                                            egui::StrokeKind::Inside,
+                                                        );
+                                                        let text_pos = Pos2::new(
+                                                            pill_rect.center().x
+                                                                - galley.size().x * 0.5,
+                                                            pill_rect.center().y
+                                                                - galley.size().y * 0.5,
+                                                        );
+                                                        ui.painter().galley(
+                                                            text_pos,
+                                                            galley,
+                                                            fink,
+                                                        );
+                                                        if pill_resp
                                                             .on_hover_cursor(
                                                                 CursorIcon::PointingHand,
                                                             )

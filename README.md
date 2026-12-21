@@ -19,7 +19,24 @@ Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối 
 > [!CAUTION]
 > **Miễn trừ trách nhiệm:** Dự án chỉ phục vụ học tập & nghiên cứu tương thích giao thức (*Educational & Interoperability Research Only*), **hoàn toàn phi thương mại** (không thu phí, không quảng cáo, không thu thập dữ liệu) và **không liên kết với VNG / Zalo**. Chi tiết pháp lý & cam kết gỡ bỏ trong 72h xem tại mục [Pháp lý & Ghi công](#-pháp-lý--ghi-công).
 
-![Giao diện ctdozlite Native trên Windows](docs/assets/demo-windows.png)
+![Giao diện ctdozlite v0.1.9 Native trên Windows 11](ctdozlite_landing/assets/app-real.png)
+
+<details>
+<summary><strong>Xem thêm ảnh chụp giao diện v0.1.9 (Dark/Light, :emoji, Nhãn dán, In ảnh, Gọi Video)</strong></summary>
+
+| Cài đặt (Dark Mode) | Cài đặt (Light Mode) |
+| :---: | :---: |
+| ![Cài đặt Dark Mode](ctdozlite_landing/assets/shot-settings-dark.webp) | ![Cài đặt Light Mode](ctdozlite_landing/assets/shot-settings-light.webp) |
+
+| Gợi ý `:emoji` shortcode (`#318`) | Nhãn dán & Emoji nổi |
+| :---: | :---: |
+| ![Gợi ý emoji shortcode](ctdozlite_landing/assets/shot-emoji.webp) | ![Popover Nhãn dán và Emoji](ctdozlite_landing/assets/shot-stickers.webp) |
+
+| In ảnh trực tiếp (`#277`) | Gọi Video ZRTP thuần Rust |
+| :---: | :---: |
+| ![Cửa sổ in ảnh trực tiếp](ctdozlite_landing/assets/shot-print.webp) | ![Cửa sổ gọi video ZRTP](ctdozlite_landing/assets/shot-call.webp) |
+
+</details>
 
 ---
 

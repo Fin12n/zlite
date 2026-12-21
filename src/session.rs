@@ -377,11 +377,29 @@ impl Domains {
                 self.conversation = v;
             }
         }
-        // `group_poll` has no dedicated slot: its hosts are only failover candidates.
-        let poll_urls = map.get("group_poll").map(all_urls).unwrap_or_default();
-        if !poll_urls.is_empty() {
-            self.service_map_candidates
-                .insert("group_poll".into(), poll_urls);
+        // `group_poll`, `alias`, and `media_store` have no dedicated slots: keep their hosts
+        // as failover candidates.
+        for key in [
+            "group_poll",
+            "alias",
+            "media_store",
+            "media_store_send2me",
+            "label",
+            "quick_message",
+            "group_board",
+            "friend_lan",
+            "auto_reply",
+            "catalog",
+            "authen_extra",
+            "chat_e2e",
+            "group_e2e",
+            "backuppcmobile",
+            "zimsg",
+        ] {
+            let urls = map.get(key).map(all_urls).unwrap_or_default();
+            if !urls.is_empty() {
+                self.service_map_candidates.insert(key.into(), urls);
+            }
         }
     }
 
@@ -471,6 +489,37 @@ impl Domains {
         }
         if canonical == "label" {
             list.retain(|u| is_valid_label_host(u));
+        }
+        if canonical == "media_store" || canonical == "media_store_send2me" {
+            push_unique_host(&mut list, &self.file);
+        }
+        if canonical == "group_board" {
+            push_unique_host(&mut list, crate::endpoints::GROUP_BOARD);
+        }
+        if canonical == "quick_message" {
+            push_unique_host(&mut list, &self.chat);
+        }
+        if canonical == "friend_lan" {
+            push_unique_host(&mut list, &self.friend);
+        }
+        if canonical == "auto_reply" || canonical == "catalog" {
+            push_unique_host(&mut list, &self.profile);
+        }
+        if canonical == "authen_extra" {
+            push_unique_host(&mut list, &self.wpa_chat);
+            push_unique_host(&mut list, &self.auth);
+        }
+        if canonical == "chat_e2e" {
+            push_unique_host(&mut list, &self.chat);
+        }
+        if canonical == "group_e2e" {
+            push_unique_host(&mut list, &self.group);
+        }
+        if canonical == "backuppcmobile" {
+            push_unique_host(&mut list, "https://bkpc2mb.zaloapp.com");
+        }
+        if canonical == "zimsg" {
+            push_unique_host(&mut list, "https://zimsg.zaloapp.com");
         }
         list
     }
@@ -835,7 +884,16 @@ impl SessionStatus {
 
     /// Classify a failed request. Only a [`SessionError`] knows its code; every other
     /// error (timeout, DNS, `HTTP 500`, parse) is [`SessionStatus::Unreachable`].
+    ///
+    /// E2EE dispatch errors are never session expiry: E2EE endpoints live on
+    /// different hosts and answer with their own codes (including auth-looking
+    /// ones when the E2EE service has not seen this device yet). Treating them
+    /// as expiry logged users out right after a successful login whenever a
+    /// send/poll touched Signal first.
     pub fn from_error(err: &anyhow::Error) -> Self {
+        if crate::e2ee_dispatch::is_e2ee_error(err) {
+            return Self::Unreachable;
+        }
         match err.downcast_ref::<SessionError>() {
             Some(e) => Self::from_error_code(e.code),
             None => Self::Unreachable,
@@ -1077,8 +1135,16 @@ impl Session {
     /// those (#21). A session with no credentials has nothing to validate and reports
     /// [`SessionStatus::Expired`].
     pub async fn session_status(&self) -> SessionStatus {
-        if self.login.is_none() || self.effective_zpw_sek().is_none() {
+        if self.login.is_none() {
             return SessionStatus::Expired;
+        }
+        if self.effective_zpw_sek().is_none() {
+            // Credentials exist but the sek has not been seeded into this
+            // in-memory session yet (fresh password login, account switch
+            // races): that is "not checked yet", never proof of expiry.
+            // Returning Expired here bounced users straight back to the
+            // login screen right after a successful sign-in.
+            return SessionStatus::Unreachable;
         }
         let body = serde_json::json!({
             "avatar_size": 160,
@@ -1375,12 +1441,17 @@ impl Session {
     /// Requires the session key; before login there is nothing to encrypt, so callers
     /// that run pre-auth use plain params instead.
     pub fn encoded_params(&self, v: &Value) -> Result<String> {
+        let b64 = self.encode_aes_raw(v)?;
+        Ok(urlencode(&b64))
+    }
+
+    /// AES-CBC base64-encoded JSON without URL-encoding (used inside `multipart/form-data` fields).
+    pub fn encode_aes_raw(&self, v: &Value) -> Result<String> {
         let key = self
             .secret_key
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("no session key yet (pre-login)"))?;
-        let b64 = crypto::encode_aes(key, &v.to_string())?;
-        Ok(urlencode(&b64))
+        crypto::encode_aes(key, &v.to_string())
     }
 
     /// Plain `params=<url-encoded json>` — accepted by the server when param encryption
@@ -1555,16 +1626,36 @@ impl Session {
         mime_type: &str,
         file_bytes: &[u8],
     ) -> Result<Value> {
+        self.post_multipart_fields(url, &[], field_name, file_name, mime_type, file_bytes)
+            .await
+    }
+
+    /// Multipart POST with optional extra text form fields before the binary file part.
+    pub async fn post_multipart_fields(
+        &self,
+        url: &str,
+        fields: &[(&str, &str)],
+        field_name: &str,
+        file_name: &str,
+        mime_type: &str,
+        file_bytes: &[u8],
+    ) -> Result<Value> {
         let boundary = format!(
             "----WebKitFormBoundary{}",
             crate::param_cipher::random_hex(16)
         );
         let safe_name = file_name.replace(['"', '\r', '\n'], "_");
+        let mut body = Vec::with_capacity(256 + file_bytes.len());
+        for (k, v) in fields {
+            let part = format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n"
+            );
+            body.extend_from_slice(part.as_bytes());
+        }
         let head = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"{field_name}\"; filename=\"{safe_name}\"\r\nContent-Type: {mime_type}\r\n\r\n"
         );
         let tail = format!("\r\n--{boundary}--\r\n");
-        let mut body = Vec::with_capacity(head.len() + file_bytes.len() + tail.len());
         body.extend_from_slice(head.as_bytes());
         body.extend_from_slice(file_bytes);
         body.extend_from_slice(tail.as_bytes());

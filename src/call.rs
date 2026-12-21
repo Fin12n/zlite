@@ -2336,6 +2336,9 @@ enum CallEngineCmd {
         is_on_mic: bool,
         is_on_cam: bool,
     },
+    SetScreenShare {
+        enabled: bool,
+    },
     InviteGroupMembers {
         user_ids: Vec<String>,
     },
@@ -2352,7 +2355,7 @@ impl CallBridge {
     pub fn spawn(
         session: Arc<Mutex<Session>>,
         gui_tx: crate::gui::GuiTx,
-        egui_ctx: eframe::egui::Context,
+        egui_ctx: crate::gui::RepaintWakeup,
     ) -> Self {
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<CallEngineCmd>();
         let active_call: Arc<Mutex<Option<PureRustCallState>>> = Arc::new(Mutex::new(None));
@@ -3470,6 +3473,43 @@ impl CallBridge {
                         });
                     }
 
+                    CallEngineCmd::SetScreenShare { enabled } => {
+                        let s_snap = session.lock().await.clone();
+                        let guard = active_call.lock().await;
+                        if let Some(ref st) = *guard {
+                            let is_group = st.is_group;
+                            let call_id = st.call_id;
+                            let partner_id = st.partner_id.clone();
+                            let host_call = st.group_host_call.clone();
+                            let self_uid = st.from_uid_u32;
+                            tokio::spawn(async move {
+                                let status_val = if enabled { 1 } else { 0 };
+                                let res = if is_group {
+                                    let body = json!({
+                                        "userId": self_uid,
+                                        "callId": call_id,
+                                        "hostCall": host_call,
+                                        "status": status_val,
+                                        "audioState": 1,
+                                        "videoState": status_val,
+                                    });
+                                    voicecall_get(&s_snap, "/api/voicecall/group/sharescreen", &body)
+                                        .await
+                                } else {
+                                    let body = json!({
+                                        "uidTo": partner_id,
+                                        "callId": call_id,
+                                        "status": status_val,
+                                    });
+                                    voicecall_get(&s_snap, "/api/voicecall/requestsharescreen", &body)
+                                        .await
+                                };
+                                if let Err(e) = res {
+                                    eprintln!("[voip] sharescreen signal error: {e}");
+                                }
+                            });
+                        }
+                    }
                     CallEngineCmd::SetMediaState {
                         is_on_mic,
                         is_on_cam,
@@ -4847,6 +4887,13 @@ impl CallBridge {
             is_on_mic,
             is_on_cam,
         });
+    }
+
+    /// Toggle screen sharing (`12064` /api/voicecall/requestsharescreen or `12044` group).
+    pub fn set_screen_share(&self, enabled: bool) {
+        let _ = self
+            .cmd_tx
+            .send(CallEngineCmd::SetScreenShare { enabled });
     }
 
     /// Invite additional group members (`12435` `/api/voicecall/group/adduser`) into an active group call.

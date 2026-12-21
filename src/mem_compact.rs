@@ -160,27 +160,30 @@ impl<K: Eq + Hash + Clone, V> BoundedCache<K, V> {
     }
 
     /// Insert or replace `key`, evicting oldest entries until entry and byte budgets hold.
-    /// Returns the number of evicted entries.
-    pub fn insert(&mut self, key: K, value: V, bytes: usize) -> usize {
-        self.remove(&key);
+    /// Returns the evicted entries (never dropped here, so GPU texture
+    /// owners can park them for a frame instead of destroying mid-frame).
+    pub fn insert(&mut self, key: K, value: V, bytes: usize) -> Vec<(K, V)> {
+        let mut removed: Vec<(K, V)> = Vec::new();
+        if let Some(old) = self.remove(&key) {
+            removed.push((key.clone(), old));
+        }
         self.used_bytes = self.used_bytes.saturating_add(bytes);
         self.entries.insert(key.clone(), (value, bytes));
         self.order.push_back(key);
 
-        let mut evicted = 0usize;
         while self.entries.len() > self.max_entries
             || (self.used_bytes > self.max_bytes && self.entries.len() > 1)
         {
             let Some(oldest) = self.order.pop_front() else {
                 break;
             };
-            if let Some((_, sz)) = self.entries.remove(&oldest) {
+            if let Some((val, sz)) = self.entries.remove(&oldest) {
                 self.used_bytes = self.used_bytes.saturating_sub(sz);
-                evicted += 1;
+                removed.push((oldest, val));
             }
         }
         self.maybe_shrink();
-        evicted
+        removed
     }
 
     pub fn get(&self, key: &K) -> Option<&V> {
@@ -204,6 +207,15 @@ impl<K: Eq + Hash + Clone, V> BoundedCache<K, V> {
         self.order.clear();
         self.order.shrink_to_fit();
         self.used_bytes = 0;
+    }
+
+    /// Remove and return every entry (used to park GPU texture handles for
+    /// one extra frame instead of dropping them mid-frame).
+    pub fn drain(&mut self) -> Vec<(K, V)> {
+        self.order.clear();
+        self.order.shrink_to_fit();
+        self.used_bytes = 0;
+        self.entries.drain().map(|(k, (v, _))| (k, v)).collect()
     }
 
     pub fn len(&self) -> usize {
@@ -310,13 +322,16 @@ pub fn trim_inactive_threads(
 
 /// Cap an arbitrary `HashMap` to `max_entries` (keeping `keep_key` when present) and release
 /// excess bucket capacity back to the allocator.
+///
+/// Returns the removed entries so callers holding GPU texture owners can park
+/// them instead of dropping mid-frame.
 pub fn cap_hash_map<K: Eq + Hash + Clone, V>(
     map: &mut HashMap<K, V>,
     max_entries: usize,
     keep_key: Option<&K>,
-) -> usize {
+) -> Vec<(K, V)> {
     if map.len() <= max_entries {
-        return 0;
+        return Vec::new();
     }
     let to_remove = map.len() - max_entries;
     let victims: Vec<K> = map
@@ -325,9 +340,11 @@ pub fn cap_hash_map<K: Eq + Hash + Clone, V>(
         .take(to_remove)
         .cloned()
         .collect();
-    let removed = victims.len();
+    let mut removed = Vec::with_capacity(victims.len());
     for k in victims {
-        map.remove(&k);
+        if let Some(v) = map.remove(&k) {
+            removed.push((k, v));
+        }
     }
     map.shrink_to_fit();
     removed

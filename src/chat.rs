@@ -1121,7 +1121,7 @@ impl Thread {
         }
     }
 
-    /// Parse only group roster metadata observed in the original getmg-v2 consumer.
+    /// Parse group roster metadata observed in `getmg-v2` (including partial Community rosters).
     pub fn apply_group_sidebar_metadata(&mut self, info: &Value) {
         if let Some(count) = info
             .get("totalMember")
@@ -1129,70 +1129,150 @@ impl Thread {
         {
             self.presentation.member_count = Some(count);
         }
+
+        let extract_uid = |v: &Value| -> Option<String> {
+            if let Some(s) = v.as_str() {
+                let id = s.split('_').next().unwrap_or_default().trim();
+                return (!id.is_empty()).then(|| id.to_owned());
+            }
+            if let Some(n) = v.as_u64() {
+                return Some(n.to_string());
+            }
+            pick_str(v, &["id", "userId", "uid"])
+                .map(|s| s.split('_').next().unwrap_or_default().trim().to_owned())
+                .filter(|s| !s.is_empty())
+        };
+
         let mut ids = Vec::new();
-        if let Some(list) = info.get("memVerList").and_then(Value::as_array) {
-            for item in list.iter().filter_map(Value::as_str) {
-                let id = item.split('_').next().unwrap_or_default();
-                if !id.is_empty() && !ids.iter().any(|s| s == id) {
-                    ids.push(id.to_owned());
-                }
+        let mut push_id = |raw: String| {
+            let clean = raw.split('_').next().unwrap_or_default().trim().to_owned();
+            if !clean.is_empty() && !ids.iter().any(|s| s == &clean) {
+                ids.push(clean);
             }
-        } else if let Some(map) = info.get("memberVerMap").and_then(Value::as_object) {
-            ids.extend(map.keys().cloned());
-        }
-        let mut leaders = Vec::new();
-        if let Some(creator) = pick_str(info, &["creatorId"]) {
-            leaders.push(creator);
-        }
-        if let Some(admins) = info.get("adminIds").and_then(Value::as_array) {
-            leaders.extend(admins.iter().filter_map(Value::as_str).map(str::to_owned));
-        }
-        let mut ordered = Vec::new();
-        for id in leaders.into_iter().chain(ids.iter().cloned()) {
-            if ids.contains(&id) && !ordered.contains(&id) {
-                ordered.push(id);
-            }
-        }
-        ids = ordered;
-        let top = info.get("topMember").and_then(Value::as_array);
-        if let Some(top) = top {
-            for profile in top {
-                if let Some(id) = pick_str(profile, &["id", "userId", "uid"]) {
-                    if !ids.contains(&id) {
-                        ids.push(id);
+        };
+
+        for key in ["memVerList", "memberIds", "memIds", "memberIdList"] {
+            if let Some(list) = info.get(key).and_then(Value::as_array) {
+                for item in list {
+                    if let Some(uid) = extract_uid(item) {
+                        push_id(uid);
                     }
                 }
             }
         }
-        if !ids.is_empty() {
-            let previous = std::mem::take(&mut self.presentation.members);
-            self.presentation.members =
-                ids.into_iter()
-                    .map(|id| {
-                        let profile = top.and_then(|list| {
-                            list.iter().find(|p| {
-                                pick_str(p, &["id", "userId", "uid"]).as_ref() == Some(&id)
-                            })
-                        });
-                        let mut member = previous.iter().find(|m| m.id == id).cloned().unwrap_or(
-                            SidebarMember {
-                                id,
-                                ..Default::default()
-                            },
-                        );
-                        if let Some(profile) = profile {
-                            if let Some(name) =
-                                pick_str(profile, &["displayName", "zaloName", "name"])
-                            {
-                                member.name = name;
-                            }
-                            if let Some(avatar) = pick_str(profile, &["avatar", "avt"]) {
-                                member.avatar = Some(avatar);
-                            }
+        if let Some(map) = info.get("memberVerMap").and_then(Value::as_object) {
+            for k in map.keys() {
+                push_id(k.clone());
+            }
+        }
+
+        let mut inline_profiles: Vec<(&Value, String)> = Vec::new();
+        for key in ["currentMems", "topMember"] {
+            if let Some(arr) = info.get(key).and_then(Value::as_array) {
+                for item in arr {
+                    if let Some(uid) = extract_uid(item) {
+                        push_id(uid.clone());
+                        if item.is_object() {
+                            inline_profiles.push((item, uid));
                         }
-                        member
-                    })
-                    .collect();
+                    }
+                }
+            }
+        }
+
+        let creator_id = pick_str(info, &["creatorId", "creator_id"])
+            .map(|s| s.split('_').next().unwrap_or_default().trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_default();
+        let mut admin_ids = Vec::new();
+        for key in ["adminIds", "admins"] {
+            if let Some(admins) = info.get(key).and_then(Value::as_array) {
+                for item in admins {
+                    if let Some(uid) = extract_uid(item) {
+                        if !admin_ids.iter().any(|x| x == &uid) {
+                            admin_ids.push(uid);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut leaders = Vec::new();
+        if !creator_id.is_empty() {
+            leaders.push(creator_id.clone());
+        }
+        for aid in &admin_ids {
+            if !leaders.contains(aid) {
+                leaders.push(aid.clone());
+            }
+        }
+
+        let mut ordered = Vec::new();
+        for id in leaders.into_iter().chain(ids.into_iter()) {
+            if !ordered.contains(&id) {
+                ordered.push(id);
+            }
+        }
+
+        if !ordered.is_empty() {
+            let previous = std::mem::take(&mut self.presentation.members);
+            let mut out: Vec<SidebarMember> = Vec::new();
+            for clean_id in ordered {
+                if clean_id.is_empty() || out.iter().any(|m| m.id == clean_id) {
+                    continue;
+                }
+                let profile = inline_profiles
+                    .iter()
+                    .find(|(_, uid)| uid == &clean_id)
+                    .map(|(p, _)| *p);
+                let mut member = previous
+                    .iter()
+                    .find(|m| m.id == clean_id)
+                    .cloned()
+                    .unwrap_or(SidebarMember {
+                        id: clean_id.clone(),
+                        ..Default::default()
+                    });
+                if !creator_id.is_empty() && clean_id == creator_id {
+                    member.role = "creator".to_string();
+                } else if admin_ids.iter().any(|a| a == &clean_id) {
+                    member.role = "admin".to_string();
+                } else if member.role.is_empty() {
+                    member.role = "member".to_string();
+                }
+                if let Some(profile) = profile {
+                    if let Some(name) = pick_str(
+                        profile,
+                        &["displayName", "zaloName", "name", "dName", "zName", "fullName"],
+                    ) {
+                        if !name.trim().is_empty() {
+                            member.name = name;
+                        }
+                    }
+                    if let Some(avatar) =
+                        pick_str(profile, &["avatar", "avt", "fullAvt", "avatar_url", "profile_avatar"])
+                    {
+                        let a = avatar.trim();
+                        if !a.is_empty() && !a.ends_with("/default") {
+                            member.avatar = Some(a.to_string());
+                        }
+                    }
+                }
+                out.push(member);
+            }
+            // Keep previously resolved Community/active-sender profiles that `getmg-v2` omitted.
+            let is_partial = self
+                .presentation
+                .member_count
+                .is_some_and(|c| c as usize > out.len());
+            if is_partial {
+                for prev in previous {
+                    if !prev.id.is_empty() && !out.iter().any(|m| m.id == prev.id) {
+                        out.push(prev);
+                    }
+                }
+            }
+            self.presentation.members = out;
         }
     }
 }
@@ -2672,6 +2752,27 @@ pub(crate) async fn send_message_with_client_id(
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
+    // E2EE first: every 1-1 text goes through Signal when the socket is live.
+    // (No socket => no Signal channel exists; plain sms is the only option,
+    // which also keeps offline/test sessions deterministic.)
+    if crate::socket::is_connected() {
+    match crate::e2ee_dispatch::send_e2ee_1to1(
+        s,
+        to_id,
+        &[text.as_bytes().to_vec(), Vec::new()],
+        now,
+    )
+    .await
+    {
+        Ok(resp) => return Ok(resp),
+        Err(e) => {
+            crate::logger::log_error(
+                "e2ee::send_1to1",
+                &format!("E2EE send failed for {to_id}, falling back to plain sms: {e}"),
+            );
+        }
+    }
+    }
     let (clean_text, text_props_opt) = extract_zalo_rtf_text_properties(text);
     let mut body = obj(&[
         ("toid", json!(to_id)),
@@ -2723,6 +2824,47 @@ pub(crate) async fn send_group_message_with_client_id(
 ) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
+    }
+    // E2EE first: group text via Sender Key when the socket is live.
+    if crate::socket::is_connected() {
+    // Resolve member uids lazily (one get_groups call is cached by the
+    // caller path in practice via SKDM distribution; server fans out the
+    // sms itself, member list only drives SKDM distribution).
+    let member_uids: Vec<String> = match get_groups(s).await {
+        Ok(groups) => {
+            let clean = canonical_group_id(grid);
+            groups
+                .into_iter()
+                .find(|g| canonical_group_id(&g.id) == clean)
+                .map(|g| {
+                    g.presentation
+                        .members
+                        .iter()
+                        .map(|m| m.id.split('_').next().unwrap_or_default().trim().to_string())
+                        .filter(|u| !u.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+        Err(_) => Vec::new(),
+    };
+    match crate::e2ee_dispatch::send_e2ee_group(
+        s,
+        grid,
+        &[text.as_bytes().to_vec(), Vec::new()],
+        now,
+        &member_uids,
+    )
+    .await
+    {
+        Ok(resp) => return Ok(resp),
+        Err(e) => {
+            crate::logger::log_error(
+                "e2ee::send_group",
+                &format!("E2EE group send failed for {grid}, falling back to plain sendmsg: {e}"),
+            );
+        }
+    }
     }
     let clean_grid = grid
         .trim_start_matches("group_")
@@ -4549,6 +4691,116 @@ pub struct LinkMetadata {
     pub src: String,
 }
 
+/// Extract an 11-character YouTube video ID from Shorts, watch, embed, or youtu.be URLs.
+pub fn youtube_video_id(url: &str) -> Option<String> {
+    fn clean_yt_id(raw: &str) -> Option<String> {
+        let id_end = raw.find(['?', '&', '#', '/']).unwrap_or(raw.len());
+        let candidate = raw[..id_end].trim();
+        if candidate.len() == 11
+            && candidate
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            Some(candidate.to_string())
+        } else {
+            None
+        }
+    }
+
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(pos) = lower.find("youtu.be/") {
+        return clean_yt_id(&trimmed[pos + "youtu.be/".len()..]);
+    }
+    if !(lower.contains("youtube.com/") || lower.contains("youtube-nocookie.com/")) {
+        return None;
+    }
+    for marker in ["/shorts/", "/embed/", "/live/"] {
+        if let Some(pos) = lower.find(marker) {
+            return clean_yt_id(&trimmed[pos + marker.len()..]);
+        }
+    }
+    if let Some(q_idx) = trimmed.find('?') {
+        let query = &trimmed[q_idx + 1..];
+        for pair in query.split('&') {
+            if let Some(val) = pair.strip_prefix("v=").or_else(|| pair.strip_prefix("V=")) {
+                return clean_yt_id(val);
+            }
+        }
+    }
+    None
+}
+
+fn is_safe_public_http_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    let Some(rest) = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if host_port.starts_with('[') {
+        host_port.split(']').next().unwrap_or("").trim_start_matches('[')
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    }
+    .to_ascii_lowercase();
+    if host.is_empty()
+        || host == "localhost"
+        || host == "::1"
+        || host == "0.0.0.0"
+        || host.starts_with("127.")
+        || host.starts_with("10.")
+        || host.starts_with("192.168.")
+        || host.starts_with("169.254.")
+    {
+        return false;
+    }
+    if let Some(second) = host.strip_prefix("172.").and_then(|s| s.split('.').next()) {
+        if let Ok(octet) = second.parse::<u8>() {
+            if (16..=31).contains(&octet) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+async fn fetch_youtube_oembed(video_id: &str) -> Option<(String, String, String)> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .ok()?;
+    let oembed_url = format!(
+        "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={video_id}&format=json"
+    );
+    let resp = client.get(&oembed_url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let val: Value = resp.json().await.ok()?;
+    let title = val
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let author = val
+        .get("author_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let thumb = val
+        .get("thumbnail_url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    Some((title, author, thumb))
+}
+
 /// Extract the first `https://` or `http://` URL from a message text string.
 pub fn extract_first_url(text: &str) -> Option<String> {
     let trimmed = text.trim();
@@ -4601,6 +4853,9 @@ fn extract_meta_attr(tag: &str, attr_name: &str) -> Option<String> {
 
 /// Scrape OpenGraph / Twitter Card / HTML `<meta>` tags directly from a webpage URL.
 pub async fn scrape_opengraph_metadata(url: &str) -> Option<LinkMetadata> {
+    if !is_safe_public_http_url(url) {
+        return None;
+    }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_millis(3800))
         .redirect(reqwest::redirect::Policy::limited(5))
@@ -4655,10 +4910,13 @@ pub async fn scrape_opengraph_metadata(url: &str) -> Option<LinkMetadata> {
                 "og:description" | "twitter:description" | "description" if og_desc.is_empty() => {
                     og_desc = content;
                 }
-                "og:image" | "twitter:image" | "lark:url:video_cover_image_url"
-                    if og_thumb.is_empty() && content.starts_with("http") =>
+                "og:image" | "twitter:image" | "lark:url:video_cover_image_url" if og_thumb.is_empty() =>
                 {
-                    og_thumb = content;
+                    if content.starts_with("http://") || content.starts_with("https://") {
+                        og_thumb = content;
+                    } else if content.starts_with("//") {
+                        og_thumb = format!("https:{content}");
+                    }
                 }
                 "og:site_name" if og_site.is_empty() => {
                     og_site = content;
@@ -4694,7 +4952,7 @@ pub async fn scrape_opengraph_metadata(url: &str) -> Option<LinkMetadata> {
     })
 }
 
-fn is_placeholder_zalo_thumb(thumb: &str) -> bool {
+pub fn is_placeholder_zalo_thumb(thumb: &str) -> bool {
     thumb.is_empty()
         || thumb.contains("feed_thumb_link")
         || thumb.contains("im_parselink")
@@ -4782,6 +5040,31 @@ pub async fn parse_link_metadata(s: &Session, raw_url: &str) -> Result<LinkMetad
         }
     }
 
+    if let Some(vid) = youtube_video_id(&url) {
+        let generic_title = meta.title.is_empty()
+            || meta.title.eq_ignore_ascii_case("youtube")
+            || meta.title == domain;
+        if generic_title || meta.thumb.is_empty() {
+            if let Some((yt_title, author, yt_thumb)) = fetch_youtube_oembed(&vid).await {
+                if generic_title && !yt_title.is_empty() {
+                    meta.title = yt_title;
+                }
+                if meta.desc.is_empty() && !author.is_empty() {
+                    meta.desc = format!("Kênh: {author}");
+                }
+                if meta.thumb.is_empty() && !yt_thumb.is_empty() {
+                    meta.thumb = yt_thumb;
+                }
+                if meta.src.is_empty() || meta.src == domain {
+                    meta.src = "YouTube".to_string();
+                }
+            }
+        }
+        if meta.thumb.is_empty() {
+            meta.thumb = format!("https://i.ytimg.com/vi/{vid}/hqdefault.jpg");
+        }
+    }
+
     if meta.title.is_empty() {
         meta.title = domain;
     }
@@ -4812,6 +5095,36 @@ pub async fn send_link_message_with_client_id(
 ) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
+    }
+    // E2EE first for 1-1 links (cmd 16002). Fields mirror
+    // extractTextContent MSG_LINK_CLIENT: [msg, href, src, title, desc, thumb, type, prmE2EE].
+    if !is_group && crate::socket::is_connected() {
+        let msg_str = if text.trim().is_empty() { meta.url.as_str() } else { text.trim() };
+        let title_str = if meta.title.trim().is_empty() { meta.url.as_str() } else { meta.title.trim() };
+        let media_json = json!({
+            "type": 0, "count": 0, "mediaTitle": "", "artist": "", "streamUrl": "", "stream_icon": ""
+        })
+        .to_string();
+        let prm = json!({ "url": meta.url, "src": meta.src, "title": title_str, "desc": meta.desc, "thumb": meta.thumb, "type": 0, "media": media_json });
+        let fields: Vec<Vec<u8>> = vec![
+            msg_str.as_bytes().to_vec(),
+            meta.url.as_bytes().to_vec(),
+            meta.src.as_bytes().to_vec(),
+            title_str.as_bytes().to_vec(),
+            meta.desc.as_bytes().to_vec(),
+            meta.thumb.as_bytes().to_vec(),
+            b"0".to_vec(),
+            prm.to_string().into_bytes(),
+        ];
+        match crate::e2ee_dispatch::send_e2ee_link_1to1(s, to_id, &fields, now).await {
+            Ok(resp) => return Ok(resp),
+            Err(e) => {
+                crate::logger::log_error(
+                    "e2ee::send_link",
+                    &format!("E2EE link send failed for {to_id}, falling back to plain link: {e}"),
+                );
+            }
+        }
     }
     let msg_str = if text.trim().is_empty() {
         meta.url.as_str()
@@ -6506,6 +6819,28 @@ pub(crate) async fn send_quote_message_with_client_id(
 
     let qmsg_text = quote_preview_text(quoted);
 
+    // E2EE first for 1-1 quotes (cmd 16003). Field order mirrors
+    // `sendMsgQuote`'s P vector: [text, stylesJson, attachJson, senderName, fromUid, ...mentionUids].
+    if !is_group && crate::socket::is_connected() {
+        let fields: Vec<Vec<u8>> = vec![
+            text.as_bytes().to_vec(),
+            qmsg_text.as_bytes().to_vec(),
+            Vec::new(),
+            Vec::new(),
+            quoted.sender.as_bytes().to_vec(),
+            target.owner.as_bytes().to_vec(),
+        ];
+        match crate::e2ee_dispatch::send_e2ee_quote_1to1(s, to_id, &fields, quoted, now).await {
+            Ok(resp) => return Ok(resp),
+            Err(e) => {
+                crate::logger::log_error(
+                    "e2ee::send_quote",
+                    &format!("E2EE quote send failed for {to_id}, falling back to plain quote: {e}"),
+                );
+            }
+        }
+    }
+
     let quote_res: Result<Value> = async {
         if quoted.id.starts_with("local_") || qmsg_id_num == 0 {
             anyhow::bail!("quoted message has no server id");
@@ -7684,34 +8019,59 @@ pub async fn fetch_group_profiles(
 /// and total member count from a `getmg-v2` group info object.
 fn extract_group_member_ids(info: &Value) -> (Vec<String>, usize) {
     let mut raw_ids: Vec<String> = Vec::new();
+    let mut push_raw = |raw: &str| {
+        let uid = raw.split('_').next().unwrap_or("").trim();
+        if !uid.is_empty() && !raw_ids.iter().any(|x| x == uid) {
+            raw_ids.push(uid.to_string());
+        }
+    };
     if let Some(arr) = info.get("memVerList").and_then(Value::as_array) {
         for item in arr {
             if let Some(s) = item.as_str() {
-                let uid = s.split('_').next().unwrap_or("").trim();
-                if !uid.is_empty() && !raw_ids.iter().any(|x| x == uid) {
-                    raw_ids.push(uid.to_string());
+                push_raw(s);
+            } else if let Some(n) = item.as_u64() {
+                push_raw(&n.to_string());
+            }
+        }
+    }
+    if let Some(map) = info.get("memberVerMap").and_then(Value::as_object) {
+        for k in map.keys() {
+            push_raw(k);
+        }
+    }
+    for key in ["currentMems", "topMember"] {
+        if let Some(arr) = info.get(key).and_then(Value::as_array) {
+            for item in arr {
+                if let Some(uid) = pick_str(item, &["id", "userId", "uid"]) {
+                    push_raw(&uid);
+                } else if let Some(s) = item.as_str() {
+                    push_raw(s);
+                } else if let Some(n) = item.as_u64() {
+                    push_raw(&n.to_string());
                 }
             }
         }
     }
     let mut sorted: Vec<String> = Vec::new();
-    if let Some(creator) = pick_str(info, &["creatorId"]) {
-        if raw_ids.iter().any(|x| x == &creator) {
-            sorted.push(creator);
+    if let Some(creator) = pick_str(info, &["creatorId", "creator_id"]) {
+        let cid = creator.split('_').next().unwrap_or("").trim().to_string();
+        if !cid.is_empty() && !sorted.iter().any(|x| x == &cid) {
+            sorted.push(cid);
         }
     }
-    if let Some(admins) = info.get("adminIds").and_then(Value::as_array) {
-        for a in admins {
-            let aid = a
-                .as_str()
-                .map(str::to_string)
-                .or_else(|| a.as_u64().map(|n| n.to_string()))
-                .unwrap_or_default();
-            if !aid.is_empty()
-                && raw_ids.iter().any(|x| x == &aid)
-                && !sorted.iter().any(|x| x == &aid)
-            {
-                sorted.push(aid);
+    for key in ["adminIds", "admins"] {
+        if let Some(admins) = info.get(key).and_then(Value::as_array) {
+            for a in admins {
+                let aid = a
+                    .as_str()
+                    .map(str::to_string)
+                    .or_else(|| a.as_u64().map(|n| n.to_string()))
+                    .or_else(|| pick_str(a, &["id", "userId", "uid"]))
+                    .unwrap_or_default();
+                let clean = aid.split('_').next().unwrap_or("").trim().to_string();
+                if !clean.is_empty() && !sorted.iter().any(|x| x == &clean) {
+                    sorted.push(clean);
+                }
             }
         }
     }
@@ -7722,7 +8082,7 @@ fn extract_group_member_ids(info: &Value) -> (Vec<String>, usize) {
     }
     let total = info
         .get("totalMember")
-        .and_then(Value::as_u64)
+        .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
         .map(|n| n as usize)
         .unwrap_or_else(|| sorted.len())
         .max(sorted.len());
@@ -7854,6 +8214,7 @@ pub async fn get_groups(s: &Session) -> Result<Vec<Thread>> {
                             .map(|login| login.uin.as_str())
                             .unwrap_or("");
                         g.presentation.posting_restricted = group_posting_restricted(info, uid);
+                        g.apply_group_sidebar_metadata(info);
                         if let Some(name) = pick_str(info, &["name", "groupName", "displayName"]) {
                             g.name = name;
                         }
@@ -7870,7 +8231,10 @@ pub async fn get_groups(s: &Session) -> Result<Vec<Thread>> {
                             }
                         }
                         if g.preview.is_empty() {
-                            if let Some(n_mem) = info.get("totalMember").and_then(Value::as_u64) {
+                            if let Some(n_mem) = info
+                                .get("totalMember")
+                                .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+                            {
                                 if n_mem > 0 {
                                     g.preview = format!("Nhóm · {n_mem} thành viên");
                                 }
@@ -7918,6 +8282,14 @@ pub async fn get_mini_profiles(
     if s.login.is_none() || user_ids.is_empty() {
         return Ok(serde_json::Map::new());
     }
+    let clean_ids: Vec<String> = user_ids
+        .iter()
+        .map(|uid| uid.split('_').next().unwrap_or(uid.as_str()).trim().to_string())
+        .filter(|uid| !uid.is_empty() && uid != "0")
+        .collect();
+    if clean_ids.is_empty() {
+        return Ok(serde_json::Map::new());
+    }
     let versioned_ids: Vec<String> = user_ids
         .iter()
         .map(|uid| {
@@ -7937,22 +8309,120 @@ pub async fn get_mini_profiles(
         s.common_params()
     );
     let form = format!("params={params}");
-    let resp = s.post_form(&url, form).await?;
-    let mut resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
-    if let Some(d_str) = resp.get("data").and_then(Value::as_str) {
-        if let Ok(parsed) = serde_json::from_str::<Value>(d_str.trim()) {
-            resp["data"] = parsed;
+    let mut out = serde_json::Map::new();
+    if let Ok(resp) = s.post_form(&url, form).await {
+        let mut resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+        if let Some(d_str) = resp.get("data").and_then(Value::as_str) {
+            if let Ok(parsed) = serde_json::from_str::<Value>(d_str.trim()) {
+                resp["data"] = parsed;
+            }
+        }
+        if let Some(profiles) = resp
+            .pointer("/data/profiles")
+            .or_else(|| resp.pointer("/data/data/profiles"))
+            .or_else(|| resp.get("data"))
+            .and_then(Value::as_object)
+        {
+            for (k, v) in profiles {
+                let ck = k.split('_').next().unwrap_or(k.as_str()).trim().to_string();
+                if !ck.is_empty() {
+                    out.insert(ck, v.clone());
+                }
+            }
         }
     }
-    if let Some(profiles) = resp
-        .pointer("/data/profiles")
-        .or_else(|| resp.pointer("/data/data/profiles"))
-        .or_else(|| resp.get("data"))
-        .and_then(Value::as_object)
-    {
-        return Ok(profiles.clone());
+
+    let has_valid_avatar = |v: &Value| -> bool {
+        pick_str(
+            v,
+            &[
+                "avatar",
+                "avt",
+                "fullAvt",
+                "avatar_240",
+                "avatar_120",
+                "avatar_url",
+                "profile_avatar",
+            ],
+        )
+        .is_some_and(|a| !a.trim().is_empty() && !a.ends_with("/default"))
+    };
+
+    // Fallback: `/api/social/group/members` may omit non-friend / stranger avatars.
+    // Query `/api/social/friend/getprofiles/v2` with `avatar_size: 240` for any UID still missing
+    // a profile or avatar URL.
+    let missing_for_v2: Vec<String> = clean_ids
+        .iter()
+        .filter(|uid| !out.get(uid.as_str()).is_some_and(has_valid_avatar))
+        .cloned()
+        .collect();
+    if !missing_for_v2.is_empty() {
+        for chunk in missing_for_v2.chunks(40) {
+            let pversion_map: Vec<String> = chunk.iter().map(|u| format!("{u}_0")).collect();
+            let v2_body = json!({
+                "phonebook_version": 0,
+                "friend_pversion_map": pversion_map,
+                "avatar_size": 240,
+                "language": "vi",
+                "show_online_status": 1,
+                "imei": s.imei,
+            });
+            let Ok(enc) = s.encoded_params(&v2_body) else {
+                continue;
+            };
+            let v2_url = format!(
+                "{}/api/social/friend/getprofiles/v2?{}",
+                s.domains.profile,
+                s.common_params()
+            );
+            let Ok(resp) = s.post_form(&v2_url, format!("params={enc}")).await else {
+                continue;
+            };
+            let mut dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+            if let Some(d_str) = dec.get("data").and_then(Value::as_str) {
+                if let Ok(parsed) = serde_json::from_str::<Value>(d_str.trim()) {
+                    dec["data"] = parsed;
+                }
+            }
+            let root = dec
+                .get("data")
+                .and_then(|d| d.get("data").filter(|v| v.is_object()).or(Some(d)))
+                .unwrap_or(&dec);
+            for key in ["changed_profiles", "unchanged_profiles", "profiles"] {
+                if let Some(map) = root.get(key).and_then(Value::as_object) {
+                    for (k, v) in map {
+                        let ck = k.split('_').next().unwrap_or(k.as_str()).trim().to_string();
+                        if ck.is_empty() || !v.is_object() {
+                            continue;
+                        }
+                        if let Some(existing) = out.get_mut(&ck) {
+                            if !has_valid_avatar(existing) && has_valid_avatar(v) {
+                                if let Some(obj) = existing.as_object_mut() {
+                                    if let Some(av) = pick_str(
+                                        v,
+                                        &[
+                                            "avatar",
+                                            "avt",
+                                            "fullAvt",
+                                            "avatar_240",
+                                            "avatar_120",
+                                            "avatar_url",
+                                            "profile_avatar",
+                                        ],
+                                    ) {
+                                        obj.insert("avatar".to_string(), json!(av));
+                                    }
+                                }
+                            }
+                        } else {
+                            out.insert(ck, v.clone());
+                        }
+                    }
+                }
+            }
+        }
     }
-    Ok(serde_json::Map::new())
+    Ok(out)
 }
 
 /// Automatically resolve real display names and avatars for 1-1 and group threads that only have placeholder names.
@@ -10013,10 +10483,103 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     parse_chat_message_for_account(it, None)
 }
 
+/// Try to decrypt an incoming wire message in place (text-shaped content).
+/// On success the `content` field is replaced with the plaintext so the
+/// rest of the parser sees a normal message. Returns true when decrypted.
+/// Mirrors `decryptMsgFromServer`'s MSG_TEXT branch in Zalo PC: the cipher
+/// list is `[contentCipher, paramsCipher?]`, params only for RTF content.
+pub(crate) fn try_decrypt_wire_message(it: &mut Value, self_uin: Option<&str>) -> bool {
+    // Cheap gate: E2EE text frames are base64 blobs starting with the type
+    // byte for Whisper/PreKey (1/3 -> 'A'/'M' after base64 of [type||...]).
+    // We attempt a full decrypt only when the session actually has keys;
+    // decrypt_incoming fails fast otherwise.
+    let is_group = it.get("groupMsgs").is_some()
+        || it.get("idTo").and_then(|v| v.as_str()).is_some_and(|s| s.starts_with('g'))
+        || it.get("msgType").and_then(Value::as_str) == Some("group.text");
+    let sender_uid = pick_str(it, &["uidFrom", "fromUid", "fromId", "senderId"]).unwrap_or_default();
+    if sender_uid.is_empty() || Some(sender_uid.as_str()) == self_uin {
+        return false;
+    }
+    let sender_device = it
+        .pointer("/paramsExt/platformType")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(crate::e2ee_signal::DEVICE_ID_PC as u64) as u32;
+    let content = match it.get("content") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Object(o)) => {
+            // RTF object: title holds the cipher when encrypted.
+            match o.get("title").and_then(|v| v.as_str()) {
+                Some(t) => t.to_string(),
+                None => return false,
+            }
+        }
+        _ => return false,
+    };
+    let group_id = if is_group {
+        pick_str(it, &["idTo", "grid", "threadId"]).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let mut fake_session = match crate::session::Session::new(false, false, false) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    fake_session.login = self_uin.map(|u| crate::session::LoginInfo {
+        uin: u.to_string(),
+        ..Default::default()
+    });
+    let Ok(fields) = crate::e2ee_dispatch::decrypt_incoming(
+        &fake_session,
+        is_group,
+        &group_id,
+        &sender_uid,
+        sender_device,
+        &[content],
+    ) else {
+        return false;
+    };
+    let Some(plain) = fields.into_iter().next() else {
+        return false;
+    };
+    if plain.is_empty() {
+        return false;
+    }
+    match it.get_mut("content") {
+        Some(Value::String(s)) => *s = plain,
+        Some(Value::Object(o)) => {
+            if let Some(t) = o.get_mut("title") {
+                *t = Value::String(plain);
+            } else {
+                return false;
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Clone-then-decrypt helper for the parse entry point.
+fn try_decrypt_wire_message_owned(it: &Value, self_uin: Option<&str>, out: &mut Value) -> bool {
+    let mut owned = it.clone();
+    if try_decrypt_wire_message(&mut owned, self_uin) {
+        *out = owned;
+        true
+    } else {
+        false
+    }
+}
+
 pub(crate) fn parse_chat_message_for_account(
     it: &Value,
     self_uin: Option<&str>,
 ) -> Option<ChatMessage> {
+    // Decrypt-first (Zalo PC decrypts before parsing E2EE messages).
+    let mut decrypted_owned = Value::Null;
+    let it: &Value = if try_decrypt_wire_message_owned(it, self_uin, &mut decrypted_owned) {
+        &decrypted_owned
+    } else {
+        it
+    };
     let msg_type = normalize_msg_type(it);
 
     let raw_content_val = it
@@ -11833,6 +12396,731 @@ pub async fn vote_poll(
     let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
     let data = crate::poll::poll_response_data(&resp)?;
     Ok(crate::poll::parse_options(&data).unwrap_or_default())
+}
+
+/// Create a new group poll (`POST group_poll /api/poll/create`, cmd `12080`).
+pub async fn create_poll(s: &Session, input: &crate::poll::CreatePollInput) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = crate::poll::create_poll_params(input, &s.imei)?;
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/poll/create?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("group_poll", &path, format!("params={enc}"))
+        .await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    crate::poll::poll_response_data(&resp)
+}
+
+/// Add options to an existing group poll (`GET group_poll /api/poll/option/add`, cmd `12083`).
+pub async fn add_poll_options(
+    s: &Session,
+    poll_id: &str,
+    new_options: &[String],
+    voted_option_ids: &[i64],
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = crate::poll::add_poll_options_params(poll_id, new_options, voted_option_ids)?;
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/poll/option/add?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("group_poll", &path).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    crate::poll::poll_response_data(&resp)
+}
+
+/// Share an existing group poll (`POST group_poll /api/poll/share`, cmd `12085`).
+pub async fn share_poll(s: &Session, poll_id: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = crate::poll::share_poll_params(poll_id, &s.imei);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/poll/share?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("group_poll", &path, format!("params={enc}"))
+        .await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    crate::poll::poll_response_data(&resp)
+}
+
+/// Close/end a group poll (`POST group_poll /api/poll/end`, cmd `12089`).
+pub async fn end_poll(s: &Session, poll_id: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = crate::poll::end_poll_params(poll_id, &s.imei);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/poll/end?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("group_poll", &path, format!("params={enc}"))
+        .await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    crate::poll::poll_response_data(&resp)
+}
+
+/// Build the payload for sending a user contact card (1-1 or group).
+pub fn build_send_contact_payload(
+    thread_id: &str,
+    is_group: bool,
+    contact_uid: &str,
+    client_id: i64,
+    imei: &str,
+) -> Result<Value> {
+    let clean_contact = contact_uid.trim();
+    if clean_contact.is_empty() {
+        anyhow::bail!("contact_uid must not be empty");
+    }
+    if is_group {
+        let grid = board_grid(thread_id);
+        if grid.is_empty() {
+            anyhow::bail!("group_id must not be empty");
+        }
+        Ok(json!({
+            "grid": grid,
+            "visibility": 0,
+            "clientId": client_id,
+            "contactId": clean_contact,
+            "imei": imei,
+        }))
+    } else {
+        let to_id = thread_id.trim();
+        if to_id.is_empty() {
+            anyhow::bail!("to_id must not be empty");
+        }
+        Ok(json!({
+            "toId": to_id,
+            "clientId": client_id,
+            "contactId": clean_contact,
+            "imei": imei,
+        }))
+    }
+}
+
+/// Send a contact card to a 1-1 or group conversation
+/// (`POST /api/message/contact` cmd `11774`, or `POST /api/group/contact` cmd `11827`).
+pub async fn send_contact_card(
+    s: &Session,
+    thread_id: &str,
+    is_group: bool,
+    contact_uid: &str,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let client_id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let payload = build_send_contact_payload(thread_id, is_group, contact_uid, client_id, &s.imei)?;
+    let enc = s.encoded_params(&payload)?;
+    let (service, path) = if is_group {
+        ("group", format!("/api/group/contact?{}", s.common_params()))
+    } else {
+        ("chat", format!("/api/message/contact?{}", s.common_params()))
+    };
+    let resp = s
+        .post_endpoint_form(service, &path, format!("params={enc}"))
+        .await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Build params for `/api/mediastore/list` (cmd `11841`).
+pub fn build_mediastore_list_params(
+    thread_id: &str,
+    media_type: i32,
+    limit: u32,
+    last_id: Option<&str>,
+    imei: &str,
+) -> Value {
+    let mut obj = json!({
+        "media_type": media_type,
+        "group_id": board_grid(thread_id),
+        "limit": if limit == 0 { 50 } else { limit },
+        "imei": imei,
+    });
+    if let Some(lid) = last_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(map) = obj.as_object_mut() {
+            map.insert("last_id".to_string(), Value::String(lid.to_string()));
+        }
+    }
+    obj
+}
+
+/// Fetch media/files/links stored in a conversation (`GET /api/mediastore/list`, cmd `11841`).
+pub async fn fetch_mediastore_list(
+    s: &Session,
+    thread_id: &str,
+    media_type: i32,
+    limit: u32,
+    last_id: Option<&str>,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = build_mediastore_list_params(thread_id, media_type, limit, last_id, &s.imei);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/mediastore/list?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("media_store", &path).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Fetch media store preview summary (`POST /api/mediastore/preview`, cmd `11843`).
+pub async fn fetch_mediastore_preview(s: &Session, thread_id: &str, limit: u32) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({
+        "group_id": board_grid(thread_id),
+        "limit": if limit == 0 { 50 } else { limit },
+        "imei": s.imei,
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/mediastore/preview?{}&params={enc}", s.common_params());
+    let resp = s
+        .post_endpoint_form("media_store", &path, String::new())
+        .await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Remove a media item from a conversation's media store (`POST /api/mediastore/remove`, cmd `11842`).
+pub async fn remove_mediastore_item(
+    s: &Session,
+    thread_id: &str,
+    media_type: i32,
+    media_id: &str,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({
+        "group_id": board_grid(thread_id),
+        "media_type": media_type,
+        "media_id": media_id.trim(),
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/mediastore/remove?{}&params={enc}", s.common_params());
+    let resp = s
+        .post_endpoint_form("media_store", &path, String::new())
+        .await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+fn now_millis_i64() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+// ============================================================================
+// Group D (P0) — Group Management: Create, Members, Name/Avatar, Invite Links
+// ============================================================================
+
+/// Build params for `/api/group/create/v2` (cmd `12443`).
+pub fn build_create_group_params(
+    name: &str,
+    members: &[String],
+    client_id: i64,
+    imei: &str,
+) -> Result<Value> {
+    let clean_members: Vec<String> = members
+        .iter()
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .collect();
+    if clean_members.is_empty() {
+        anyhow::bail!("Creating a group requires at least 1 member");
+    }
+    let trimmed_name = name.trim();
+    let name_changed = if trimmed_name.is_empty() { 0 } else { 1 };
+    let member_types = vec![-1_i32; clean_members.len()];
+    Ok(json!({
+        "clientId": client_id,
+        "gname": trimmed_name,
+        "gdesc": Value::Null,
+        "members": clean_members,
+        "memberTypes": member_types,
+        "nameChanged": name_changed,
+        "createLink": 1,
+        "clientLang": "vi",
+        "imei": imei,
+        "groupType": 1,
+    }))
+}
+
+/// Create a new Zalo group (`GET group /api/group/create/v2`, cmd `12443`).
+pub async fn create_group(s: &Session, name: &str, members: &[String]) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = build_create_group_params(name, members, now_millis_i64(), &s.imei)?;
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/create/v2?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Invite members to a group (`POST group /api/group/invite/v2`, cmd `12444`).
+pub async fn invite_group_members(
+    s: &Session,
+    group_id: &str,
+    members: &[String],
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let grid = board_grid(group_id);
+    let clean_members: Vec<String> = members
+        .iter()
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .collect();
+    if grid.is_empty() || clean_members.is_empty() {
+        anyhow::bail!("group_id and members must not be empty");
+    }
+    let member_types = vec![-1_i32; clean_members.len()];
+    let body = json!({
+        "grid": grid,
+        "members": clean_members,
+        "memberTypes": member_types,
+        "imei": s.imei,
+        "clientLang": "vi",
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/invite/v2?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("group", &path, format!("params={enc}"))
+        .await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Kick members from a group (`POST group /api/group/kickout`, cmd `11187`).
+pub async fn kick_group_members(
+    s: &Session,
+    group_id: &str,
+    members: &[String],
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let grid = board_grid(group_id);
+    let clean_members: Vec<String> = members
+        .iter()
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .collect();
+    if grid.is_empty() || clean_members.is_empty() {
+        anyhow::bail!("group_id and members must not be empty");
+    }
+    let body = json!({
+        "grid": grid,
+        "members": clean_members,
+        "imei": s.imei,
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/kickout?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("group", &path, format!("params={enc}"))
+        .await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Rename a group (`POST group /api/group/updateinfo`, cmd `11188`).
+pub async fn update_group_name(s: &Session, group_id: &str, new_name: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let grid = board_grid(group_id);
+    let trimmed = new_name.trim();
+    if grid.is_empty() || trimmed.is_empty() {
+        anyhow::bail!("group_id and new_name must not be empty");
+    }
+    let body = json!({
+        "grid": grid,
+        "gname": trimmed,
+        "imei": s.imei,
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/updateinfo?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("group", &path, format!("params={enc}"))
+        .await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Upload and update a group's avatar (`POST {file}/api/group/upavatar`, cmd `11195`).
+pub async fn update_group_avatar(
+    s: &Session,
+    group_id: &str,
+    file_name: &str,
+    mime_type: &str,
+    file_bytes: &[u8],
+    avatar_size: u32,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    if file_bytes.is_empty() {
+        anyhow::bail!("Avatar file is empty");
+    }
+    let grid = board_grid(group_id);
+    if grid.is_empty() {
+        anyhow::bail!("group_id must not be empty");
+    }
+    let size = if avatar_size == 0 { 160 } else { avatar_size };
+    let client_id = format!("{grid}{}", now_millis_i64());
+    let body = json!({
+        "grid": grid,
+        "avatarSize": size,
+        "clientId": client_id,
+        "originWidth": 512,
+        "originHeight": 512,
+        "imei": s.imei,
+    });
+    let enc = s.encoded_params(&body)?;
+    let url = format!(
+        "{}/api/group/upavatar?{}&params={enc}",
+        s.domains.file,
+        s.common_params()
+    );
+    let resp = s
+        .post_multipart(&url, "fileContent", file_name, mime_type, file_bytes)
+        .await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Fetch group invite link details (`GET group /api/group/link/detail`, cmd `11821`).
+pub async fn get_group_link_detail(s: &Session, group_id: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({ "grid": board_grid(group_id), "imei": s.imei });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/link/detail?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Generate a new group invite link (`GET group /api/group/link/new`, cmd `11822`).
+pub async fn renew_group_link(s: &Session, group_id: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({ "grid": board_grid(group_id), "imei": s.imei });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/link/new?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Disable the group invite link (`GET group /api/group/link/disable`, cmd `11823`).
+pub async fn disable_group_link(s: &Session, group_id: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({ "grid": board_grid(group_id) });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/link/disable?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Preview group info from an invite link (`GET group /api/group/link/ginfo`, cmd `11824`).
+pub async fn get_group_info_by_link(s: &Session, link: &str, mpage: u32) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let clean_link = link.trim();
+    if clean_link.is_empty() {
+        anyhow::bail!("Group link must not be empty");
+    }
+    let body = json!({
+        "link": clean_link,
+        "avatar_size": 120,
+        "member_avatar_size": 120,
+        "mpage": mpage.max(1),
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/link/ginfo?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Join a group using its invite link (`GET group /api/group/link/join`, cmd `11825`).
+pub async fn join_group_by_link(s: &Session, link: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let clean_link = link.trim();
+    if clean_link.is_empty() {
+        anyhow::bail!("Group link must not be empty");
+    }
+    let body = json!({
+        "link": clean_link,
+        "clientLang": "vi",
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/link/join?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+// ============================================================================
+// Group E (P0) — Report Abuse, Block/Unblock, Remove Friend, Alias
+// ============================================================================
+
+/// Build params for `/api/social/profile/reportabuse` (cmd `31582`).
+pub fn build_report_abuse_params(
+    uid_to: &str,
+    is_group: bool,
+    reason: i32,
+    content: &str,
+    imei: &str,
+) -> Result<Value> {
+    let target = if is_group {
+        board_grid(uid_to)
+    } else {
+        uid_to.trim().to_string()
+    };
+    if target.is_empty() {
+        anyhow::bail!("Report target must not be empty");
+    }
+    // Zalo PC sends objType `1` for user reports and `2` for group reports.
+    let obj_type = if is_group { 2 } else { 1 };
+    Ok(json!({
+        "uidTo": target,
+        "type": obj_type,
+        "reason": reason,
+        "content": content.trim(),
+        "imei": imei,
+    }))
+}
+
+/// Submit an abuse report (`POST profile /api/social/profile/reportabuse`, cmd `31582`).
+pub async fn report_abuse(
+    s: &Session,
+    uid_to: &str,
+    is_group: bool,
+    reason: i32,
+    content: &str,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = build_report_abuse_params(uid_to, is_group, reason, content, &s.imei)?;
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/social/profile/reportabuse?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("profile", &path, format!("params={enc}"))
+        .await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Block or unblock a user (`POST friend /api/friend/block` cmd `11422` / `unblock` cmd `11433`).
+pub async fn set_block_friend(s: &Session, uid: &str, block: bool) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let fid = board_grid(uid);
+    if fid.is_empty() {
+        anyhow::bail!("uid must not be empty");
+    }
+    let body = json!({ "fid": fid, "imei": s.imei });
+    let enc = s.encoded_params(&body)?;
+    let endpoint = if block {
+        "/api/friend/block"
+    } else {
+        "/api/friend/unblock"
+    };
+    let path = format!("{endpoint}?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("friend", &path, format!("params={enc}"))
+        .await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Fetch blocked users list (`GET friend /api/friend/blocklistv2`, cmd `11429`).
+pub async fn fetch_blocked_friends(s: &Session, page: u32, count: u32) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({
+        "page": page.max(1),
+        "count": if count == 0 { 50 } else { count },
+        "avatar": 75,
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/friend/blocklistv2?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("friend", &path).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Remove a friend (`POST friend /api/friend/remove`, cmd `11423`).
+pub async fn remove_friend(s: &Session, uid: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let fid = uid.trim();
+    if fid.is_empty() {
+        anyhow::bail!("uid must not be empty");
+    }
+    let body = json!({ "fid": fid, "imei": s.imei });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/friend/remove?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("friend", &path, format!("params={enc}"))
+        .await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Fetch friend aliases (`GET alias /api/alias/list/v2`, cmd `12205`).
+pub async fn fetch_aliases(s: &Session, page: u32, count: u32) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({
+        "page": page.max(1),
+        "count": if count == 0 { 50 } else { count },
+        "src": -1,
+        "imei": s.imei,
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/alias/list/v2?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("alias", &path).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Set or update a friend's alias (`GET alias /api/alias/update`, cmd `12201`).
+pub async fn update_alias(s: &Session, friend_id: &str, alias: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let fid = friend_id.trim();
+    let trimmed_alias = alias.trim();
+    if fid.is_empty() || trimmed_alias.is_empty() {
+        anyhow::bail!("friend_id and alias must not be empty");
+    }
+    let body = json!({
+        "friendId": fid,
+        "alias": trimmed_alias,
+        "imei": s.imei,
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/alias/update?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("alias", &path).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Remove a friend's alias (`GET alias /api/alias/remove`, cmd `12202`).
+pub async fn remove_alias(s: &Session, friend_id: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let fid = friend_id.trim();
+    if fid.is_empty() {
+        anyhow::bail!("friend_id must not be empty");
+    }
+    let body = json!({ "friendId": fid });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/alias/remove?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("alias", &path).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+#[cfg(test)]
+mod p0_bde_tests {
+    use super::*;
+
+    #[test]
+    fn youtube_video_id_parses_shorts_watch_and_short_urls() {
+        assert_eq!(
+            youtube_video_id("https://youtube.com/shorts/16MX4zjyNwk?feature=share"),
+            Some("16MX4zjyNwk".to_string())
+        );
+        assert_eq!(
+            youtube_video_id("https://www.youtube.com/watch?v=LZ4T_xskeeU&t=12s"),
+            Some("LZ4T_xskeeU".to_string())
+        );
+        assert_eq!(
+            youtube_video_id("https://youtu.be/dQw4w9WgXcQ"),
+            Some("dQw4w9WgXcQ".to_string())
+        );
+        assert_eq!(
+            youtube_video_id("https://www.youtube.com/embed/dQw4w9WgXcQ"),
+            Some("dQw4w9WgXcQ".to_string())
+        );
+        assert_eq!(youtube_video_id("https://us06web.zoom.us/i/12345"), None);
+    }
+
+    #[test]
+    fn contact_card_payload_handles_dm_and_group() {
+        let dm = build_send_contact_payload("1001", false, "2002", 99, "imei-1").unwrap();
+        assert_eq!(dm["toId"], "1001");
+        assert_eq!(dm["contactId"], "2002");
+        assert_eq!(dm["clientId"], 99);
+
+        let grp = build_send_contact_payload("g555", true, "2002", 99, "imei-1").unwrap();
+        assert_eq!(grp["grid"], "555");
+        assert_eq!(grp["visibility"], 0);
+        assert_eq!(grp["contactId"], "2002");
+    }
+
+    #[test]
+    fn mediastore_list_params_sets_defaults() {
+        let p = build_mediastore_list_params("g777", 1, 0, Some("  "), "imei-1");
+        assert_eq!(p["group_id"], "777");
+        assert_eq!(p["limit"], 50);
+        assert!(p.get("last_id").is_none());
+    }
+
+    #[test]
+    fn create_group_params_sets_member_types_and_name_changed() {
+        let v = build_create_group_params("Team Rust", &["u1".into(), "u2".into()], 123, "imei")
+            .unwrap();
+        assert_eq!(v["gname"], "Team Rust");
+        assert_eq!(v["nameChanged"], 1);
+        assert_eq!(v["memberTypes"], json!([-1, -1]));
+        assert_eq!(v["createLink"], 1);
+
+        let unnamed = build_create_group_params("", &["u1".into()], 123, "imei").unwrap();
+        assert_eq!(unnamed["nameChanged"], 0);
+    }
+
+    #[test]
+    fn report_abuse_params_strips_group_prefix() {
+        let g = build_report_abuse_params("g999", true, 3, "spam", "imei").unwrap();
+        assert_eq!(g["uidTo"], "999");
+        assert_eq!(g["type"], 2);
+        assert_eq!(g["reason"], 3);
+
+        let u = build_report_abuse_params("111", false, 1, "abuse", "imei").unwrap();
+        assert_eq!(u["uidTo"], "111");
+        assert_eq!(u["type"], 1);
+    }
 }
 
 /// Board topic type for a pinned chat message (`MSG_TOPIC` = 2 in Zalo's topic enum:
@@ -16104,5 +17392,45 @@ mod voice_parse_tests {
         });
         let parsed_text = parse_chat_message(&plain_text_link).expect("plain text link");
         assert_ne!(parsed_text.kind, crate::message_model::MessageKind::Voice);
+    }
+}
+
+#[cfg(test)]
+mod community_roster_tests {
+    use super::*;
+
+    #[test]
+    fn community_metadata_keeps_leaders_top_members_and_prior_resolved_members() {
+        let mut t = Thread {
+            id: "comm1".to_string(),
+            is_group: true,
+            ..Default::default()
+        };
+        t.presentation.members.push(SidebarMember {
+            id: "999".to_string(),
+            name: "Nguyễn Văn An".to_string(),
+            avatar: None,
+            role: "member".to_string(),
+        });
+
+        let info = json!({
+            "totalMember": 250,
+            "memVerList": [],
+            "creatorId": "101",
+            "adminIds": ["102"],
+            "memberVerMap": { "103_0": 1 },
+            "topMember": [
+                { "userId": "104", "dName": "Trần Bình", "avt": "https://cdn.example.com/104.jpg" },
+                "105_2"
+            ]
+        });
+
+        t.apply_group_sidebar_metadata(&info);
+        assert_eq!(t.presentation.member_count, Some(250));
+        let ids: Vec<&str> = t.presentation.members.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["101", "102", "103", "104", "105", "999"]);
+        assert_eq!(t.presentation.members[0].role, "creator");
+        assert_eq!(t.presentation.members[1].role, "admin");
+        assert_eq!(t.presentation.members[3].name, "Trần Bình");
     }
 }

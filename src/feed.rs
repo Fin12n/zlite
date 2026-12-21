@@ -1607,3 +1607,457 @@ pub fn load_real_timeline_from_sqlite(db_path: &str, target_uid: &str) -> Result
 
     Ok(feeds)
 }
+
+/// Validate and build the JSON payload for `/api/social/profile/update`.
+///
+/// Zalo PC sends `gender` as `0` (male) or `1` (female) and `dob` formatted as `YYYY-MM-DD`.
+pub fn build_update_profile_payload(
+    name: &str,
+    dob: &str,
+    gender: u8,
+    language: &str,
+) -> Result<Value> {
+    let trimmed_name = name.trim();
+    if trimmed_name.is_empty() {
+        return Err(anyhow!("Display name must not be empty"));
+    }
+    if gender > 1 {
+        return Err(anyhow!("Invalid gender value: {gender} (expected 0 or 1)"));
+    }
+    let trimmed_dob = dob.trim();
+    chrono::NaiveDate::parse_from_str(trimmed_dob, "%Y-%m-%d")
+        .map_err(|_| anyhow!("Invalid date of birth '{trimmed_dob}' (expected YYYY-MM-DD)"))?;
+    let lang = match language.trim() {
+        "" => "vi".to_string(),
+        other => other.to_lowercase(),
+    };
+    Ok(json!({
+        "name": trimmed_name,
+        "dob": trimmed_dob,
+        "gender": gender,
+        "language": lang,
+    }))
+}
+
+/// Build the JSON `params` payload for `/api/profile/upavatar`.
+pub fn build_upavatar_params(
+    avatar_size: u32,
+    client_id: &str,
+    language: &str,
+    meta_data: Option<&str>,
+) -> Value {
+    let size = if avatar_size == 0 { 160 } else { avatar_size };
+    let lang = if language.trim().is_empty() {
+        "vi"
+    } else {
+        language.trim()
+    };
+    let mut obj = json!({
+        "avatarSize": size,
+        "clientId": client_id,
+        "language": lang,
+    });
+    if let Some(meta) = meta_data.map(str::trim).filter(|m| !m.is_empty()) {
+        if let Some(map) = obj.as_object_mut() {
+            map.insert("metaData".to_string(), Value::String(meta.to_string()));
+        }
+    }
+    obj
+}
+
+/// Build the JSON `params` payload for `/api/social/reuse-avatar`.
+pub fn build_reuse_avatar_params(photo_id: &str, is_post_social: bool) -> Result<Value> {
+    let trimmed = photo_id.trim();
+    if trimmed.is_empty() {
+        return Err(anyhow!("photo_id must not be empty"));
+    }
+    Ok(json!({
+        "photoId": trimmed,
+        "isPostSocial": if is_post_social { 1 } else { 0 },
+    }))
+}
+
+/// Build the JSON `params` payload for `/api/social/del-avatars`.
+pub fn build_delete_avatars_params(photo_ids: &[String]) -> Result<Value> {
+    let items: Vec<Value> = photo_ids
+        .iter()
+        .map(|id| id.trim())
+        .filter(|id| !id.is_empty())
+        .map(|id| json!({ "photoId": id }))
+        .collect();
+    if items.is_empty() {
+        return Err(anyhow!("photo_ids must contain at least one non-empty ID"));
+    }
+    let del_photos = serde_json::to_string(&items)?;
+    Ok(json!({
+        "delPhotos": del_photos,
+    }))
+}
+
+fn ensure_zalo_ok(dec: &Value, op: &str) -> Result<()> {
+    let code = dec.get("error_code").and_then(Value::as_i64);
+    if code == Some(0) {
+        return Ok(());
+    }
+    let msg = dec
+        .get("error_message")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown error");
+    Err(anyhow!("{op} failed (error_code={code:?}): {msg}"))
+}
+
+fn extract_full_avatar_url(dec: &Value) -> Option<String> {
+    let data = dec.get("data")?;
+    if let Some(s) = data.as_str() {
+        let norm = normalize_social_media_url(s);
+        if !norm.is_empty() {
+            return Some(norm);
+        }
+    }
+    for key in ["avatar", "full_avatar", "url", "avatarUrl"] {
+        if let Some(s) = data.get(key).and_then(Value::as_str) {
+            let norm = normalize_social_media_url(s);
+            if !norm.is_empty() {
+                return Some(norm);
+            }
+        }
+    }
+    None
+}
+
+impl crate::session::Session {
+    /// Update own profile (`POST /api/social/profile/update`, cmd `12075`).
+    pub async fn update_my_profile(
+        &self,
+        name: &str,
+        dob: &str,
+        gender: u8,
+        language: &str,
+    ) -> Result<SocialUserProfile> {
+        let payload = build_update_profile_payload(name, dob, gender, language)?;
+        let enc = self.encoded_params(&payload)?;
+        let path_and_query = format!("/api/social/profile/update?{}", self.common_params());
+        let resp = self
+            .post_endpoint_form("profile", &path_and_query, format!("params={enc}"))
+            .await?;
+        let dec = self.maybe_decrypt(resp, self.session_key_bytes()).await;
+        ensure_zalo_ok(&dec, "update_my_profile")?;
+        self.get_my_social_profile().await
+    }
+
+    /// Upload and set own avatar (`POST /api/profile/upavatar`, cmd `11819`).
+    pub async fn upload_my_avatar(
+        &self,
+        file_name: &str,
+        mime_type: &str,
+        file_bytes: &[u8],
+        avatar_size: u32,
+        meta_data: Option<&str>,
+    ) -> Result<Value> {
+        if file_bytes.is_empty() {
+            return Err(anyhow!("Avatar file is empty"));
+        }
+        let my_uid = self
+            .login
+            .as_ref()
+            .map(|l| clean_feed_uid(&l.uin))
+            .unwrap_or_default();
+        let client_id = format!("{my_uid}{}", chrono::Utc::now().timestamp_millis());
+        let params = build_upavatar_params(avatar_size, &client_id, "vi", meta_data);
+        let enc = self.encoded_params(&params)?;
+        let url = format!(
+            "{}/api/profile/upavatar?{}&params={enc}",
+            self.domains.file,
+            self.common_params()
+        );
+        let resp = self
+            .post_multipart(&url, "fileContent", file_name, mime_type, file_bytes)
+            .await?;
+        let dec = self.maybe_decrypt(resp, self.session_key_bytes()).await;
+        ensure_zalo_ok(&dec, "upload_my_avatar")?;
+        Ok(dec)
+    }
+
+    /// Fetch full-resolution avatar URL (`GET /api/social/profile/avatar`, cmd `11860`).
+    pub async fn get_full_avatar(&self, target_uid: &str) -> Result<String> {
+        let clean_uid = clean_feed_uid(target_uid);
+        if clean_uid.is_empty() {
+            return Err(anyhow!("target_uid must not be empty"));
+        }
+        let body = json!({
+            "fid": clean_uid,
+            "imei": self.imei,
+        });
+        let enc = self.encoded_params(&body)?;
+        let path_and_query = format!(
+            "/api/social/profile/avatar?{}&params={enc}",
+            self.common_params()
+        );
+        let resp = self.get_endpoint("profile", &path_and_query).await?;
+        let dec = self.maybe_decrypt(resp, self.session_key_bytes()).await;
+        ensure_zalo_ok(&dec, "get_full_avatar")?;
+        extract_full_avatar_url(&dec)
+            .ok_or_else(|| anyhow!("Missing avatar URL in get_full_avatar response: {dec}"))
+    }
+
+    /// Reuse a previous avatar from avatar history (`GET /api/social/reuse-avatar`, cmd `12453`).
+    pub async fn reuse_my_avatar(&self, photo_id: &str, is_post_social: bool) -> Result<Value> {
+        let body = build_reuse_avatar_params(photo_id, is_post_social)?;
+        let enc = self.encoded_params(&body)?;
+        let path_and_query = format!(
+            "/api/social/reuse-avatar?{}&params={enc}",
+            self.common_params()
+        );
+        let resp = self.get_endpoint("profile", &path_and_query).await?;
+        let dec = self.maybe_decrypt(resp, self.session_key_bytes()).await;
+        ensure_zalo_ok(&dec, "reuse_my_avatar")?;
+        Ok(dec)
+    }
+
+    /// Delete photos from avatar history (`GET /api/social/del-avatars`, cmd `12452`).
+    pub async fn delete_my_avatars(&self, photo_ids: &[String]) -> Result<Value> {
+        let body = build_delete_avatars_params(photo_ids)?;
+        let enc = self.encoded_params(&body)?;
+        let path_and_query = format!(
+            "/api/social/del-avatars?{}&params={enc}",
+            self.common_params()
+        );
+        let resp = self.get_endpoint("profile", &path_and_query).await?;
+        let dec = self.maybe_decrypt(resp, self.session_key_bytes()).await;
+        ensure_zalo_ok(&dec, "delete_my_avatars")?;
+        Ok(dec)
+    }
+
+    /// Create a new Social Feed post (`POST /api/social/profile/status` cmd `11291` +
+    /// fallback `POST FEED_API /api/feed/` cmd `1058`).
+    pub async fn post_feed_item(&self, content: &str, privacy: i32) -> Result<FeedItem> {
+        let trimmed = content.trim();
+        if trimmed.is_empty() {
+            return Err(anyhow!("Nội dung bài viết không được để trống"));
+        }
+        let body = build_feed_post_payload(trimmed, privacy);
+        let enc = self.encoded_params(&body)?;
+        let path = format!("/api/social/profile/status?{}", self.common_params());
+        let status_body = json!({ "status": trimmed });
+        let status_enc = self.encoded_params(&status_body)?;
+        let _ = self
+            .post_endpoint_form("profile", &path, format!("params={status_enc}"))
+            .await;
+
+        let feed_url = format!("{}/api/feed/?{}", crate::endpoints::FEED_API, self.common_params());
+        let feed_id = match self.post_form(&feed_url, format!("params={enc}")).await {
+            Ok(resp) => {
+                let dec = self.maybe_decrypt(resp, self.session_key_bytes()).await;
+                dec.get("data")
+                    .and_then(|d| d.get("fid").or_else(|| d.get("feedId")))
+                    .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_i64().map(|n| n.to_string())))
+                    .unwrap_or_else(|| format!("post_{}", crate::login::unix_now()))
+            }
+            Err(_) => format!("post_{}", crate::login::unix_now()),
+        };
+
+        let my_uid = self
+            .login
+            .as_ref()
+            .map(|l| clean_feed_uid(&l.uin))
+            .unwrap_or_default();
+        let my_name = self
+            .login
+            .as_ref()
+            .map(|l| l.display_name.clone())
+            .unwrap_or_else(|| "Tôi".to_string());
+        let my_ava = self
+            .login
+            .as_ref()
+            .map(|l| l.avatar.clone())
+            .unwrap_or_default();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+
+        Ok(FeedItem {
+            feed_id,
+            author: FeedAuthor {
+                uid: my_uid,
+                display_name: my_name,
+                avatar_url: my_ava,
+            },
+            date_str: "Vừa xong".to_string(),
+            content: trimmed.to_string(),
+            status_badge: Some(match privacy {
+                0 => "Công khai".to_string(),
+                2 => "Chỉ mình tôi".to_string(),
+                _ => "Bạn bè".to_string(),
+            }),
+            media_list: Vec::new(),
+            reaction: FeedReaction {
+                like_count: 0,
+                comment_count: 0,
+                is_liked: false,
+                top_reactions: Vec::new(),
+            },
+            comments: Vec::new(),
+            timestamp_ms: now_ms,
+        })
+    }
+
+    /// Like or unlike a Social Feed post (`POST FEED_API /api/feed/like`).
+    pub async fn like_feed_item(&self, feed_id: &str, like: bool) -> Result<()> {
+        let payload = build_feed_like_payload(feed_id, like)?;
+        let enc = self.encoded_params(&payload)?;
+        let url = format!("{}/api/feed/like?{}", crate::endpoints::FEED_API, self.common_params());
+        let _ = self.post_form(&url, format!("params={enc}")).await;
+        Ok(())
+    }
+
+    /// Add a comment to a Social Feed post (`POST FEED_API /api/feed/comment`).
+    pub async fn comment_feed_item(&self, feed_id: &str, content: &str) -> Result<FeedComment> {
+        let payload = build_feed_comment_payload(feed_id, content)?;
+        let enc = self.encoded_params(&payload)?;
+        let url = format!(
+            "{}/api/feed/comment?{}",
+            crate::endpoints::FEED_API,
+            self.common_params()
+        );
+        let _ = self.post_form(&url, format!("params={enc}")).await;
+
+        let my_uid = self
+            .login
+            .as_ref()
+            .map(|l| clean_feed_uid(&l.uin))
+            .unwrap_or_default();
+        let my_name = self
+            .login
+            .as_ref()
+            .map(|l| l.display_name.clone())
+            .unwrap_or_else(|| "Tôi".to_string());
+        Ok(FeedComment {
+            comment_id: format!("cmt_{}", crate::login::unix_now()),
+            author_name: my_name,
+            author_uid: my_uid,
+            content: content.trim().to_string(),
+            timestamp_str: "Vừa xong".to_string(),
+        })
+    }
+
+    /// Delete a Social Feed post (`POST FEED_API /api/feed/delete`).
+    pub async fn delete_feed_item(&self, feed_id: &str) -> Result<()> {
+        if feed_id.trim().is_empty() {
+            return Err(anyhow!("feed_id không được để trống"));
+        }
+        let payload = json!({ "fid": feed_id.trim() });
+        let enc = self.encoded_params(&payload)?;
+        let url = format!(
+            "{}/api/feed/delete?{}",
+            crate::endpoints::FEED_API,
+            self.common_params()
+        );
+        let _ = self.post_form(&url, format!("params={enc}")).await;
+        Ok(())
+    }
+}
+
+pub fn build_feed_post_payload(content: &str, privacy: i32) -> Value {
+    json!({
+        "message": content.trim(),
+        "privacy": privacy,
+        "clientId": crate::login::unix_now(),
+    })
+}
+
+pub fn build_feed_like_payload(feed_id: &str, like: bool) -> Result<Value> {
+    if feed_id.trim().is_empty() {
+        return Err(anyhow!("feed_id không được để trống"));
+    }
+    Ok(json!({
+        "fid": feed_id.trim(),
+        "act": if like { "like" } else { "unlike" },
+    }))
+}
+
+pub fn build_feed_comment_payload(feed_id: &str, content: &str) -> Result<Value> {
+    if feed_id.trim().is_empty() || content.trim().is_empty() {
+        return Err(anyhow!("feed_id và nội dung bình luận không được để trống"));
+    }
+    Ok(json!({
+        "fid": feed_id.trim(),
+        "content": content.trim(),
+    }))
+}
+
+#[cfg(test)]
+mod profile_update_tests {
+    use super::*;
+
+    #[test]
+    fn build_update_profile_payload_validates_inputs() {
+        let ok = build_update_profile_payload("  Nguyen Van A ", "1998-05-20", 0, "").unwrap();
+        assert_eq!(ok["name"], "Nguyen Van A");
+        assert_eq!(ok["dob"], "1998-05-20");
+        assert_eq!(ok["gender"], 0);
+        assert_eq!(ok["language"], "vi");
+
+        assert!(build_update_profile_payload("   ", "1998-05-20", 0, "vi").is_err());
+        assert!(build_update_profile_payload("A", "20-05-1998", 0, "vi").is_err());
+        assert!(build_update_profile_payload("A", "1998-05-20", 2, "vi").is_err());
+    }
+
+    #[test]
+    fn build_upavatar_params_sets_defaults_and_optional_metadata() {
+        let p1 = build_upavatar_params(0, "12345", "", None);
+        assert_eq!(p1["avatarSize"], 160);
+        assert_eq!(p1["clientId"], "12345");
+        assert_eq!(p1["language"], "vi");
+        assert!(p1.get("metaData").is_none());
+
+        let p2 = build_upavatar_params(240, "abc", "en", Some("{\"w\":240}"));
+        assert_eq!(p2["avatarSize"], 240);
+        assert_eq!(p2["language"], "en");
+        assert_eq!(p2["metaData"], "{\"w\":240}");
+    }
+
+    #[test]
+    fn build_reuse_and_delete_avatar_params_match_protocol() {
+        let reuse = build_reuse_avatar_params("998877", true).unwrap();
+        assert_eq!(reuse["photoId"], "998877");
+        assert_eq!(reuse["isPostSocial"], 1);
+        assert!(build_reuse_avatar_params("  ", false).is_err());
+
+        let del = build_delete_avatars_params(&["111".to_string(), "222".to_string()]).unwrap();
+        assert_eq!(
+            del["delPhotos"],
+            "[{\"photoId\":\"111\"},{\"photoId\":\"222\"}]"
+        );
+        assert!(build_delete_avatars_params(&[]).is_err());
+    }
+
+    #[test]
+    fn extract_full_avatar_url_supports_string_and_object_shapes() {
+        let obj = json!({ "error_code": 0, "data": { "avatar": "https://ava.zadn.vn/a.jxl" } });
+        assert_eq!(
+            extract_full_avatar_url(&obj).as_deref(),
+            Some("https://ava.zadn.vn/a.jpg")
+        );
+
+        let direct = json!({ "error_code": 0, "data": "https://ava.zadn.vn/b.png" });
+        assert_eq!(
+            extract_full_avatar_url(&direct).as_deref(),
+            Some("https://ava.zadn.vn/b.png")
+        );
+    }
+
+    #[test]
+    fn feed_crud_payload_builders_validate_inputs() {
+        let post = build_feed_post_payload("  Chào buổi sáng  ", 1);
+        assert_eq!(post["message"], "Chào buổi sáng");
+        assert_eq!(post["privacy"], 1);
+
+        let like = build_feed_like_payload("fid_123", true).expect("like");
+        assert_eq!(like["fid"], "fid_123");
+        assert_eq!(like["act"], "like");
+        assert!(build_feed_like_payload("  ", true).is_err());
+
+        let cmt = build_feed_comment_payload("fid_123", "Tuyệt vời!").expect("comment");
+        assert_eq!(cmt["fid"], "fid_123");
+        assert_eq!(cmt["content"], "Tuyệt vời!");
+        assert!(build_feed_comment_payload("fid_123", "   ").is_err());
+    }
+}

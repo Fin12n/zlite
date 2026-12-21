@@ -331,6 +331,47 @@ pub fn complete_sync_ack_from_payload(cmd: u16, payload: &Value) -> bool {
     true
 }
 
+/// E2EE Signal INIT command ids (Zalo PC `SignalCommands.INIT`, cmd 540..582).
+pub mod signal_cmd_ids {
+    pub const SUBMIT_BUNDLE: u16 = 540;
+    pub const GET_BUNDLE: u16 = 541;
+    pub const SUBMIT_PREKEYS: u16 = 542;
+    pub const INIT_SESSION: u16 = 543;
+    pub const ACK_INIT_SESSION: u16 = 544;
+    pub const INIT_SESSION_MOBILE: u16 = 545;
+    pub const DELETE_KEY: u16 = 547;
+    pub const REQUEST_PREKEYS: u16 = 549;
+    pub const CHECK_COMPATIBLE: u16 = 560;
+    pub const INIT_SESSION_GROUP: u16 = 561;
+    pub const CHECK_COMPATIBLE_GROUP: u16 = 562;
+    pub const GET_LIST_USER_E2EE: u16 = 563;
+    pub const GET_KEY_ID: u16 = 564;
+    pub const RECEIVE_ONEONE: u16 = 551;
+    pub const RECEIVE_GROUP: u16 = 552;
+}
+
+/// Send a Signal INIT command over the active authenticated WebSocket and
+/// await the correlated response (`reqId` matched, like sync ACKs).
+/// Body shape mirrors Zalo PC: `{ reqId, data: { ... } }`.
+pub async fn send_signal_and_wait(
+    cmd: u16,
+    data: Value,
+    timeout_ms: u64,
+) -> std::result::Result<WsSyncAck, WsSyncAckError> {
+    let req_id = format!("signal_req_{}", next_sync_req_id(cmd));
+    let body = json!({ "reqId": req_id, "data": data });
+    send_sync_cmd_and_wait_with_conn(cmd, req_id, &body, timeout_ms, true)
+        .await
+        .map(|(_, ack)| ack)
+}
+
+/// Fire-and-forget Signal command (no response correlation needed).
+pub fn send_signal(cmd: u16, data: Value) -> bool {
+    let req_id = format!("signal_req_{}", next_sync_req_id(cmd));
+    let body = json!({ "reqId": req_id, "data": data });
+    send_ws_frame_authed(cmd, 0, 1, Some(&body))
+}
+
 /// True while the active account's `zpw_ws` WebSocket is connected and authenticated.
 pub fn is_connected() -> bool {
     WS_ACTIVE_AUTHED.load(std::sync::atomic::Ordering::Acquire)
@@ -1317,6 +1358,7 @@ async fn run_once(
                 if cmd == CMD_SYNC_REQUEST
                     || cmd == CMD_SYNC_ACK_DELETE
                     || cmd == CMD_SYNC_MOBILE_WAKE_UP
+                    || (540..=582).contains(&cmd)
                 {
                     complete_sync_ack_from_payload(cmd, &payload);
                     crate::logger::log_sync(&format!("WS về cmd={cmd}: {}", payload.to_string().chars().take(400).collect::<String>()));

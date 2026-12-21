@@ -332,7 +332,11 @@ impl ColorEmoji {
             );
             let options =
                 TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
-            Some(ctx.load_texture(format!("twemoji_{key}"), img, options))
+            Some(crate::gui::keep_texture_alive(ctx.load_texture(
+                format!("twemoji_{key}"),
+                img,
+                options,
+            )))
         })();
         self.textures.insert(key, loaded);
         self.texture_order.push_back(key);
@@ -340,7 +344,14 @@ impl ColorEmoji {
             let Some(oldest) = self.texture_order.pop_front() else {
                 break;
             };
-            self.textures.remove(oldest);
+            // `paint()` runs at the very end of `App::update`, after this
+            // frame's text shapes have already been turned into images that
+            // reference these texture IDs. Dropping a TextureHandle here
+            // frees the GPU texture before `Queue::submit` and panics with
+            // "Texture ... has been destroyed". Park it for later frames.
+            if let Some(Some(old)) = self.textures.remove(oldest) {
+                crate::gui::park_retired_texture(old);
+            }
         }
         self.textures
             .get(key)

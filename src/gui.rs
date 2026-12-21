@@ -38,6 +38,28 @@ mod tray;
 mod windows_tray;
 pub(crate) mod worker;
 pub(crate) mod workspace;
+mod zalo_features;
+
+/// UI-agnostic repaint notifier so Tokio workers can wake either `eframe` or `GPUI`.
+#[derive(Clone)]
+pub struct RepaintWakeup(pub std::sync::Arc<dyn Fn() + Send + Sync>);
+
+impl RepaintWakeup {
+    pub fn new<F: Fn() + Send + Sync + 'static>(f: F) -> Self {
+        Self(std::sync::Arc::new(f))
+    }
+
+    pub fn request_repaint(&self) {
+        (self.0)();
+    }
+
+    /// Wrap an egui context so worker/media code can request repaints through
+    /// the UI-agnostic wakeup used by the local GPUI-bound helpers.
+    pub fn from_ctx(ctx: &egui::Context) -> Self {
+        let ctx = ctx.clone();
+        Self::new(move || ctx.request_repaint())
+    }
+}
 
 pub use workspace::{
     render_chat_stream_frame, render_clamped_centered_banner, sanitize_sidebar_preview_text,
@@ -620,6 +642,8 @@ mod win32_frameless {
         let orig = entry.map_or(0, |e| e.orig_wndproc);
 
         if msg == WM_ERASEBKGND {
+            // Prevent Win32 GDI from erasing the client area before GPU presentation
+            // (stops flicker on resize/maximize/repaint).
             return 1;
         }
 
@@ -820,7 +844,9 @@ mod win32_frameless {
         };
         if len > 0 {
             let title = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
-            if title == state.target_title {
+            if title == state.target_title
+                || (state.target_title == "ctdozlite" && title.ends_with(" ctdozlite"))
+            {
                 state.matched = hwnd;
                 return 0;
             }
@@ -1508,6 +1534,7 @@ pub enum GuiEvent {
     GroupMembersLoaded {
         group_id: String,
         members: Vec<crate::chat::SidebarMember>,
+        total_member: Option<u64>,
     },
     PhoneLookupSuccess(crate::chat::PhoneLookupResult),
     PhoneLookupFailed(String),
@@ -1629,6 +1656,22 @@ pub enum GuiEvent {
     UpdateAppliedAndRestarting(String),
     SocialProfileLoaded(Result<crate::feed::SocialUserProfile, String>),
     SocialAvatarsLoaded(Result<Vec<crate::feed::FeedMedia>, String>),
+    MyProfileUpdated(Result<crate::feed::SocialUserProfile, String>),
+    MyAvatarUpdated(Result<Option<crate::feed::SocialUserProfile>, String>),
+    MyAvatarsDeleted(Result<Vec<String>, String>),
+    FullAvatarLoaded(Result<(String, String), String>),
+    P0ActionFinished {
+        action: String,
+        result: Result<String, String>,
+    },
+    MediaStoreLoaded(Result<(String, i32, serde_json::Value), String>),
+    GroupLinkLoaded(Result<(String, serde_json::Value), String>),
+    BlockedFriendsLoaded(Result<serde_json::Value, String>),
+    AliasesLoaded(Result<serde_json::Value, String>),
+    P1DataLoaded {
+        kind: String,
+        result: Result<serde_json::Value, String>,
+    },
     SocialTimelineLoaded(
         Result<
             (
@@ -1784,6 +1827,52 @@ pub enum GuiEvent {
         err: String,
     },
     LoggedOut,
+    E2eeGroupsLoaded(Result<Vec<String>, String>),
+    ThreadE2eeChanged {
+        thread_id: String,
+        enabled: bool,
+        message: String,
+    },
+    LocationSent {
+        thread_id: String,
+        msg_id: String,
+        lat: f64,
+        lon: f64,
+        name: String,
+    },
+    BackupPcToMobileProgress {
+        chunk: usize,
+        total: usize,
+    },
+    BackupPcToMobileFinished(Result<crate::backup_pc_mobile::BackupExportSummary, String>),
+    CallScreenShareChanged {
+        enabled: bool,
+        preview_bgra: Option<(u32, u32, Vec<u8>)>,
+        message: String,
+    },
+    CallRecordingChanged {
+        recording: bool,
+        file_path: Option<String>,
+        duration_secs: u64,
+        message: String,
+    },
+    TransferDataLoaded {
+        kind: String,
+        result: Result<serde_json::Value, String>,
+    },
+    FeedPostCreated(Result<crate::feed::FeedItem, String>),
+    FeedPostLiked {
+        feed_id: String,
+        liked: bool,
+    },
+    FeedCommentAdded {
+        feed_id: String,
+        result: Result<crate::feed::FeedComment, String>,
+    },
+    FeedPostDeleted {
+        feed_id: String,
+        result: Result<(), String>,
+    },
     HistoryReachedStart {
         thread_id: String,
         account_uin: String,
@@ -2237,6 +2326,17 @@ struct ImageViewerModal {
     gallery_index: usize,
 }
 
+/// Freehand drawing over a composer-attached image (Zalo PC "vẽ lên ảnh").
+struct ImageDrawingEditor {
+    path: std::path::PathBuf,
+    tex: egui::TextureHandle,
+    /// `(rgb, width as fraction of image width, normalized points)`.
+    strokes: Vec<((u8, u8, u8), f32, Vec<Vec2>)>,
+    drawing: bool,
+    color: (u8, u8, u8),
+    width_frac: f32,
+}
+
 struct ImagePrintModal {
     request_id: u64,
     needs_focus: bool,
@@ -2256,6 +2356,9 @@ struct ImagePrintModal {
     preview_source: Option<std::sync::Arc<egui::ColorImage>>,
     preview_key: Option<(u8, bool, bool, crate::image_print::PrintColorMode)>,
     preview_tex: Option<TextureHandle>,
+    /// Previous preview handle kept alive one extra frame (see QR textures):
+    /// dropping it in the frame that painted it panics wgpu submit.
+    retired_preview_tex: Option<TextureHandle>,
 }
 
 /// One photo the image viewer can step to.
@@ -2894,11 +2997,11 @@ const CHAT_RENDER_STEP: usize = 150;
 #[derive(Clone)]
 pub struct GuiTx {
     tx: Sender<GuiEvent>,
-    ctx: egui::Context,
+    ctx: RepaintWakeup,
 }
 
 impl GuiTx {
-    pub fn new(tx: Sender<GuiEvent>, ctx: egui::Context) -> Self {
+    pub fn new(tx: Sender<GuiEvent>, ctx: RepaintWakeup) -> Self {
         Self { tx, ctx }
     }
 
@@ -3246,6 +3349,10 @@ pub struct ZaloGuiApp {
 
     qr_texture: Option<TextureHandle>,
     qr_blurred_texture: Option<TextureHandle>,
+    /// QR handles retired during the current frame. They must outlive that
+    /// frame's wgpu submission; dropping them here can destroy a texture still
+    /// referenced by the just-built mesh and panic validation on refresh.
+    retired_qr_textures: Vec<TextureHandle>,
     qr_state: QrVisualState,
     qr_scanned_name: String,
     qr_expires_at_ui_time: Option<f64>,
@@ -3283,6 +3390,7 @@ pub struct ZaloGuiApp {
     pub(crate) typing_map: HashMap<String, (String, std::time::Instant)>,
     active_call: Option<ActiveCallOverlay>,
     image_viewer: Option<ImageViewerModal>,
+    image_draw_editor: Option<ImageDrawingEditor>,
     image_print_modal: Option<ImagePrintModal>,
     next_print_request_id: u64,
     map_viewer: Option<MapViewerModal>,
@@ -3329,6 +3437,12 @@ pub struct ZaloGuiApp {
     sticker_textures: HashMap<String, TextureHandle>,
     texture_lru: crate::media_resources::ResourceLru,
     last_frame_textures: HashSet<String>,
+    /// Handles evicted/replaced during the current frame. Dropping a
+    /// TextureHandle destroys its GPU texture at once; if this frame's mesh
+    /// still references it, wgpu submit panics ("texture has been
+    /// destroyed"). Park handles here and drop them at the start of the
+    /// next frame, after the previous frame submitted.
+    retired_texture_handles: Vec<TextureHandle>,
     loading_stickers: HashSet<String>,
     /// Tracks sticker/avatar/thumb URLs that failed to download: `(attempts, last_failed_at)`.
     failed_stickers: HashMap<String, (u8, std::time::Instant)>,
@@ -3381,6 +3495,8 @@ pub struct ZaloGuiApp {
     loading_link_previews: HashSet<String>,
     /// Tin đang chờ dịch (translate_request_key) → disable menu Dịch.
     translate_pending: HashSet<String>,
+    /// `(thread_id, msg_id)` awaiting an `AiTranslateManual` result.
+    pending_ai_translate: Option<(String, String)>,
     /// Generation mới nhất của mỗi request dịch → bỏ stale completion.
     translate_generation: HashMap<String, u64>,
     dismissed_link_preview_for: String,
@@ -3472,6 +3588,8 @@ pub struct ZaloGuiApp {
     update_modal_open: bool,
     update_banner_dismissed: bool,
     last_notified_update_version: Option<String>,
+    /// Last `(thread_id, Instant)` for which board pins were re-read from the server.
+    board_pins_last_refresh: HashMap<String, std::time::Instant>,
     dev_mode: bool,
     dev_panel_open: bool,
     dev_tab: DevTab,
@@ -3486,6 +3604,11 @@ pub struct ZaloGuiApp {
     feed_loading_avatars: bool,
     feed_avatars: Vec<crate::feed::FeedMedia>,
     feed_avatars_error: Option<String>,
+    profile_edit_name: String,
+    profile_edit_dob: String,
+    profile_edit_gender: u8,
+    profile_edit_initialized: bool,
+    profile_edit_open: bool,
     feed_loading_timeline: bool,
     feed_items: Vec<crate::feed::FeedItem>,
     feed_friend_profiles: Vec<crate::feed::SocialUserProfile>,
@@ -3580,6 +3703,7 @@ pub struct ZaloGuiApp {
     pub(super) archived_ui_rev: u64,
     /// Optimistic toggle state for `split_priority_inbox` with separate server-confirmed baseline.
     pub(super) split_priority_state: crate::chat::SplitPriorityOptimisticState,
+    pub(in crate::gui) zf: zalo_features::ZaloFeatureHub,
 }
 
 #[derive(Clone, Debug)]
@@ -3844,6 +3968,7 @@ impl ZaloGuiApp {
             login_status_msg: String::new(),
             qr_texture: None,
             qr_blurred_texture: None,
+            retired_qr_textures: Vec::new(),
             qr_state: QrVisualState::Loading,
             qr_scanned_name: String::new(),
             qr_expires_at_ui_time: None,
@@ -3875,6 +4000,7 @@ impl ZaloGuiApp {
             typing_map: HashMap::new(),
             active_call: None,
             image_viewer: None,
+            image_draw_editor: None,
             image_print_modal: None,
             next_print_request_id: 0,
             map_viewer: None,
@@ -3912,6 +4038,7 @@ impl ZaloGuiApp {
             sticker_textures: HashMap::new(),
             texture_lru: crate::media_resources::ResourceLru::new(24 * 1024 * 1024),
             last_frame_textures: HashSet::new(),
+            retired_texture_handles: Vec::new(),
             loading_stickers: HashSet::new(),
             failed_stickers: HashMap::new(),
             map_textures: HashMap::new(),
@@ -3962,6 +4089,7 @@ impl ZaloGuiApp {
             link_metadata_cache: HashMap::new(),
             loading_link_previews: HashSet::new(),
             translate_pending: HashSet::new(),
+            pending_ai_translate: None,
             translate_generation: HashMap::new(),
             dismissed_link_preview_for: String::new(),
             friend_status_map: HashMap::new(),
@@ -4029,6 +4157,7 @@ impl ZaloGuiApp {
             update_modal_open: false,
             update_banner_dismissed: false,
             last_notified_update_version: None,
+            board_pins_last_refresh: HashMap::new(),
             dev_mode,
             dev_panel_open: false,
             dev_tab: DevTab::Logs,
@@ -4043,6 +4172,11 @@ impl ZaloGuiApp {
             feed_loading_avatars: false,
             feed_avatars: Vec::new(),
             feed_avatars_error: None,
+            profile_edit_name: String::new(),
+            profile_edit_dob: String::new(),
+            profile_edit_gender: 0,
+            profile_edit_initialized: false,
+            profile_edit_open: false,
             feed_loading_timeline: false,
             feed_items: Vec::new(),
             feed_friend_profiles: Vec::new(),
@@ -4121,6 +4255,7 @@ impl ZaloGuiApp {
             archived_state: crate::chat::ArchivedMembershipState::default(),
             archived_ui_rev: 0,
             split_priority_state: crate::chat::SplitPriorityOptimisticState::default(),
+            zf: Default::default(),
         };
         let mut app = app;
         let _ = app.reload_custom_sticker_packs();
@@ -4134,10 +4269,11 @@ impl ZaloGuiApp {
         }
 
         app.publish_known_threads();
-        let gui_tx = GuiTx {
-            tx,
-            ctx: cc.egui_ctx.clone(),
-        };
+        let wakeup = RepaintWakeup::new({
+            let ctx = cc.egui_ctx.clone();
+            move || ctx.request_repaint()
+        });
+        let gui_tx = GuiTx::new(tx, wakeup.clone());
         #[cfg(windows)]
         worker::start_settings_writer(&gui_tx);
         worker::set_receive_beta_updates(app.settings.receive_beta_updates);
@@ -4147,10 +4283,13 @@ impl ZaloGuiApp {
         if let Some(wtx) = WORKER_TX.get() {
             if is_logged_in {
                 let _ = wtx.send(WorkerCmd::RefreshThreads);
+                let _ = wtx.send(WorkerCmd::FetchE2eeGroups);
             } else {
                 let _ = wtx.send(WorkerCmd::RequestQr);
             }
-            let _ = wtx.send(WorkerCmd::CheckForUpdates { silent: true });
+            if !cfg!(debug_assertions) {
+                let _ = wtx.send(WorkerCmd::CheckForUpdates { silent: true });
+            }
         }
         app
     }
@@ -4475,19 +4614,19 @@ pub(crate) fn take_pending_upload_batch<T>(
 }
 
 /// Stores an uploaded texture in the cache and marks it live for the current frame before LRU eviction.
-pub(super) fn install_uploaded_texture<T>(
-    textures: &mut HashMap<String, T>,
+pub(super) fn install_uploaded_texture(
+    textures: &mut HashMap<String, TextureHandle>,
     texture_lru: &mut crate::media_resources::ResourceLru,
     last_frame_textures: &mut HashSet<String>,
     loading_stickers: &mut HashSet<String>,
     key: String,
-    tex: T,
+    tex: TextureHandle,
     bytes: u64,
     protect_call_frame: bool,
 ) {
     loading_stickers.remove(&key);
     last_frame_textures.insert(key.clone());
-    insert_texture_with_lru(
+    let removed = insert_texture_with_lru(
         textures,
         texture_lru,
         last_frame_textures,
@@ -4496,6 +4635,9 @@ pub(super) fn install_uploaded_texture<T>(
         bytes,
         protect_call_frame,
     );
+    for old in removed {
+        park_retired_texture(old);
+    }
 }
 
 thread_local! {
@@ -4515,6 +4657,18 @@ pub(crate) fn mark_texture_used(key: &str) {
             set.insert(key.to_owned());
         }
     });
+}
+
+/// Snapshot (without draining) of textures already touched during the current
+/// frame. Eviction must never free these: egui_wgpu destroys freed textures
+/// before submitting the current frame's meshes, which panics in validation
+/// when a mesh still references the destroyed texture.
+fn frame_touched_textures_snapshot() -> HashSet<String> {
+    FRAME_TOUCHED_TEXTURES.with(|cell| {
+        cell.try_borrow()
+            .map(|set| set.clone())
+            .unwrap_or_default()
+    })
 }
 
 fn drain_frame_touched_textures() -> HashSet<String> {
@@ -4545,14 +4699,25 @@ pub(super) fn insert_texture_with_lru<T>(
     tex: T,
     bytes: u64,
     protect_call_frame: bool,
-) {
-    textures.insert(key.clone(), tex);
+) -> Vec<T> {
+    // Handles removed by this call are returned (not dropped) so the caller
+    // — which owns TextureHandles — can park them for one frame instead of
+    // destroying GPU textures mid-frame.
+    let mut removed: Vec<T> = Vec::new();
+    if let Some(old) = textures.insert(key.clone(), tex) {
+        removed.push(old);
+    }
     if protect_call_frame && key.starts_with("call_") {
         mark_texture_used(&key);
     }
-    for evicted_key in texture_lru.insert_until_painted(key, bytes, last_frame_textures) {
-        textures.remove(&evicted_key);
+    let mut protected = last_frame_textures.clone();
+    protected.extend(frame_touched_textures_snapshot());
+    for evicted_key in texture_lru.insert_until_painted(key, bytes, &mut protected) {
+        if let Some(old) = textures.remove(&evicted_key) {
+            removed.push(old);
+        }
     }
+    removed
 }
 
 /// Removes a cached texture from `textures`, `texture_lru`, and `last_frame_textures`.
@@ -4561,25 +4726,124 @@ pub(super) fn remove_cached_texture<T>(
     texture_lru: &mut crate::media_resources::ResourceLru,
     last_frame_textures: &mut HashSet<String>,
     key: &str,
-) {
-    textures.remove(key);
+) -> Option<T> {
+    let removed = textures.remove(key);
     texture_lru.remove(key);
     last_frame_textures.remove(key);
+    removed
+}
+
+/// Park a texture handle removed mid-frame so its GPU texture outlives the
+/// current frame's mesh.
+///
+/// Two frames, not one: `egui-wgpu`'s `paint_and_update_textures` frees
+/// `textures_delta.free` *before* `queue.submit`, and frames are double-
+/// buffered through the winit repaint cycle — a handle dropped at the
+/// start of frame N+1 can still be referenced by frame N+1's own mesh if
+/// submitting frame N completes after the UI callback for N+1 has already
+/// run (repaint coalescing). Keeping handles for two frames makes the
+/// submit of every referencing frame strictly precede the drop.
+pub(super) fn park_retired_texture(handle: TextureHandle) {
+    RETIRED_TEXTURES.with(|cell| {
+        if let Ok(mut q) = cell.try_borrow_mut() {
+            q.0.push(handle);
+        }
+    });
+}
+
+thread_local! {
+    /// `(current, previous)` generations of parked handles; only the
+    /// previous generation is dropped when the frame advances twice.
+    static RETIRED_TEXTURES: std::cell::RefCell<(Vec<TextureHandle>, Vec<TextureHandle>)> =
+        std::cell::RefCell::new((Vec::new(), Vec::new()));
+}
+
+/// Advance one frame: drop the *previous* generation (its referencing
+/// frames have submitted by now), keep the current generation parked.
+pub(super) fn drain_retired_textures() {
+    RETIRED_TEXTURES.with(|cell| {
+        if let Ok(mut q) = cell.try_borrow_mut() {
+            let (cur, prev) = &mut *q;
+            // Dropping `prev` here destroys those GPU textures; both frames
+            // that could reference them have already been submitted.
+            prev.clear();
+            std::mem::swap(cur, prev);
+        }
+    });
+}
+
+/// Byte-budgeted keep-alive for every user texture this app creates.
+///
+/// `egui-wgpu`'s `paint_and_update_textures` encodes the frame's draw calls,
+/// then frees every texture listed in `textures_delta.free`, and only then
+/// calls `Queue::submit`. A `TextureHandle` dropped anywhere in the same frame
+/// its mesh was built therefore destroys a GPU texture the command buffer
+/// still references, panicking with `Texture ... has been destroyed`.
+///
+/// Auditing every drop path (cache eviction, attachment queue clear, modal
+/// replace, failed decode, viewport teardown, ...) is brittle, so every
+/// texture created here also keeps a clone in this queue. Entries are trimmed
+/// by age and bytes, which means a texture is only really destroyed long after
+/// it was last drawn.
+struct TextureKeepalive {
+    items: std::collections::VecDeque<(TextureHandle, u64)>,
+    total_bytes: u64,
+}
+
+impl TextureKeepalive {
+    /// Generous enough to cover the current frame plus many frames of churn,
+    /// small enough to stay well inside a desktop GPU's budget.
+    const MAX_BYTES: u64 = 192 * 1024 * 1024;
+    const MAX_ITEMS: usize = 8192;
+}
+
+thread_local! {
+    static TEXTURE_KEEPALIVE: std::cell::RefCell<TextureKeepalive> =
+        std::cell::RefCell::new(TextureKeepalive {
+            items: std::collections::VecDeque::new(),
+            total_bytes: 0,
+        });
+}
+
+/// Register `handle` in the keep-alive queue and return it unchanged.
+pub(super) fn keep_texture_alive(handle: TextureHandle) -> TextureHandle {
+    let [w, h] = handle.size();
+    let bytes = (w as u64).saturating_mul(h as u64).saturating_mul(4);
+    TEXTURE_KEEPALIVE.with(|cell| {
+        if let Ok(mut q) = cell.try_borrow_mut() {
+            q.items.push_back((handle.clone(), bytes));
+            q.total_bytes = q.total_bytes.saturating_add(bytes);
+            while q.items.len() > TextureKeepalive::MAX_ITEMS
+                || (q.total_bytes > TextureKeepalive::MAX_BYTES && q.items.len() > 1)
+            {
+                if let Some((_, b)) = q.items.pop_front() {
+                    q.total_bytes = q.total_bytes.saturating_sub(b);
+                }
+            }
+        }
+    });
+    handle
 }
 
 /// Clears remote call video textures (and local preview when `include_local` is true) from
 /// both `textures` and `texture_lru` so stale frame byte counts do not leak across calls.
-pub(super) fn clear_call_video_textures<T>(
-    textures: &mut HashMap<String, T>,
+pub(super) fn clear_call_video_textures(
+    textures: &mut HashMap<String, TextureHandle>,
     texture_lru: &mut crate::media_resources::ResourceLru,
     last_frame_textures: &mut HashSet<String>,
     include_local: bool,
 ) {
     for key in CALL_REMOTE_VIDEO_KEYS {
-        remove_cached_texture(textures, texture_lru, last_frame_textures, key);
+        if let Some(old) = remove_cached_texture(textures, texture_lru, last_frame_textures, key) {
+            park_retired_texture(old);
+        }
     }
     if include_local {
-        remove_cached_texture(textures, texture_lru, last_frame_textures, "call_local_video");
+        if let Some(old) =
+            remove_cached_texture(textures, texture_lru, last_frame_textures, "call_local_video")
+        {
+            park_retired_texture(old);
+        }
     }
 }
 
@@ -4890,6 +5154,7 @@ impl ZaloGuiApp {
             preview_source: None,
             preview_key: None,
             preview_tex: None,
+            retired_preview_tex: None,
         });
 
         let dispatched = WORKER_TX.get().is_some_and(|tx| {
@@ -5546,13 +5811,15 @@ impl ZaloGuiApp {
         crate::mem_compact::cap_hash_map(&mut self.group_stats_cache, 24, active_tid.as_ref());
         crate::mem_compact::cap_hash_map(&mut self.edit_history_cache, 48, None);
         crate::mem_compact::cap_hash_map(&mut self.failed_stickers, 384, None);
-        crate::mem_compact::cap_hash_map(&mut self.map_textures, 16, None);
+        for (_k, old) in crate::mem_compact::cap_hash_map(&mut self.map_textures, 16, None) {
+            park_retired_texture(old);
+        }
         crate::mem_compact::cap_hash_map(&mut self.failed_maps, 96, None);
         crate::mem_compact::cap_hash_map(&mut self.polls, 96, None);
         crate::mem_compact::cap_hash_map(&mut self.user_online_map, 384, None);
         crate::mem_compact::cap_hash_map(&mut self.doc_preview_errors, 96, None);
         if self.doc_viewer.is_none() {
-            self.doc_viewer_textures = None;
+            if let Some((_, old_handles)) = self.doc_viewer_textures.take() { for h in old_handles { park_retired_texture(h); } }
         }
         crate::mem_compact::cap_hash_set(&mut self.notified_msg_ids, 2048);
         crate::zproto_host::release_compiled_cache();
@@ -5561,11 +5828,13 @@ impl ZaloGuiApp {
 
     /// Evict unprotected cached textures down to `target_budget` bytes when idle or locked.
     pub(crate) fn shrink_idle_textures(&mut self, target_budget: u64) {
-        let evicted = self
-            .texture_lru
-            .shrink_to_budget(target_budget, &self.last_frame_textures);
+        let mut protected = self.last_frame_textures.clone();
+        protected.extend(frame_touched_textures_snapshot());
+        let evicted = self.texture_lru.shrink_to_budget(target_budget, &protected);
         for key in evicted {
-            self.sticker_textures.remove(&key);
+            if let Some(old) = self.sticker_textures.remove(&key) {
+                park_retired_texture(old);
+            }
         }
         if self.sticker_textures.capacity() > 64
             && self.sticker_textures.capacity() > self.sticker_textures.len() * 4
@@ -5695,12 +5964,27 @@ impl ZaloGuiApp {
         }
     }
 
-    /// Re-read the pinned board of the open thread, throttled.
+    /// Re-read the pinned board of the open thread, throttled to once per 30s/thread.
     ///
-    /// Parked for now: `friendboard/list` rejects the request shapes we can build (error 114), so
-    /// polling only produced a toast on every thread switch. The read-back will come from the
-    /// socket control events (`pin_message` / `unpin_topic`) instead.
-    fn maybe_refresh_board_pins(&mut self) {}
+    /// Called after a live batch lands (a pin/unpin from another device arrives only as an event
+    /// message), so the chips match the server. The `BoardPinsUpdated` handler stays silent on
+    /// error, so there is no toast spam when the list API rejects our shapes.
+    fn maybe_refresh_board_pins(&mut self) {
+        let Some(thread) = self.threads.get(self.selected_thread_index) else {
+            return;
+        };
+        let (thread_id, is_group) = (thread.id.clone(), thread.is_group);
+        let now = std::time::Instant::now();
+        if let Some(last) = self.board_pins_last_refresh.get(&thread_id) {
+            if now.duration_since(*last) < std::time::Duration::from_secs(30) {
+                return;
+            }
+        }
+        self.board_pins_last_refresh.insert(thread_id.clone(), now);
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::RefreshBoardPins { thread_id, is_group });
+        }
+    }
 
     fn persist_threads_async(&self) {
         self.publish_known_threads();
@@ -5842,7 +6126,7 @@ impl ZaloGuiApp {
         self.map_viewer = None;
         self.video_player = None;
         self.doc_viewer = None;
-        self.doc_viewer_textures = None;
+        if let Some((_, old_handles)) = self.doc_viewer_textures.take() { for h in old_handles { park_retired_texture(h); } }
         self.forward_msg = None;
         self.forward_selected_ids.clear();
         self.forward_note.clear();
@@ -6080,7 +6364,9 @@ impl ZaloGuiApp {
     /// Clear the open map viewer modal and all cached map preview textures/states.
     pub(super) fn clear_map_cache_and_viewer(&mut self) {
         self.map_viewer = None;
-        self.map_textures.clear();
+        for (_, old) in self.map_textures.drain() {
+            park_retired_texture(old);
+        }
         self.loading_maps.clear();
         self.failed_maps.clear();
     }
@@ -6182,8 +6468,8 @@ impl ZaloGuiApp {
         self.group_stats_cache.clear();
         self.doc_previews.clear();
         self.doc_preview_blobs.clear();
-        self.doc_preview_thumbs.clear();
-        self.doc_viewer_textures = None;
+        for (_, (h, _)) in self.doc_preview_thumbs.drain() { park_retired_texture(h); }
+        if let Some((_, old_handles)) = self.doc_viewer_textures.take() { for h in old_handles { park_retired_texture(h); } }
         self.script_list_cache.clear();
         self.script_editing_id = None;
         self.script_output.clear();
@@ -6314,7 +6600,7 @@ impl ZaloGuiApp {
         let bytes = (image.size[0] as u64)
             .saturating_mul(image.size[1] as u64)
             .saturating_mul(4);
-        let tex = ctx.load_texture(&key, image, options);
+        let tex = keep_texture_alive(ctx.load_texture(&key, image, options));
         install_uploaded_texture(
             &mut self.sticker_textures,
             &mut self.texture_lru,
@@ -6616,10 +6902,22 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::QrReady { qr_login, qr_image } => {
                     let blurred = blur_qr_color_image(&qr_image);
-                    self.qr_texture =
-                        Some(ctx.load_texture("qr_code_tex", qr_image, TextureOptions::NEAREST));
-                    self.qr_blurred_texture =
-                        Some(ctx.load_texture("qr_code_blur_tex", blurred, TextureOptions::LINEAR));
+                    let new_qr_texture = keep_texture_alive(ctx.load_texture(
+                        "qr_code_tex",
+                        qr_image,
+                        TextureOptions::NEAREST,
+                    ));
+                    let new_blurred_texture = keep_texture_alive(ctx.load_texture(
+                        "qr_code_blur_tex",
+                        blurred,
+                        TextureOptions::LINEAR,
+                    ));
+                    if let Some(old) = self.qr_texture.replace(new_qr_texture) {
+                        self.retired_qr_textures.push(old);
+                    }
+                    if let Some(old) = self.qr_blurred_texture.replace(new_blurred_texture) {
+                        self.retired_qr_textures.push(old);
+                    }
                     self.qr_state = QrVisualState::Ready;
                     self.qr_scanned_name.clear();
                     let timeout = qr_login.qr_timeout.max(10);
@@ -6663,8 +6961,8 @@ impl ZaloGuiApp {
                         self.group_stats_cache.clear();
                         self.doc_previews.clear();
                         self.doc_preview_blobs.clear();
-                        self.doc_preview_thumbs.clear();
-                        self.doc_viewer_textures = None;
+                        for (_, (h, _)) in self.doc_preview_thumbs.drain() { park_retired_texture(h); }
+                        if let Some((_, old_handles)) = self.doc_viewer_textures.take() { for h in old_handles { park_retired_texture(h); } }
                         self.script_list_cache.clear();
                         self.script_editing_id = None;
                         self.script_output.clear();
@@ -6736,6 +7034,9 @@ impl ZaloGuiApp {
                     self.login_in_progress = false;
                     self.composer_sticker_cache.retain(|_, v| !v.is_empty());
                     self.status_msg = "Trực tuyến · Đồng bộ thời gian thực".into();
+                    if let Some(tx) = WORKER_TX.get() {
+                        let _ = tx.send(WorkerCmd::FetchE2eeGroups);
+                    }
                     if !self.app_locked {
                         self.app_lock_ui.last_activity_ui_time = ctx.input(|i| i.time);
                     }
@@ -7448,8 +7749,8 @@ impl ZaloGuiApp {
                     self.group_stats_cache.clear();
                     self.doc_previews.clear();
                     self.doc_preview_blobs.clear();
-                    self.doc_preview_thumbs.clear();
-                    self.doc_viewer_textures = None;
+                    for (_, (h, _)) in self.doc_preview_thumbs.drain() { park_retired_texture(h); }
+                    if let Some((_, old_handles)) = self.doc_viewer_textures.take() { for h in old_handles { park_retired_texture(h); } }
                     self.script_list_cache.clear();
                     self.script_editing_id = None;
                     self.script_output.clear();
@@ -7554,8 +7855,8 @@ impl ZaloGuiApp {
                     self.group_stats_cache.clear();
                     self.doc_previews.clear();
                     self.doc_preview_blobs.clear();
-                    self.doc_preview_thumbs.clear();
-                    self.doc_viewer_textures = None;
+                    for (_, (h, _)) in self.doc_preview_thumbs.drain() { park_retired_texture(h); }
+                    if let Some((_, old_handles)) = self.doc_viewer_textures.take() { for h in old_handles { park_retired_texture(h); } }
                     self.script_list_cache.clear();
                     self.script_editing_id = None;
                     self.script_output.clear();
@@ -7579,11 +7880,13 @@ impl ZaloGuiApp {
                     self.reaction_inbox = crate::reactions::ReactionInbox::default();
                     let switched_uin = self.user_uin.clone();
                     self.reset_archived_chat_state(Some(&switched_uin));
+                    self.zf = zalo_features::ZaloFeatureHub::default();
                     self.refresh_scheduled_items();
                     self.refresh_saved_items();
                     self.publish_known_threads();
                     if let Some(tx) = WORKER_TX.get() {
                         let _ = tx.send(WorkerCmd::RefreshThreads);
+                        let _ = tx.send(WorkerCmd::FetchE2eeGroups);
                     }
                     if !self.app_locked {
                         self.app_lock_ui.last_activity_ui_time = ctx.input(|i| i.time);
@@ -8401,10 +8704,14 @@ impl ZaloGuiApp {
                     self.loading_maps.remove(&key);
                     self.failed_maps.remove(&key);
                     if self.map_textures.len() >= 64 && !self.map_textures.contains_key(&key) {
-                        self.map_textures.clear();
+                        for (_, old) in self.map_textures.drain() {
+                            park_retired_texture(old);
+                        }
                     }
-                    let tex = ctx.load_texture(&key, image, TextureOptions::LINEAR);
-                    self.map_textures.insert(key, tex);
+                    let tex = keep_texture_alive(ctx.load_texture(&key, image, TextureOptions::LINEAR));
+                    if let Some(old) = self.map_textures.insert(key, tex) {
+                        park_retired_texture(old);
+                    }
                 }
                 GuiEvent::MapImageFailed { key, error } => {
                     self.loading_maps.remove(&key);
@@ -8471,12 +8778,14 @@ impl ZaloGuiApp {
                         permanent,
                     );
                     if remove_tex {
-                        remove_cached_texture(
+                        if let Some(old) = remove_cached_texture(
                             &mut self.sticker_textures,
                             &mut self.texture_lru,
                             &mut self.last_frame_textures,
                             &key,
-                        );
+                        ) {
+                            park_retired_texture(old);
+                        }
                     }
                     ctx.request_repaint();
                     if !permanent && !is_sticker_fetch_exhausted(&self.failed_stickers, &key) {
@@ -8691,9 +9000,103 @@ impl ZaloGuiApp {
                         }
                     }
                 }
-                GuiEvent::GroupMembersLoaded { group_id, members } => {
+                GuiEvent::GroupMembersLoaded {
+                    group_id,
+                    members,
+                    total_member,
+                } => {
                     self.fetching_group_members.remove(&group_id);
-                    for m in &members {
+                    let role_rank = |r: &str| match r {
+                        "creator" => 3,
+                        "admin" => 2,
+                        "member" => 1,
+                        _ => 0,
+                    };
+                    let is_placeholder_name = |name: &str, uid: &str| {
+                        let t = name.trim();
+                        t.is_empty()
+                            || t == "Thành viên"
+                            || t == format!("Thành viên {}", uid)
+                            || t.chars().all(|c| c.is_ascii_digit())
+                    };
+                    let mut merged: Vec<crate::chat::SidebarMember> = self
+                        .group_members_map
+                        .get(&group_id)
+                        .cloned()
+                        .or_else(|| {
+                            self.threads
+                                .iter()
+                                .find(|t| t.id == group_id)
+                                .map(|t| t.presentation.members.clone())
+                        })
+                        .unwrap_or_default();
+
+                    let mut by_id: HashMap<String, usize> = HashMap::new();
+                    let mut normalized_existing: Vec<crate::chat::SidebarMember> = Vec::new();
+                    for mut m in merged.drain(..) {
+                        let clean = m.id.split('_').next().unwrap_or(m.id.as_str()).trim().to_string();
+                        if clean.is_empty() {
+                            continue;
+                        }
+                        m.id = clean.clone();
+                        if let Some(&pos) = by_id.get(&clean) {
+                            let existing = &mut normalized_existing[pos];
+                            if role_rank(&m.role) > role_rank(&existing.role) {
+                                existing.role = m.role;
+                            }
+                            if is_placeholder_name(&existing.name, &clean) && !is_placeholder_name(&m.name, &clean) {
+                                existing.name = m.name;
+                            }
+                            if existing.avatar.is_none() {
+                                existing.avatar = m.avatar;
+                            }
+                        } else {
+                            by_id.insert(clean, normalized_existing.len());
+                            normalized_existing.push(m);
+                        }
+                    }
+
+                    // Merge incoming batch strictly by UID so distinct members sharing a display name are preserved.
+                    for mut m in members {
+                        let clean = m.id.split('_').next().unwrap_or(m.id.as_str()).trim().to_string();
+                        if clean.is_empty() {
+                            continue;
+                        }
+                        m.id = clean.clone();
+                        if m.name.trim().is_empty() {
+                            m.name = format!("Thành viên {}", clean);
+                        }
+                        if let Some(&pos) = by_id.get(&clean) {
+                            let existing = &mut normalized_existing[pos];
+                            if role_rank(&m.role) > role_rank(&existing.role) {
+                                existing.role = m.role;
+                            }
+                            if !is_placeholder_name(&m.name, &clean)
+                                || is_placeholder_name(&existing.name, &clean)
+                            {
+                                existing.name = m.name;
+                            }
+                            if m.avatar.is_some() {
+                                existing.avatar = m.avatar;
+                            }
+                        } else {
+                            by_id.insert(clean, normalized_existing.len());
+                            normalized_existing.push(m);
+                        }
+                    }
+
+                    normalized_existing.sort_by(|a, b| {
+                        role_rank(&b.role)
+                            .cmp(&role_rank(&a.role))
+                            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                    });
+
+                    for m in &mut normalized_existing {
+                        if m.name.trim().is_empty() {
+                            m.name = format!("Thành viên {}", m.id);
+                        }
+                    }
+                    for m in &normalized_existing {
                         if let Some(ref ava_url) = m.avatar {
                             if let Some(key) = avatar_cache_key(ava_url) {
                                 self.request_sticker_image(key, ava_url.clone());
@@ -8701,7 +9104,23 @@ impl ZaloGuiApp {
                         }
                     }
                     if let Some(t) = self.threads.iter_mut().find(|th| th.id == group_id) {
-                        let name_by_id: HashMap<&str, &str> = members
+                        t.presentation.members = normalized_existing.clone();
+                        let loaded = normalized_existing.len() as u64;
+                        if let Some(server_total) = total_member.filter(|&c| c > 0) {
+                            t.presentation.member_count = Some(server_total.max(loaded));
+                        } else {
+                            match t.presentation.member_count {
+                                Some(existing) if existing > loaded => {
+                                    // Keep server-reported total; loaded roster can be partial (community groups).
+                                }
+                                _ => {
+                                    if !normalized_existing.is_empty() || t.presentation.member_count.is_none() {
+                                        t.presentation.member_count = Some(loaded);
+                                    }
+                                }
+                            }
+                        }
+                        let name_by_id: HashMap<&str, &str> = normalized_existing
                             .iter()
                             .filter(|m| is_displayable_sender_name(&m.name))
                             .map(|m| (m.id.as_str(), m.name.trim()))
@@ -8723,10 +9142,8 @@ impl ZaloGuiApp {
                                 }
                             }
                         }
-                        t.presentation.members = members.clone();
-                        t.presentation.member_count = Some(members.len() as u64);
                     }
-                    self.group_members_map.insert(group_id, members);
+                    self.group_members_map.insert(group_id, normalized_existing);
                 }
                 GuiEvent::FriendStatusChecked {
                     user_id,
@@ -9199,6 +9616,178 @@ impl ZaloGuiApp {
                         }
                     }
                 }
+                GuiEvent::MyProfileUpdated(res) => match res {
+                    Ok(prof) => {
+                        if !prof.display_name.trim().is_empty() {
+                            self.user_name = prof.display_name.clone();
+                        }
+                        if !prof.avatar_url.trim().is_empty() {
+                            self.user_avatar = Some(prof.avatar_url.clone());
+                        }
+                        self.profile_edit_initialized = false;
+                        self.feed_profile = Some(prof);
+                        self.feed_profile_error = None;
+                        self.show_toast("✅ Đã cập nhật hồ sơ cá nhân");
+                    }
+                    Err(e) => {
+                        self.show_toast(format!("❌ Không thể cập nhật hồ sơ: {e}"));
+                    }
+                },
+                GuiEvent::MyAvatarUpdated(res) => match res {
+                    Ok(maybe_prof) => {
+                        if let Some(prof) = maybe_prof {
+                            if !prof.avatar_url.trim().is_empty() {
+                                self.user_avatar = Some(prof.avatar_url.clone());
+                            }
+                            self.feed_profile = Some(prof);
+                        }
+                        if let Some(tx) = WORKER_TX.get() {
+                            let _ = tx.send(WorkerCmd::FetchMySocialAvatars { page: 1, count: 20 });
+                        }
+                        self.show_toast("✅ Đã cập nhật ảnh đại diện");
+                    }
+                    Err(e) => {
+                        self.show_toast(format!("❌ Không thể cập nhật ảnh đại diện: {e}"));
+                    }
+                },
+                GuiEvent::MyAvatarsDeleted(res) => match res {
+                    Ok(deleted_ids) => {
+                        self.feed_avatars
+                            .retain(|m| !deleted_ids.iter().any(|id| id == &m.photo_id));
+                        self.show_toast("✅ Đã xóa ảnh đại diện cũ");
+                    }
+                    Err(e) => {
+                        self.show_toast(format!("❌ Không thể xóa ảnh đại diện: {e}"));
+                    }
+                },
+                GuiEvent::FullAvatarLoaded(res) => match res {
+                    Ok((uid, url)) => {
+                        if uid == self.user_uin {
+                            self.user_avatar = Some(url.clone());
+                        }
+                        if let Some(prof) = self.feed_profile.as_mut() {
+                            if prof.uid == uid {
+                                prof.avatar_url = url;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        self.show_toast(format!("❌ Không tải được ảnh đại diện gốc: {e}"));
+                    }
+                },
+                GuiEvent::P0ActionFinished { action, result } => {
+                    // Poll add/share/end report through here: unblock the card and
+                    // let the next frame refetch it so the change shows.
+                    if matches!(
+                        action.as_str(),
+                        "Thêm lựa chọn bình chọn" | "Chia sẻ bình chọn" | "Kết thúc bình chọn"
+                    ) {
+                        for st in self.polls.values_mut() {
+                            if st.voting {
+                                st.voting = false;
+                                st.seen_event_ts = 0;
+                            }
+                        }
+                    }
+                    match result {
+                        Ok(msg) => self.show_toast(format!("✅ {msg}")),
+                        Err(e) => self.show_toast(format!("❌ {action} thất bại: {e}")),
+                    }
+                }
+                GuiEvent::MediaStoreLoaded(res) => match res {
+                    Ok(data) => {
+                        self.zf.media_store_data = Some(data);
+                    }
+                    Err(e) => {
+                        self.show_toast(format!("❌ Không tải được kho lưu trữ: {e}"));
+                    }
+                },
+                GuiEvent::GroupLinkLoaded(res) => match res {
+                    Ok((gid, data)) => {
+                        self.zf.group_link = Some((gid, data.clone()));
+                        if let Some(link) = data
+                            .get("data")
+                            .and_then(|d| d.get("link"))
+                            .and_then(|v| v.as_str())
+                        {
+                            self.show_toast(format!("🔗 Link mời nhóm: {link}"));
+                        }
+                    }
+                    Err(e) => {
+                        self.show_toast(format!("❌ Không lấy được link nhóm: {e}"));
+                    }
+                },
+                GuiEvent::BlockedFriendsLoaded(res) => match res {
+                    Ok(data) => {
+                        self.zf.blocked_friends = Some(data);
+                    }
+                    Err(e) => {
+                        self.show_toast(format!("❌ Không tải được danh sách chặn: {e}"));
+                    }
+                },
+                GuiEvent::AliasesLoaded(res) => match res {
+                    Ok(data) => {
+                        self.zf.aliases_data = Some(data);
+                    }
+                    Err(e) => {
+                        self.show_toast(format!("❌ Không tải được tên gợi nhớ: {e}"));
+                    }
+                },
+                GuiEvent::P1DataLoaded { kind, result } => match result {
+                    Ok(data) => {
+                        if kind == "gifs" {
+                            self.zf.gif_loading = false;
+                        }
+                        if kind == "ai_translate" {
+                            if let Some((tid, mid)) = self.pending_ai_translate.take() {
+                                fn pick_text(v: &serde_json::Value) -> Option<String> {
+                                    match v {
+                                        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+                                        serde_json::Value::Object(obj) => {
+                                            for k in ["translated_text", "translation", "translated", "text", "result", "data"] {
+                                                if let Some(found) = obj.get(k).and_then(pick_text) {
+                                                    return Some(found);
+                                                }
+                                            }
+                                            obj.values().find_map(pick_text)
+                                        }
+                                        serde_json::Value::Array(arr) => arr.iter().find_map(pick_text),
+                                        _ => None,
+                                    }
+                                }
+                                match pick_text(&data) {
+                                    Some(translated) => {
+                                        let mut applied = false;
+                                        if let Some(t) = self.threads.iter_mut().find(|t| t.id == tid) {
+                                            if let Some(mm) = t.messages.iter_mut().find(|mm| mm.id == mid) {
+                                                mm.translation = Some(translated);
+                                                applied = true;
+                                            }
+                                        }
+                                        if applied {
+                                            self.persist_threads_async();
+                                        } else {
+                                            self.show_toast("Đã dịch bằng Zalo AI nhưng không tìm thấy tin nhắn gốc");
+                                        }
+                                    }
+                                    None => {
+                                        self.show_toast("Zalo AI không trả về bản dịch");
+                                    }
+                                }
+                            }
+                        }
+                        self.zf.p1_data.insert(kind, data);
+                    }
+                    Err(e) => {
+                        if kind == "gifs" {
+                            self.zf.gif_loading = false;
+                        }
+                        if kind == "ai_translate" {
+                            self.pending_ai_translate = None;
+                        }
+                        self.show_toast(format!("❌ Không tải được {kind}: {e}"));
+                    }
+                },
                 GuiEvent::SocialTimelineLoaded(res) => {
                     self.feed_loading_timeline = false;
                     match res {
@@ -9643,7 +10232,9 @@ impl ZaloGuiApp {
                             modal.image_dims = Some(image_dims);
                             modal.preview_source = Some(std::sync::Arc::new(preview));
                             modal.preview_key = None;
-                            modal.preview_tex = None;
+                            if let Some(old) = modal.preview_tex.take() {
+                                park_retired_texture(old);
+                            }
                         }
                     }
                 }
@@ -9738,16 +10329,18 @@ impl ZaloGuiApp {
                         let thumb_bytes = img.size[0]
                             .saturating_mul(img.size[1])
                             .saturating_mul(4);
-                        let handle = ctx.load_texture(
+                        let handle = keep_texture_alive(ctx.load_texture(
                             format!("docthumb_{msg_id}"),
                             img,
                             TextureOptions::LINEAR,
-                        );
-                        self.doc_preview_thumbs.insert(
+                        ));
+                        for (_k, (old_handle, _)) in self.doc_preview_thumbs.insert(
                             msg_id.clone(),
                             (handle, page_count.max(1)),
                             thumb_bytes,
-                        );
+                        ) {
+                            park_retired_texture(old_handle);
+                        }
                     }
                     self.doc_previews.insert(msg_id, &text);
                 }
@@ -9850,6 +10443,176 @@ impl ZaloGuiApp {
                         let _ = tx.send(WorkerCmd::RequestQr);
                     }
                 }
+                GuiEvent::E2eeGroupsLoaded(res) => {
+                    self.zf.e2ee_list_loaded = true;
+                    match res {
+                        Ok(ids) => {
+                            self.zf.e2ee_threads = ids.into_iter().collect();
+                        }
+                        Err(e) => {
+                            // Background refresh (also fired on every login/switch):
+                            // log only, never toast — the lock state is cosmetic
+                            // now that every message is encrypted by default.
+                            crate::logger::log_error(
+                                "gui::e2ee_groups",
+                                &format!("Không tải được danh sách E2EE: {e}"),
+                            );
+                        }
+                    }
+                }
+                GuiEvent::ThreadE2eeChanged {
+                    thread_id,
+                    enabled,
+                    message,
+                } => {
+                    if enabled {
+                        self.zf.e2ee_threads.insert(thread_id);
+                    } else {
+                        self.zf.e2ee_threads.remove(&thread_id);
+                    }
+                    if !message.is_empty() {
+                        self.show_toast(message);
+                    }
+                }
+                GuiEvent::LocationSent {
+                    thread_id,
+                    msg_id,
+                    lat,
+                    lon,
+                    name,
+                } => {
+                    if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+                        let map_url = format!("https://maps.google.com/maps?q={lat:.6},{lon:.6}");
+                        let now = crate::ui::clock();
+                        t.preview = format!("[Vị trí] {name}");
+                        t.time = now.clone();
+                        merge_sent_message(
+                            t,
+                            ChatMessage {
+                                id: msg_id,
+                                sender: "Tôi".into(),
+                                text: format!("📍 {name}"),
+                                time: now,
+                                is_outgoing: true,
+                                ts: (crate::login::unix_now() * 1000) as i64,
+                                link_url: Some(map_url),
+                                link_title: Some(name),
+                                delivery: crate::message_model::DeliveryState::ServerAccepted,
+                                ..Default::default()
+                            },
+                        );
+                        self.persist_threads_async();
+                    }
+                    self.show_toast("✓ Đã chia sẻ vị trí");
+                }
+                GuiEvent::BackupPcToMobileProgress { chunk, total } => {
+                    self.zf.backup_progress = Some((chunk, total));
+                }
+                GuiEvent::BackupPcToMobileFinished(res) => {
+                    self.zf.backup_progress = None;
+                    match &res {
+                        Ok(sum) => {
+                            self.show_toast(format!(
+                                "✓ Đã sao lưu {} hội thoại ({} tin nhắn)",
+                                sum.thread_count, sum.message_count
+                            ));
+                        }
+                        Err(e) => {
+                            self.show_toast(format!("❌ Sao lưu thất bại: {e}"));
+                        }
+                    }
+                    self.zf.backup_result = Some(res);
+                }
+                GuiEvent::CallScreenShareChanged {
+                    enabled,
+                    preview_bgra,
+                    message,
+                } => {
+                    self.zf.call_screen_share_on = enabled;
+                    if let Some(frame) = preview_bgra {
+                        self.zf.pending_screen_frame = Some(frame);
+                    } else if !enabled {
+                        self.zf.pending_screen_frame = None;
+                    }
+                    if !message.is_empty() {
+                        self.show_toast(message);
+                    }
+                }
+                GuiEvent::CallRecordingChanged {
+                    recording,
+                    file_path,
+                    duration_secs: _,
+                    message,
+                } => {
+                    self.zf.call_recording_on = recording;
+                    self.zf.call_recording_path = file_path;
+                    if !message.is_empty() {
+                        self.show_toast(message);
+                    }
+                }
+                GuiEvent::TransferDataLoaded { kind, result } => match result {
+                    Ok(data) => {
+                        if kind == "conf" {
+                            self.zf.transfer_conf = Some(data);
+                        } else {
+                            self.zf.transfer_cards = Some(data);
+                        }
+                    }
+                    Err(e) => {
+                        self.show_toast(format!("❌ Lỗi dữ liệu chuyển tiền ({kind}): {e}"));
+                    }
+                },
+                GuiEvent::FeedPostCreated(res) => match res {
+                    Ok(item) => {
+                        self.zf.feed_post_draft.clear();
+                        self.feed_items.insert(0, item);
+                        self.show_toast("✓ Đã đăng bài lên Nhật ký");
+                    }
+                    Err(e) => {
+                        self.show_toast(format!("❌ Đăng bài Nhật ký thất bại: {e}"));
+                    }
+                },
+                GuiEvent::FeedPostLiked { feed_id, liked } => {
+                    if liked {
+                        self.zf.feed_liked_ids.insert(feed_id.clone());
+                    } else {
+                        self.zf.feed_liked_ids.remove(&feed_id);
+                    }
+                    if let Some(item) = self.feed_items.iter_mut().find(|it| it.feed_id == feed_id)
+                    {
+                        item.reaction.is_liked = liked;
+                        if liked {
+                            item.reaction.like_count = item.reaction.like_count.saturating_add(1);
+                        } else {
+                            item.reaction.like_count = item.reaction.like_count.saturating_sub(1);
+                        }
+                    }
+                }
+                GuiEvent::FeedCommentAdded { feed_id, result } => match result {
+                    Ok(cmt) => {
+                        self.zf.feed_comment_drafts.remove(&feed_id);
+                        if let Some(item) =
+                            self.feed_items.iter_mut().find(|it| it.feed_id == feed_id)
+                        {
+                            item.reaction.comment_count =
+                                item.reaction.comment_count.saturating_add(1);
+                            item.comments.push(cmt);
+                        }
+                        self.show_toast("✓ Đã gửi bình luận Nhật ký");
+                    }
+                    Err(e) => {
+                        self.show_toast(format!("❌ Bình luận thất bại: {e}"));
+                    }
+                },
+                GuiEvent::FeedPostDeleted { feed_id, result } => match result {
+                    Ok(()) => {
+                        self.feed_items.retain(|it| it.feed_id != feed_id);
+                        self.show_toast("✓ Đã xóa bài đăng Nhật ký");
+                    }
+                    Err(e) => {
+                        self.show_toast(format!("❌ Xóa bài đăng thất bại: {e}"));
+                    }
+                },
             }
         }
     }
@@ -10162,6 +10925,13 @@ impl eframe::App for ZaloGuiApp {
 
 impl ZaloGuiApp {
     fn update_frame(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // Release QR textures retired in the previous frame only now: the
+        // previous frame has been submitted by egui before this update runs,
+        // so no live mesh can still reference the retired textures.
+        self.retired_qr_textures.clear();
+        // Same one-frame retirement for every parked cache texture handle.
+        drain_retired_textures();
+        self.retired_texture_handles.clear();
         crate::os_notify::set_app_lock_state(
             self.app_locked,
             self.app_lock_config.hide_notifications_when_locked,
@@ -11944,7 +12714,7 @@ impl ZaloGuiApp {
                     match self.qr_state {
                         QrVisualState::Ready if self.qr_texture.is_some() => {
                             if let Some(tex) = &self.qr_texture {
-                                egui::Frame::none()
+                                let frame_resp = egui::Frame::none()
                                     .fill(Color32::WHITE)
                                     .rounding(Rounding::same(12.0))
                                     .stroke(Stroke::new(1.0_f32, pal.border))
@@ -11952,6 +12722,32 @@ impl ZaloGuiApp {
                                     .show(ui, |ui| {
                                         ui.image((tex.id(), Vec2::splat(metrics.qr_img_side)));
                                     });
+                                // Display-only centre logo. Keep it well inside QR
+                                // error-correction capacity; the underlying QR image
+                                // and payload are unchanged.
+                                if let Some(logo) = &self.app_logo_texture {
+                                    let logo_side = (metrics.qr_img_side * 0.18).clamp(28.0, 44.0);
+                                    let backing_side = logo_side + 8.0;
+                                    let backing = Rect::from_center_size(
+                                        frame_resp.response.rect.center(),
+                                        Vec2::splat(backing_side),
+                                    );
+                                    ui.painter().rect_filled(
+                                        backing,
+                                        Rounding::same(10.0),
+                                        Color32::WHITE,
+                                    );
+                                    let logo_rect = Rect::from_center_size(
+                                        frame_resp.response.rect.center(),
+                                        Vec2::splat(logo_side),
+                                    );
+                                    ui.painter().image(
+                                        logo.id(),
+                                        logo_rect,
+                                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                        Color32::WHITE,
+                                    );
+                                }
                             }
 
                             ui.add_space(12.0);
@@ -12423,8 +13219,12 @@ impl ZaloGuiApp {
     }
 
     fn reset_qr_loading(&mut self, status: impl Into<String>) {
-        self.qr_texture = None;
-        self.qr_blurred_texture = None;
+        if let Some(tex) = self.qr_texture.take() {
+            self.retired_qr_textures.push(tex);
+        }
+        if let Some(tex) = self.qr_blurred_texture.take() {
+            self.retired_qr_textures.push(tex);
+        }
         self.qr_state = QrVisualState::Loading;
         self.qr_scanned_name.clear();
         self.qr_expires_at_ui_time = None;
@@ -12675,11 +13475,11 @@ impl ZaloGuiApp {
             added += 1;
             let (dims, thumb) = match item.preview {
                 Some((w, h, col)) => {
-                    let tex = ctx.load_texture(
+                    let tex = keep_texture_alive(ctx.load_texture(
                         format!("attach_preview_{}", item.path.display()),
                         col,
                         TextureOptions::LINEAR,
-                    );
+                    ));
                     (Some((w, h)), Some(tex))
                 }
                 None => (None, None),

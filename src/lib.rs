@@ -2,16 +2,23 @@ pub mod account_manager;
 /// Application passcode lock config, PBKDF2-HMAC-SHA256 verification, and sleep/idle policy.
 pub mod app_lock;
 pub mod audio;
+pub mod backup_pc_mobile;
 pub mod background_accounts;
 /// Compatibility helpers for Zalo Desktop backup files.
 pub mod backup;
 /// Temporary local recovery of an authorized Desktop backup key.
 pub mod backup_recovery;
 pub mod call;
+pub mod call_record;
 pub mod chat;
 pub mod clock;
 pub mod crypto;
 pub mod doc_preview;
+pub mod e2ee;
+/// Signal X3DH + Double Ratchet (1-1) and Sender Key (group) for Zalo E2EE.
+pub mod e2ee_signal;
+/// E2EE dispatch over the live socket: bundle submit, INIT, per-device encryption, Sender Key distribution.
+pub mod e2ee_dispatch;
 pub mod endpoints;
 pub mod feed;
 pub mod gui;
@@ -24,12 +31,15 @@ pub mod media;
 pub mod message_model;
 /// Exact quoted-message references in loaded conversations.
 pub mod message_navigation;
+pub mod p1_features;
+pub mod p2_p3_features;
 pub mod param_cipher;
 pub mod photo_album_layout;
 /// Group poll detail, vote state and request params.
 pub mod poll;
 pub mod qr;
 pub mod reactions;
+pub mod screen_share;
 pub mod session;
 /// Machine- and OS-user-bound encrypted envelope storage for session credentials.
 pub mod session_vault;
@@ -49,6 +59,7 @@ pub mod sync_proto;
 pub mod sync_state;
 /// Pure-Rust Sync V2 cryptography matching `libzproto_wasm_bg`.
 pub mod sync_v2_crypto;
+pub mod transfer;
 pub mod group_llm;
 pub mod group_stats;
 pub mod group_watch;

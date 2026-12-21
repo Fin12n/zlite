@@ -102,7 +102,7 @@ impl ThemePalette {
             bubble_out_bg: Color32::from_rgb(31, 52, 77),     // #1F344D
             bubble_out_text: Color32::from_rgb(235, 240, 246), // #EBF0F6
             bubble_out_meta: Color32::from_rgb(157, 178, 204), // #9DB2CC (5.84:1)
-            bubble_in_bg: Color32::from_rgb(40, 45, 51),      // #282D33
+            bubble_in_bg: Color32::from_rgb(40, 45, 51),      // #282D33 (matches Dark theme)
             bubble_in_border: Color32::from_rgb(55, 61, 69),  // #373D45
             bubble_in_text: Color32::from_rgb(230, 233, 238), // #E6E9EE
             bubble_in_meta: Color32::from_rgb(150, 159, 174), // #969FAE (5.20:1)
@@ -140,8 +140,8 @@ impl ThemePalette {
             bubble_out_meta: Color32::from_rgb(67, 88, 117),  // #435875 (6.27:1)
             bubble_in_bg: Color32::WHITE,                     // #FFFFFF
             bubble_in_border: Color32::from_rgb(216, 224, 236), // #D8E0EC
-            bubble_in_text: Color32::from_rgb(15, 23, 42),    // #0F172A
-            bubble_in_meta: Color32::from_rgb(92, 100, 112),  // #5C6470 (5.98:1)
+            bubble_in_text: Color32::from_rgb(29, 29, 29),    // #1D1D1D
+            bubble_in_meta: Color32::from_rgb(96, 95, 95),    // #605F5F
         }
     }
 
@@ -977,7 +977,7 @@ pub mod lucide {
     /// Upward chevron glyph used by collapse controls.
     pub const CHEVRON_UP: &str = "\u{e070}";
     pub const USER: &str = "\u{e19f}";
-    pub const NEWSPAPER: &str = "\u{e124}";
+    pub const NEWSPAPER: &str = "\u{e348}";
     pub const QUOTE: &str = "\u{e239}";
     pub const FORWARD: &str = "\u{e229}";
     pub const SHARE_2: &str = "\u{e156}";
@@ -991,6 +991,13 @@ pub mod lucide {
     pub const FLIP_VERTICAL: &str = "\u{e360}";
     pub const UNDO_2: &str = "\u{e2a1}";
     pub const FRAME: &str = "\u{e291}";
+    pub const EYE: &str = "\u{e0ba}";
+    pub const BELL_OFF: &str = "\u{e05a}";
+    pub const ARROW_DOWN_LEFT: &str = "\u{e043}";
+    pub const ARROW_UP_RIGHT: &str = "\u{e04d}";
+    pub const HISTORY: &str = "\u{e1f5}";
+    pub const MAP_PIN: &str = "\u{e111}";
+    pub const BAR_CHART: &str = "\u{e06a}";
 }
 
 pub(super) fn draw_lucide_icon(
@@ -1424,7 +1431,11 @@ pub(super) fn load_app_logo_texture(ctx: &egui::Context) -> Option<TextureHandle
     let rgba = render_app_logo_rgba(size)?;
     let color_img =
         egui::ColorImage::from_rgba_unmultiplied([size as usize, size as usize], &rgba);
-    Some(ctx.load_texture("zalo_app_logo", color_img, TextureOptions::LINEAR))
+    Some(crate::gui::keep_texture_alive(ctx.load_texture(
+        "zalo_app_logo",
+        color_img,
+        TextureOptions::LINEAR,
+    )))
 }
 
 pub(super) fn load_default_emoji_textures(ctx: &egui::Context) -> HashMap<String, TextureHandle> {
@@ -1446,11 +1457,11 @@ pub(super) fn load_default_emoji_textures(ctx: &egui::Context) -> HashMap<String
             let (w, h) = rgba.dimensions();
             let color_img =
                 egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
-            let tex = ctx.load_texture(
+            let tex = crate::gui::keep_texture_alive(ctx.load_texture(
                 format!("zalo_emoji_{name}"),
                 color_img,
                 TextureOptions::LINEAR,
-            );
+            ));
             map.insert(name.to_string(), tex);
         }
     }
@@ -1687,6 +1698,26 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         }
     }
 
+    // 4b. Symbol fallback for glyphs the bundled sans lacks (arrows U+2192,
+    // ballot boxes, checks, ☎...). Be Vietnam Pro/Open Sans have no →, so
+    // messages like "Nhân viên → Chuyên viên" drew tofu boxes without it.
+    let symbol_candidates = [
+        "C:\\Windows\\Fonts\\seguisym.ttf",
+        "/System/Library/Fonts/Supplemental/Apple Symbols.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+    ];
+    for path in symbol_candidates {
+        if let Ok(font_data) = std::fs::read(path) {
+            fonts
+                .font_data
+                .insert("symbol_font".to_owned(), egui::FontData::from_owned(font_data));
+            break;
+        }
+    }
+
     // If a custom or system font is selected, place it at index 0.
     // Index 1 (or 0 for default) is bundled_sans, guaranteeing full Vietnamese diacritic coverage.
     let prop = fonts
@@ -1696,29 +1727,36 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
     if selected_font_loaded {
         prop.insert(0, "selected_font".to_owned());
         prop.insert(1, "bundled_sans".to_owned());
+        prop.insert(2, "lucide_font".to_owned());
     } else {
         prop.insert(0, "bundled_sans".to_owned());
+        prop.insert(1, "lucide_font".to_owned());
     }
-    if fonts.font_data.contains_key("vietnamese_font") && !selected_font_loaded {
+    if fonts.font_data.contains_key("vietnamese_font") {
         prop.push("vietnamese_font".to_owned());
     }
     if fonts.font_data.contains_key("cjk_font") {
         prop.push("cjk_font".to_owned());
     }
-    prop.push("lucide_font".to_owned());
+    if fonts.font_data.contains_key("symbol_font") {
+        prop.push("symbol_font".to_owned());
+    }
 
     let mono = fonts
         .families
         .entry(egui::FontFamily::Monospace)
         .or_default();
     mono.push("bundled_sans".to_owned());
+    mono.push("lucide_font".to_owned());
     if fonts.font_data.contains_key("vietnamese_font") {
         mono.push("vietnamese_font".to_owned());
     }
     if fonts.font_data.contains_key("cjk_font") {
         mono.push("cjk_font".to_owned());
     }
-    mono.push("lucide_font".to_owned());
+    if fonts.font_data.contains_key("symbol_font") {
+        mono.push("symbol_font".to_owned());
+    }
 
     let semibold = fonts.families.entry(font_family_semibold()).or_default();
     if fonts.font_data.contains_key("selected_font_semibold") {
@@ -1729,6 +1767,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
     }
     semibold.push("bundled_sans_semibold".to_owned());
     semibold.push("bundled_sans".to_owned());
+    semibold.push("lucide_font".to_owned());
     semibold.push(EMOJI_FONT.to_owned());
     if fonts.font_data.contains_key("vietnamese_font") {
         semibold.push("vietnamese_font".to_owned());
@@ -1736,7 +1775,9 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
     if fonts.font_data.contains_key("cjk_font") {
         semibold.push("cjk_font".to_owned());
     }
-    semibold.push("lucide_font".to_owned());
+    if fonts.font_data.contains_key("symbol_font") {
+        semibold.push("symbol_font".to_owned());
+    }
 
     ctx.set_fonts(fonts);
 }

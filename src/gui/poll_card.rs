@@ -16,6 +16,9 @@ pub(crate) struct PollCardState {
     /// Selection being edited; `None` shows the user's current votes.
     pub(crate) draft: Option<Vec<i64>>,
     pub(crate) voting: bool,
+    /// Text being typed in the "add option" row; `show_add_options` reveals it.
+    pub(crate) add_draft: String,
+    pub(crate) show_add_options: bool,
     /// Newest poll event timestamp the loaded detail reflects. A newer vote or create event
     /// in the conversation triggers a refetch, which keeps counts live.
     pub(crate) seen_event_ts: i64,
@@ -53,6 +56,12 @@ pub(crate) enum PollCardAction {
     Toggle(i64),
     Submit(Vec<i64>),
     CancelDraft,
+    /// Add new option labels to this poll.
+    AddOptions(Vec<String>),
+    /// Share (forward) this poll into the conversation.
+    Share,
+    /// End this poll (creator only).
+    End,
 }
 
 impl ZaloGuiApp {
@@ -99,6 +108,29 @@ impl ZaloGuiApp {
                     });
                 }
                 PollCardAction::CancelDraft => st.draft = None,
+                PollCardAction::AddOptions(new_options) => {
+                    let voted_option_ids = st
+                        .detail
+                        .as_ref()
+                        .map(|d| d.my_choices(&self.user_uin))
+                        .unwrap_or_default();
+                    st.voting = true;
+                    st.add_draft.clear();
+                    st.show_add_options = false;
+                    send(WorkerCmd::AddPollOptions {
+                        poll_id,
+                        new_options,
+                        voted_option_ids,
+                    });
+                }
+                PollCardAction::Share => {
+                    st.voting = true;
+                    send(WorkerCmd::SharePoll { poll_id });
+                }
+                PollCardAction::End => {
+                    st.voting = true;
+                    send(WorkerCmd::EndPoll { poll_id });
+                }
             }
         }
     }
@@ -140,7 +172,7 @@ fn format_deadline(ms: i64) -> String {
 pub(super) fn render_poll_card(
     ui: &mut egui::Ui,
     question_hint: &str,
-    state: Option<&PollCardState>,
+    state: Option<&mut PollCardState>,
     my_uid: &str,
     names: &HashMap<String, String>,
     pal: &ThemePalette,
@@ -168,11 +200,13 @@ pub(super) fn render_poll_card(
                             .strong()
                             .color(pal.text_muted),
                     );
-                    let detail = state.and_then(|s| s.detail.as_ref());
-                    let question = detail
-                        .map(|d| d.question.as_str())
+                    let question_owned = state
+                        .as_ref()
+                        .and_then(|s| s.detail.as_ref())
+                        .map(|d| d.question.clone())
                         .filter(|q| !q.trim().is_empty())
-                        .unwrap_or(question_hint);
+                        .unwrap_or_else(|| question_hint.to_string());
+                    let question = question_owned.as_str();
                     ui.add(
                         egui::Label::new(
                             RichText::new(question.trim())
@@ -182,15 +216,17 @@ pub(super) fn render_poll_card(
                         )
                         .wrap(),
                     );
-                    match (state, detail) {
-                        (Some(st), Some(d)) => {
+                    match state {
+                        Some(st) if st.detail.is_some() => {
+                            // Clone so the body can take `&mut` state for its draft row.
+                            let d = st.detail.clone().unwrap_or_default();
                             if let Some(a) =
-                                render_poll_body(ui, d, st, my_uid, names, pal, now_ms, inner_w)
+                                render_poll_body(ui, &d, st, my_uid, names, pal, now_ms, inner_w)
                             {
                                 action = Some(a);
                             }
                         }
-                        (Some(st), None) if st.loading => {
+                        Some(st) if st.loading => {
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 ui.spinner();
@@ -201,7 +237,7 @@ pub(super) fn render_poll_card(
                                 );
                             });
                         }
-                        (Some(st), None) if st.error.is_some() => {
+                        Some(st) if st.error.is_some() => {
                             ui.add_space(6.0);
                             ui.add(
                                 egui::Label::new(
@@ -237,7 +273,7 @@ pub(super) fn render_poll_card(
 fn render_poll_body(
     ui: &mut egui::Ui,
     d: &PollDetail,
-    st: &PollCardState,
+    st: &mut PollCardState,
     my_uid: &str,
     names: &HashMap<String, String>,
     pal: &ThemePalette,
@@ -428,6 +464,66 @@ fn render_poll_body(
                 .size(11.0)
                 .color(pal.text_muted),
         );
+    }
+    // Owner / add-option actions (only while the poll is still open).
+    let is_mine = !d.creator.is_empty() && d.creator == my_uid;
+    let poll_open = block.is_none() && !d.closed;
+    if poll_open && !st.voting && (is_mine || d.allow_add_new_option || d.creator.is_empty()) {
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+            if d.allow_add_new_option || is_mine {
+                let add_lbl = if st.show_add_options {
+                    "Đóng thêm lựa chọn"
+                } else {
+                    "Thêm lựa chọn"
+                };
+                if ui
+                    .add(egui::Button::new(RichText::new(add_lbl).size(12.0).color(pal.text_primary)).fill(pal.bg_input).stroke(Stroke::new(1.0_f32, pal.border)).rounding(Rounding::same(7.0)))
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    st.show_add_options = !st.show_add_options;
+                }
+            }
+            if ui
+                .add(egui::Button::new(RichText::new(format!("{} Chia sẻ bình chọn", lucide::SHARE_2)).size(12.0).color(pal.text_primary)).fill(pal.bg_input).stroke(Stroke::new(1.0_f32, pal.border)).rounding(Rounding::same(7.0)))
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Chia sẻ bình chọn này vào cuộc trò chuyện")
+                .clicked()
+            {
+                action = Some(PollCardAction::Share);
+            }
+            if is_mine
+                && ui
+                    .add(egui::Button::new(RichText::new(format!("{} Kết thúc bình chọn", lucide::LOCK)).size(12.0).color(pal.danger_text)).fill(pal.bg_input).stroke(Stroke::new(1.0_f32, pal.border)).rounding(Rounding::same(7.0)))
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Kết thúc bình chọn này (chỉ người tạo)")
+                    .clicked()
+            {
+                action = Some(PollCardAction::End);
+            }
+        });
+        if st.show_add_options {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [ui.available_width() - 92.0, 28.0],
+                    egui::TextEdit::singleline(&mut st.add_draft)
+                        .hint_text("Tên lựa chọn mới…"),
+                );
+                if ui
+                    .add(egui::Button::new(RichText::new("Thêm").size(12.0).color(pal.primary_fg)).fill(pal.primary).rounding(Rounding::same(7.0)))
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    let label = st.add_draft.trim().to_string();
+                    if !label.is_empty() {
+                        action = Some(PollCardAction::AddOptions(vec![label]));
+                    }
+                }
+            });
+        }
     }
     action
 }

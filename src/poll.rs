@@ -92,6 +92,7 @@ pub struct PollDetail {
     pub joined: bool,
     pub closed: bool,
     pub allow_multi_choices: bool,
+    pub allow_add_new_option: bool,
     pub is_anonymous: bool,
     pub is_hide_vote_preview: bool,
     /// Deadline in ms since the epoch; `0` means none.
@@ -179,6 +180,9 @@ pub fn parse_poll_detail(resp: &Value) -> anyhow::Result<PollDetail> {
         joined: as_bool(data.get("joined")),
         closed: as_bool(data.get("closed")),
         allow_multi_choices: as_bool(data.get("allow_multi_choices")),
+        allow_add_new_option: as_bool(data.get("allow_add_new_option"))
+            || as_bool(data.get("allowAddNewOption"))
+            || as_bool(data.get("allow_add_option")),
         is_anonymous: as_bool(data.get("is_anonymous")),
         is_hide_vote_preview: as_bool(data.get("is_hide_vote_preview")),
         expired_time: as_i64(data.get("expired_time")).unwrap_or(0),
@@ -314,4 +318,140 @@ pub fn selection_changed(selection: &[i64], current: &[i64]) -> bool {
     b.sort_unstable();
     b.dedup();
     a != b
+}
+
+/// Parameters for creating a new group poll (`POST /api/poll/create`, cmd `12080`).
+#[derive(Debug, Clone)]
+pub struct CreatePollInput {
+    pub group_id: String,
+    pub question: String,
+    pub options: Vec<String>,
+    pub allow_multi_choices: bool,
+    pub allow_add_new_option: bool,
+    pub is_anonymous: bool,
+    pub expired_time: i64,
+    pub pin_act: bool,
+}
+
+/// Build validated `create` params for `/api/poll/create`.
+pub fn create_poll_params(input: &CreatePollInput, imei: &str) -> anyhow::Result<Value> {
+    let gid = input
+        .group_id
+        .trim()
+        .trim_start_matches("group_")
+        .trim_start_matches('g')
+        .trim_start_matches('G')
+        .to_string();
+    if gid.is_empty() {
+        anyhow::bail!("group_id must not be empty");
+    }
+    let q = input.question.trim();
+    if q.is_empty() {
+        anyhow::bail!("Poll question must not be empty");
+    }
+    let clean_opts: Vec<String> = input
+        .options
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if clean_opts.len() < 2 {
+        anyhow::bail!("Poll requires at least 2 non-empty options");
+    }
+    Ok(json!({
+        "group_id": gid,
+        "question": q,
+        "options": clean_opts,
+        "allow_multi_choices": input.allow_multi_choices,
+        "allow_add_new_option": input.allow_add_new_option,
+        "is_anonymous": input.is_anonymous,
+        "poll_type": 0,
+        "expired_time": input.expired_time.max(0),
+        "pinAct": if input.pin_act { 1 } else { 0 },
+        "src": 0,
+        "imei": imei,
+    }))
+}
+
+/// Build `option/add` params for `/api/poll/option/add` (cmd `12083`).
+pub fn add_poll_options_params(
+    poll_id: &str,
+    new_options: &[String],
+    voted_option_ids: &[i64],
+) -> anyhow::Result<Value> {
+    let clean: Vec<String> = new_options
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if clean.is_empty() {
+        anyhow::bail!("new_options must contain at least one non-empty option");
+    }
+    Ok(json!({
+        "poll_id": poll_id_value(poll_id),
+        "new_options": clean,
+        "voted_option_ids": voted_option_ids,
+    }))
+}
+
+/// Build `share` params for `/api/poll/share` (cmd `12085`).
+pub fn share_poll_params(poll_id: &str, imei: &str) -> Value {
+    json!({
+        "poll_id": poll_id_value(poll_id),
+        "imei": imei,
+    })
+}
+
+/// Build `end` (lock) params for `/api/poll/end` (cmd `12089`).
+pub fn end_poll_params(poll_id: &str, imei: &str) -> Value {
+    json!({
+        "poll_id": poll_id_value(poll_id),
+        "imei": imei,
+    })
+}
+
+#[cfg(test)]
+mod p0_poll_tests {
+    use super::*;
+
+    #[test]
+    fn create_poll_params_validates_and_normalizes_group_id() {
+        let input = CreatePollInput {
+            group_id: "g123456".to_string(),
+            question: "  Ăn trưa gì? ".to_string(),
+            options: vec!["Phở".into(), "  ".into(), "Cơm tấm".into()],
+            allow_multi_choices: true,
+            allow_add_new_option: false,
+            is_anonymous: true,
+            expired_time: 0,
+            pin_act: false,
+        };
+        let v = create_poll_params(&input, "imei-1").unwrap();
+        assert_eq!(v["group_id"], "123456");
+        assert_eq!(v["question"], "Ăn trưa gì?");
+        assert_eq!(v["options"], json!(["Phở", "Cơm tấm"]));
+        assert_eq!(v["is_anonymous"], true);
+        assert_eq!(v["pinAct"], 0);
+
+        let bad = CreatePollInput {
+            options: vec!["OnlyOne".into()],
+            ..input
+        };
+        assert!(create_poll_params(&bad, "imei-1").is_err());
+    }
+
+    #[test]
+    fn add_share_end_poll_params_match_protocol() {
+        let add = add_poll_options_params("9001", &["Bún bò".into()], &[1, 2]).unwrap();
+        assert_eq!(add["poll_id"], 9001);
+        assert_eq!(add["new_options"], json!(["Bún bò"]));
+        assert_eq!(add["voted_option_ids"], json!([1, 2]));
+
+        let share = share_poll_params("9001", "imei-1");
+        assert_eq!(share["poll_id"], 9001);
+        assert_eq!(share["imei"], "imei-1");
+
+        let end = end_poll_params("9001", "imei-1");
+        assert_eq!(end["poll_id"], 9001);
+    }
 }

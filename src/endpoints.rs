@@ -47,6 +47,9 @@ pub const MSG_CHAT: &str = "https://p5-msg-chat.zaloapp.com";
 /// Auth host for `reqqr` / password login.
 pub const AUTH: &str = "https://wpa.zaloapp.com";
 
+/// Social timeline / feed host (`re-notes/09_feed_and_zalo_video.md`).
+pub const FEED_API: &str = "https://api-talk.api.zaloapp.com";
+
 /// Base host that serves `getServerInfo` for an authenticated web session.
 pub const WPA_CHAT: &str = "https://wpa.chat.zalo.me";
 

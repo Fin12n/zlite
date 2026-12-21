@@ -3,6 +3,16 @@
 Mọi thay đổi đáng chú ý của `ctdozlite` được ghi nhận tại tệp này theo chuẩn [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/) và [Semantic Versioning](https://semver.org/).
 Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes](docs/adr/0003-changelog-policy.md).
 
+## [0.2.0-beta] - 2026-12-21
+
+> **Bản thử nghiệm (Pre-release / Beta):** Nâng cấp toàn bộ tầng giao diện từ `eframe`/`egui 0.29.1` lên **`0.38.1`** ([PR #340](https://github.com/ctdoteam1110/ctdozlite/pull/340)), bổ sung **macOS Dock unread badge** (`f7f1fe1`), nâng cấp các thư viện bảo mật (`rsa 0.10`, `rusqlite 0.44`, `windows-sys 0.101`, `ratatui 0.30` / `lru 0.18.5`) và bảo tồn nhánh `legacy/egui-0.29` cho bản `0.29`. Bản này **không tự động nhắc cập nhật** cho người dùng kênh ổn định (`0.1.9`).
+
+### Tính năng mới & Cải tiến
+
+- **Nâng cấp `eframe` / `egui 0.38.1` ([PR #340](https://github.com/ctdoteam1110/ctdozlite/pull/340)):** Chuyển engine dựng chữ sang `harfrust` + `skrifa`, sử dụng bản sửa IME Telex không preedit có sẵn trên upstream `egui::TextEdit` (bỏ `[patch.crates-io]` `vendor/egui-winit`), chuyển sang `App::ui`, `Panel`, `egui::Popup`, `Tooltip::always_open`, `CornerRadius`, `Margin` (`i8`), `Arc<FontData>` và hoàn thiện bố cục In ảnh, Thông tin hội thoại, khung nhập liệu, bong bóng emoji đơn & popup chọn Mic/Camera cuộc gọi.
+- **macOS Dock unread badge (`f7f1fe1`):** Hiển thị trực tiếp số tin nhắn chưa đọc (`1..99`, `99+`, ẩn khi `0`) trên icon Dock macOS qua `NSApplication::dockTile().setBadgeLabel(...)` (gồm cả tin chưa đọc từ tài khoản phụ).
+- **Bảo mật & Dependency (`f473402`, `6496e72`):** Nâng cấp `rsa 0.10.0` (vá Marvin Attack), `rusqlite 0.44`, `windows-sys 0.101`, `wasmtime 51.0.2`, `ratatui 0.30.2` (`lru 0.18.5`), `tokio 1.54.2`, `cookie 0.18.4`; bật đầy đủ CodeQL, Secret Scanning, Dependabot và đạt `0 / 0 / 0` cảnh báo bảo mật.
+
 ## [0.1.9] - 2026-12-21
 
 ### Điểm nổi bật & Tính năng mới

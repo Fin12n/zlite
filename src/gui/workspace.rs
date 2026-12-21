@@ -10561,8 +10561,11 @@ impl ZaloGuiApp {
                                                 sz_active,
                                                 "Cỡ chữ",
                                             );
+                                            let sz_popup_id =
+                                                ui.make_persistent_id("rtf_fontsize_popup");
                                             egui::Popup::from_toggle_button_response(&sz_resp)
-                                                .id(Id::new("rtf_fontsize_popup"))
+                                                .id(sz_popup_id)
+                                                .align(egui::RectAlign::TOP_START)
                                                 .close_behavior(
                                                     egui::PopupCloseBehavior::CloseOnClickOutside,
                                                 )
@@ -10640,8 +10643,11 @@ impl ZaloGuiApp {
                                             let col_resp = col_resp
                                                 .on_hover_cursor(CursorIcon::PointingHand)
                                                 .on_hover_text("Đổi màu chữ");
+                                            let col_popup_id =
+                                                ui.make_persistent_id("rtf_color_popup");
                                             egui::Popup::from_toggle_button_response(&col_resp)
-                                                .id(Id::new("rtf_color_popup"))
+                                                .id(col_popup_id)
+                                                .align(egui::RectAlign::TOP_START)
                                                 .close_behavior(
                                                     egui::PopupCloseBehavior::CloseOnClickOutside,
                                                 )
@@ -10743,12 +10749,21 @@ impl ZaloGuiApp {
                                             )
                                             .clicked()
                                             {
-                                                if self.input_message.is_empty()
-                                                    || self.input_message.ends_with('\n')
+                                                let line_start = self
+                                                    .input_message
+                                                    .rfind('\n')
+                                                    .map(|p| p + 1)
+                                                    .unwrap_or(0);
+                                                if self.input_message[line_start..]
+                                                    .starts_with("- ")
                                                 {
-                                                    self.input_message.push_str("- ");
+                                                    self.input_message.replace_range(
+                                                        line_start..line_start + 2,
+                                                        "",
+                                                    );
                                                 } else {
-                                                    self.input_message.push_str("\n- ");
+                                                    self.input_message
+                                                        .insert_str(line_start, "- ");
                                                 }
                                             }
 
@@ -10762,12 +10777,21 @@ impl ZaloGuiApp {
                                             )
                                             .clicked()
                                             {
-                                                if self.input_message.is_empty()
-                                                    || self.input_message.ends_with('\n')
+                                                let line_start = self
+                                                    .input_message
+                                                    .rfind('\n')
+                                                    .map(|p| p + 1)
+                                                    .unwrap_or(0);
+                                                if self.input_message[line_start..]
+                                                    .starts_with("1. ")
                                                 {
-                                                    self.input_message.push_str("1. ");
+                                                    self.input_message.replace_range(
+                                                        line_start..line_start + 3,
+                                                        "",
+                                                    );
                                                 } else {
-                                                    self.input_message.push_str("\n1. ");
+                                                    self.input_message
+                                                        .insert_str(line_start, "1. ");
                                                 }
                                             }
 
@@ -11307,6 +11331,48 @@ impl ZaloGuiApp {
                                                     self.composer_emoji_follow_selection = true;
                                                 }
                                             }
+                                            let composer_fx_active =
+                                                self.composer_text_effect.has_visual_style();
+                                            let composer_bstyle =
+                                                super::messages::BubbleTextStyle::from_effect(
+                                                    Some(&self.composer_text_effect),
+                                                    pal.text_primary,
+                                                    pal.is_dark,
+                                                );
+                                            let composer_font_sz =
+                                                match self.composer_text_effect.size.as_str() {
+                                                    "giant" => 22.0_f32,
+                                                    "large" => 17.5_f32,
+                                                    "small" => 12.0_f32,
+                                                    _ => 14.0_f32,
+                                                };
+                                            let mut rtf_layouter =
+                                                |ui: &egui::Ui,
+                                                 buf: &dyn egui::TextBuffer,
+                                                 wrap_width: f32| {
+                                                    let mut job = egui::text::LayoutJob::default();
+                                                    job.wrap.max_width = wrap_width;
+                                                    let color = composer_bstyle.color;
+                                                    let fmt = egui::TextFormat {
+                                                        font_id: composer_bstyle
+                                                            .font_id(composer_font_sz),
+                                                        color,
+                                                        italics: composer_bstyle.italic,
+                                                        underline: if composer_bstyle.underline {
+                                                            Stroke::new(1.0_f32, color)
+                                                        } else {
+                                                            Stroke::NONE
+                                                        },
+                                                        strikethrough: if composer_bstyle.strike {
+                                                            Stroke::new(1.0_f32, color)
+                                                        } else {
+                                                            Stroke::NONE
+                                                        },
+                                                        ..Default::default()
+                                                    };
+                                                    job.append(buf.as_str(), 0.0, fmt);
+                                                    ui.fonts_mut(|f| f.layout_job(job))
+                                                };
                                             let resp = ui.scope(|ui| {
                                                 if hide_vi_preedit_sel {
                                                     ui.visuals_mut().selection.bg_fill = Color32::TRANSPARENT;
@@ -11322,7 +11388,7 @@ impl ZaloGuiApp {
                                                             ui.set_clip_rect(
                                                                 ui.max_rect().intersect(ui.clip_rect()),
                                                             );
-                                                            ui.add(
+                                                            let mut te =
                                                                 egui::TextEdit::multiline(
                                                                     &mut self.input_message,
                                                                 )
@@ -11336,8 +11402,11 @@ impl ZaloGuiApp {
                                                                 .hint_text(hint_str)
                                                                 .desired_width(
                                                                     comp_layout.text_desired_w,
-                                                                ),
-                                                            )
+                                                                );
+                                                            if composer_fx_active {
+                                                                te = te.layouter(&mut rtf_layouter);
+                                                            }
+                                                            ui.add(te)
                                                         },
                                                     )
                                                     .inner
@@ -11373,18 +11442,10 @@ impl ZaloGuiApp {
                                                                         (input_w - 18.0)
                                                                             .max(24.0),
                                                                     );
-                                                                    if self
-                                                                        .composer_text_effect
-                                                                        .has_visual_style()
-                                                                    {
-                                                                        let bstyle = super::messages::BubbleTextStyle::from_effect(
-                                                                            Some(&self.composer_text_effect),
-                                                                            pal.text_primary,
-                                                                            pal.is_dark,
+                                                                    if composer_fx_active {
+                                                                        te = te.layouter(
+                                                                            &mut rtf_layouter,
                                                                         );
-                                                                        te = te
-                                                                            .text_color(bstyle.color)
-                                                                            .font(bstyle.font_id(14.0));
                                                                     }
                                                                     ui.add(te)
                                                                 })

@@ -2809,6 +2809,22 @@ pub fn extract_zalo_rtf_text_properties_with_effect(
         }
         let mut line = *raw_line;
         let mut line_tags: Vec<&'static str> = Vec::new();
+        let mut indent_lvl: usize = 0;
+        while let Some(rest) = line.strip_prefix("  ") {
+            if indent_lvl >= 5 {
+                break;
+            }
+            line = rest;
+            indent_lvl += 1;
+        }
+        match indent_lvl {
+            1 => line_tags.push("ind_10"),
+            2 => line_tags.push("ind_20"),
+            3 => line_tags.push("ind_30"),
+            4 => line_tags.push("ind_40"),
+            5 => line_tags.push("ind_50"),
+            _ => {}
+        }
         if let Some(rest) = line.strip_prefix("### ") {
             line = rest;
             line_tags.push("b");

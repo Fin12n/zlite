@@ -1731,20 +1731,85 @@ pub fn parse_inline_md_runs(text: &str, zalo_bold: bool) -> Vec<InlineMdRun> {
     runs
 }
 
+/// Resolved visual styling for a text message bubble (size, color, font family, bold/italic).
+#[derive(Clone)]
+pub(super) struct BubbleTextStyle {
+    pub base_size: f32,
+    pub color: Color32,
+    pub font_family: egui::FontFamily,
+    pub italic: bool,
+    pub bold: bool,
+}
+
+impl BubbleTextStyle {
+    pub(super) fn from_effect(
+        effect: Option<&crate::chat::TextEffect>,
+        default_color: Color32,
+        is_dark: bool,
+    ) -> Self {
+        let mut style = Self {
+            base_size: 14.0,
+            color: default_color,
+            font_family: egui::FontFamily::Proportional,
+            italic: false,
+            bold: false,
+        };
+        let Some(fx) = effect.filter(|e| e.has_visual_style()) else {
+            return style;
+        };
+        style.base_size = match fx.size.as_str() {
+            "giant" => 28.0,
+            "large" => 18.5,
+            "small" => 11.5,
+            _ => 14.0,
+        };
+        style.font_family = match fx.font.as_str() {
+            "young" | "pangolin" => font_family_textfx_script(),
+            "pixel" | "mono" => font_family_textfx_mono(),
+            "serif" => font_family_textfx_serif(),
+            _ => egui::FontFamily::Proportional,
+        };
+        if !fx.color.is_empty() {
+            if let Some(c) = parse_hex_color(&fx.color) {
+                style.color = if !is_dark && fx.color.eq_ignore_ascii_case("f7b503") {
+                    Color32::from_rgb(184, 130, 0)
+                } else {
+                    c
+                };
+            }
+        }
+        style.italic = fx.italic;
+        style.bold = fx.bold;
+        style
+    }
+
+    pub(super) fn font_id(&self, size: f32) -> FontId {
+        let fam = if self.bold && self.font_family == egui::FontFamily::Proportional {
+            font_family_semibold()
+        } else {
+            self.font_family.clone()
+        };
+        FontId::new(size, fam)
+    }
+}
+
 fn append_md_run_to_job(
     job: &mut egui::text::LayoutJob,
     run: &InlineMdRun,
-    base_size: f32,
-    base_color: Color32,
+    style: &BubbleTextStyle,
+    size_override: f32,
     pal: &ThemePalette,
 ) {
+    let base_size = size_override;
+    let base_color = style.color;
     match run {
         InlineMdRun::Plain(s) => job.append(
             s,
             0.0,
             egui::TextFormat {
-                font_id: FontId::proportional(base_size),
+                font_id: style.font_id(base_size),
                 color: base_color,
+                italics: style.italic,
                 ..Default::default()
             },
         ),
@@ -1752,12 +1817,22 @@ fn append_md_run_to_job(
             s,
             0.0,
             egui::TextFormat {
-                font_id: FontId::proportional(base_size + 0.4),
-                color: if pal.is_dark {
+                font_id: FontId::new(
+                    base_size + 0.4,
+                    if style.font_family == egui::FontFamily::Proportional {
+                        font_family_semibold()
+                    } else {
+                        style.font_family.clone()
+                    },
+                ),
+                color: if style.color != pal.text_primary && style.color != Color32::WHITE {
+                    base_color
+                } else if pal.is_dark {
                     Color32::WHITE
                 } else {
                     pal.text_primary
                 },
+                italics: style.italic,
                 ..Default::default()
             },
         ),
@@ -1765,8 +1840,9 @@ fn append_md_run_to_job(
             s,
             0.0,
             egui::TextFormat {
-                font_id: FontId::proportional(base_size),
+                font_id: style.font_id(base_size),
                 color: base_color,
+                italics: style.italic,
                 underline: Stroke::new(1.0_f32, base_color),
                 ..Default::default()
             },
@@ -1775,8 +1851,9 @@ fn append_md_run_to_job(
             s,
             0.0,
             egui::TextFormat {
-                font_id: FontId::proportional(base_size),
+                font_id: style.font_id(base_size),
                 color: base_color.linear_multiply(0.75),
+                italics: style.italic,
                 strikethrough: Stroke::new(1.0_f32, base_color),
                 ..Default::default()
             },
@@ -1785,7 +1862,7 @@ fn append_md_run_to_job(
             s,
             0.0,
             egui::TextFormat {
-                font_id: FontId::proportional(base_size),
+                font_id: style.font_id(base_size),
                 color: base_color,
                 italics: true,
                 ..Default::default()
@@ -1805,7 +1882,7 @@ fn append_md_run_to_job(
             s,
             0.0,
             egui::TextFormat {
-                font_id: FontId::proportional(base_size),
+                font_id: style.font_id(base_size),
                 color: pal.link_text,
                 ..Default::default()
             },
@@ -1814,7 +1891,7 @@ fn append_md_run_to_job(
             label,
             0.0,
             egui::TextFormat {
-                font_id: FontId::proportional(base_size),
+                font_id: style.font_id(base_size),
                 color: pal.link_text,
                 underline: Stroke::new(1.0_f32, pal.link_text),
                 ..Default::default()
@@ -1830,11 +1907,11 @@ fn is_all_mention(mention_with_at: &str) -> bool {
     )
 }
 
-fn render_markdown_inline_rich_opts(
+fn render_markdown_inline_rich_styled(
     ui: &mut egui::Ui,
     text: &str,
-    base_size: f32,
-    base_color: Color32,
+    style: &BubbleTextStyle,
+    size_override: f32,
     pal: &ThemePalette,
     zalo_bold: bool,
 ) -> Option<String> {
@@ -1857,7 +1934,7 @@ fn render_markdown_inline_rich_opts(
     if links.len() <= 1 && !has_clickable_mention {
         let mut job = egui::text::LayoutJob::default();
         for run in &runs {
-            append_md_run_to_job(&mut job, run, base_size, base_color, pal);
+            append_md_run_to_job(&mut job, run, style, size_override, pal);
         }
         if let Some(&url) = links.first() {
             let resp = ui.add(egui::Label::new(job).wrap().sense(Sense::click()));
@@ -1891,8 +1968,8 @@ fn render_markdown_inline_rich_opts(
                             label: label.clone(),
                             url: url.clone(),
                         },
-                        base_size,
-                        base_color,
+                        style,
+                        size_override,
                         pal,
                     );
                     let resp = ui.add(egui::Label::new(link_job).wrap().sense(Sense::click()));
@@ -1913,8 +1990,8 @@ fn render_markdown_inline_rich_opts(
                     append_md_run_to_job(
                         &mut m_job,
                         &InlineMdRun::Mention(s.clone()),
-                        base_size,
-                        base_color,
+                        style,
+                        size_override,
                         pal,
                     );
                     let resp = ui.add(egui::Label::new(m_job).sense(Sense::click()));
@@ -1934,7 +2011,7 @@ fn render_markdown_inline_rich_opts(
                     }
                 }
                 _ => {
-                    append_md_run_to_job(&mut chunk, run, base_size, base_color, pal);
+                    append_md_run_to_job(&mut chunk, run, style, size_override, pal);
                 }
             }
         }
@@ -1943,6 +2020,24 @@ fn render_markdown_inline_rich_opts(
         }
     });
     clicked_mention
+}
+
+fn render_markdown_inline_rich_opts(
+    ui: &mut egui::Ui,
+    text: &str,
+    base_size: f32,
+    base_color: Color32,
+    pal: &ThemePalette,
+    zalo_bold: bool,
+) -> Option<String> {
+    let style = BubbleTextStyle {
+        base_size,
+        color: base_color,
+        font_family: egui::FontFamily::Proportional,
+        italic: false,
+        bold: false,
+    };
+    render_markdown_inline_rich_styled(ui, text, &style, base_size, pal, zalo_bold)
 }
 
 pub(super) fn render_chat_markdown_block(
@@ -1964,8 +2059,37 @@ pub(super) fn render_chat_markdown_block_opts(
     enabled: bool,
     zalo_bold: bool,
 ) -> Option<String> {
+    let style = BubbleTextStyle {
+        base_size: 14.0,
+        color: text_col,
+        font_family: egui::FontFamily::Proportional,
+        italic: false,
+        bold: false,
+    };
+    render_chat_markdown_block_styled(ui, raw, &style, pal, enabled, zalo_bold)
+}
+
+pub(super) fn render_chat_markdown_block_styled(
+    ui: &mut egui::Ui,
+    raw: &str,
+    style: &BubbleTextStyle,
+    pal: &ThemePalette,
+    enabled: bool,
+    zalo_bold: bool,
+) -> Option<String> {
     if !enabled {
-        ui.add(egui::Label::new(RichText::new(raw).size(14.0).color(text_col)).wrap());
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            raw,
+            0.0,
+            egui::TextFormat {
+                font_id: style.font_id(style.base_size),
+                color: style.color,
+                italics: style.italic,
+                ..Default::default()
+            },
+        );
+        ui.add(egui::Label::new(job).wrap());
         return None;
     }
     let mut clicked_mention: Option<String> = None;
@@ -1973,7 +2097,7 @@ pub(super) fn render_chat_markdown_block_opts(
         match block {
             MdBlock::Code { lang, body } => render_code_block(ui, &lang, &body, pal),
             MdBlock::Table { headers, rows } => {
-                if let Some(m) = render_md_table(ui, &headers, &rows, text_col, pal, zalo_bold) {
+                if let Some(m) = render_md_table(ui, &headers, &rows, style.color, pal, zalo_bold) {
                     clicked_mention = Some(m);
                 }
             }
@@ -1981,35 +2105,97 @@ pub(super) fn render_chat_markdown_block_opts(
                 for line in &lines {
                     let trimmed = line.trim_end();
                     if trimmed.is_empty() {
-                        ui.label(RichText::new(" ").size(14.0));
+                        ui.label(RichText::new(" ").size(style.base_size));
                         continue;
                     }
                     let t_start = trimmed.trim_start();
                     let line_hit = if let Some(h3) = t_start.strip_prefix("### ") {
-                        render_markdown_inline_rich_opts(ui, h3, 15.0, text_col, pal, zalo_bold)
+                        render_markdown_inline_rich_styled(
+                            ui,
+                            h3,
+                            style,
+                            (style.base_size + 1.0).max(15.0),
+                            pal,
+                            zalo_bold,
+                        )
                     } else if let Some(h2) = t_start.strip_prefix("## ") {
-                        render_markdown_inline_rich_opts(ui, h2, 16.0, text_col, pal, zalo_bold)
+                        render_markdown_inline_rich_styled(
+                            ui,
+                            h2,
+                            style,
+                            (style.base_size + 2.0).max(16.0),
+                            pal,
+                            zalo_bold,
+                        )
                     } else if let Some(h1) = t_start.strip_prefix("# ") {
-                        render_markdown_inline_rich_opts(ui, h1, 17.0, text_col, pal, zalo_bold)
+                        render_markdown_inline_rich_styled(
+                            ui,
+                            h1,
+                            style,
+                            (style.base_size + 3.0).max(17.0),
+                            pal,
+                            zalo_bold,
+                        )
                     } else if let Some(quote) = t_start.strip_prefix("> ") {
                         ui.horizontal(|ui| {
-                            let (bar_r, _) = ui.allocate_exact_size(Vec2::new(3.0, 16.0), Sense::hover());
-                            ui.painter().rect_filled(bar_r, CornerRadius::same(2), pal.primary_hover);
-                            render_markdown_inline_rich_opts(ui, quote, 13.8, text_col.linear_multiply(0.88), pal, zalo_bold)
+                            let (bar_r, _) =
+                                ui.allocate_exact_size(Vec2::new(3.0, 16.0), Sense::hover());
+                            ui.painter().rect_filled(
+                                bar_r,
+                                CornerRadius::same(2),
+                                pal.primary_hover,
+                            );
+                            let mut q_style = style.clone();
+                            q_style.color = style.color.linear_multiply(0.88);
+                            render_markdown_inline_rich_styled(
+                                ui,
+                                quote,
+                                &q_style,
+                                (style.base_size - 0.2).max(11.0),
+                                pal,
+                                zalo_bold,
+                            )
                         })
                         .inner
                     } else if let Some((num, indent, body)) = parse_ordered_item(trimmed) {
                         ui.horizontal(|ui| {
                             ui.add_space(indent as f32 * 4.0);
-                            ui.label(RichText::new(format!("{num}.")).size(14.0).color(text_col));
-                            render_markdown_inline_rich_opts(ui, &body, 14.0, text_col, pal, zalo_bold)
+                            ui.label(
+                                RichText::new(format!("{num}."))
+                                    .size(style.base_size)
+                                    .color(style.color),
+                            );
+                            render_markdown_inline_rich_styled(
+                                ui,
+                                &body,
+                                style,
+                                style.base_size,
+                                pal,
+                                zalo_bold,
+                            )
                         })
                         .inner
-                    } else if let Some(bullet) = t_start.strip_prefix("- ").or_else(|| t_start.strip_prefix("* ")) {
+                    } else if let Some(bullet) =
+                        t_start.strip_prefix("- ").or_else(|| t_start.strip_prefix("* "))
+                    {
                         let bullet_line = format!("• {bullet}");
-                        render_markdown_inline_rich_opts(ui, &bullet_line, 14.0, text_col, pal, zalo_bold)
+                        render_markdown_inline_rich_styled(
+                            ui,
+                            &bullet_line,
+                            style,
+                            style.base_size,
+                            pal,
+                            zalo_bold,
+                        )
                     } else {
-                        render_markdown_inline_rich_opts(ui, trimmed, 14.0, text_col, pal, zalo_bold)
+                        render_markdown_inline_rich_styled(
+                            ui,
+                            trimmed,
+                            style,
+                            style.base_size,
+                            pal,
+                            zalo_bold,
+                        )
                     };
                     if line_hit.is_some() && clicked_mention.is_none() {
                         clicked_mention = line_hit;
@@ -3100,8 +3286,17 @@ pub(super) fn render_message_body(
             crate::chat::text_emoticons_to_emoji(&sanitize_message_markers(display_text))
                 .into_owned()
         };
+        let bubble_style =
+            BubbleTextStyle::from_effect(msg.text_effect.as_ref(), text_col, pal.is_dark);
         let clicked = with_mention_names(msg, display_text, || {
-            render_chat_markdown_block_opts(ui, &shown, text_col, pal, md.enabled, md.zalo_bold)
+            render_chat_markdown_block_styled(
+                ui,
+                &shown,
+                &bubble_style,
+                pal,
+                md.enabled,
+                md.zalo_bold,
+            )
         });
         return clicked.map(|name| BubbleAction::OpenMentionProfile { name });
     };
@@ -6468,16 +6663,17 @@ pub(super) fn render_chat_bubble(
         } else {
             strip_markdown_syntax_for_width(&msg.text)
         };
-        let measure_sz = if recalled_plain { 13.8 } else { 14.2 };
+        let bubble_style =
+            BubbleTextStyle::from_effect(msg.text_effect.as_ref(), Color32::WHITE, true);
+        let measure_font = if recalled_plain {
+            FontId::proportional(13.8)
+        } else {
+            bubble_style.font_id(bubble_style.base_size + 0.2)
+        };
         let text_w = ui.fonts_mut(|f| {
-            f.layout(
-                display_str,
-                FontId::proportional(measure_sz),
-                Color32::WHITE,
-                max_text_width,
-            )
-            .size()
-            .x
+            f.layout(display_str, measure_font, Color32::WHITE, max_text_width)
+                .size()
+                .x
         });
         let sender_w = if show_group_sender {
             ui.fonts_mut(|f| {

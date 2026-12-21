@@ -10556,6 +10556,239 @@ impl ZaloGuiApp {
                                     self.show_toast(msg.to_string());
                                 }
 
+                                let fx_active = self.composer_text_effect.has_visual_style();
+                                let (aa_rect, aa_resp) = ui.allocate_exact_size(
+                                    Vec2::new(30.0, 28.0),
+                                    Sense::click(),
+                                );
+                                let (aa_bg, aa_stroke, aa_text_col) = if fx_active {
+                                    (
+                                        if aa_resp.hovered() {
+                                            pal.primary.gamma_multiply(0.24)
+                                        } else {
+                                            pal.soft_tint(pal.primary)
+                                        },
+                                        pal.soft_stroke(pal.primary),
+                                        pal.primary_hover,
+                                    )
+                                } else {
+                                    (
+                                        if aa_resp.hovered() {
+                                            pal.bg_hover
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        },
+                                        pal.border,
+                                        pal.text_secondary,
+                                    )
+                                };
+                                ui.painter().rect_filled(
+                                    aa_rect,
+                                    CornerRadius::same(6),
+                                    aa_bg,
+                                );
+                                ui.painter().rect_stroke(
+                                    aa_rect,
+                                    CornerRadius::same(6),
+                                    Stroke::new(1.0_f32, aa_stroke),
+                                    egui::StrokeKind::Middle,
+                                );
+                                ui.painter().text(
+                                    aa_rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "Aa",
+                                    FontId::proportional(11.5),
+                                    aa_text_col,
+                                );
+                                let aa_resp = aa_resp
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .on_hover_text("Kiểu chữ & Cỡ chữ (Aa · To / Nhỏ / Màu)");
+                                egui::Popup::from_toggle_button_response(&aa_resp)
+                                    .id(Id::new("composer_textfx_popup"))
+                                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                    .show(|ui| {
+                                        ui.set_min_width(250.0);
+                                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                                        ui.label(
+                                            RichText::new("Cỡ chữ")
+                                                .size(11.5)
+                                                .color(pal.text_secondary)
+                                                .strong(),
+                                        );
+                                        ui.horizontal(|ui| {
+                                            for (code, label) in [
+                                                ("small", "Nhỏ"),
+                                                ("", "Thường"),
+                                                ("large", "Lớn"),
+                                                ("giant", "Siêu to"),
+                                            ] {
+                                                let sel = self.composer_text_effect.size == code;
+                                                let btn = egui::Button::new(
+                                                    RichText::new(label).size(12.0).color(if sel {
+                                                        pal.primary_hover
+                                                    } else {
+                                                        pal.text_primary
+                                                    }),
+                                                )
+                                                .fill(if sel {
+                                                    pal.soft_tint(pal.primary)
+                                                } else {
+                                                    pal.bg_elevated
+                                                })
+                                                .stroke(Stroke::new(
+                                                    1.0_f32,
+                                                    if sel {
+                                                        pal.primary
+                                                    } else {
+                                                        pal.border
+                                                    },
+                                                ))
+                                                .corner_radius(CornerRadius::same(6));
+                                                if ui
+                                                    .add(btn)
+                                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                                    .clicked()
+                                                {
+                                                    self.composer_text_effect.size =
+                                                        code.to_string();
+                                                }
+                                            }
+                                        });
+
+                                        ui.label(
+                                            RichText::new("Kiểu chữ (Aa)")
+                                                .size(11.5)
+                                                .color(pal.text_secondary)
+                                                .strong(),
+                                        );
+                                        ui.horizontal_wrapped(|ui| {
+                                            for (fcode, flabel, fcol, fitalic) in [
+                                                ("", "Mặc định", "", false),
+                                                ("young", "Young", "f7b503", true),
+                                                ("pangolin", "Pangolin", "15a85f", false),
+                                                ("pixel", "Pixel", "", false),
+                                                ("serif", "Serif", "", false),
+                                            ] {
+                                                let sel = self.composer_text_effect.font == fcode;
+                                                let btn = egui::Button::new(
+                                                    RichText::new(flabel).size(12.0).color(if sel {
+                                                        pal.primary_hover
+                                                    } else {
+                                                        pal.text_primary
+                                                    }),
+                                                )
+                                                .fill(if sel {
+                                                    pal.soft_tint(pal.primary)
+                                                } else {
+                                                    pal.bg_elevated
+                                                })
+                                                .stroke(Stroke::new(
+                                                    1.0_f32,
+                                                    if sel {
+                                                        pal.primary
+                                                    } else {
+                                                        pal.border
+                                                    },
+                                                ))
+                                                .corner_radius(CornerRadius::same(6));
+                                                if ui
+                                                    .add(btn)
+                                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                                    .clicked()
+                                                {
+                                                    self.composer_text_effect.font =
+                                                        fcode.to_string();
+                                                    if fcode.is_empty() {
+                                                        self.composer_text_effect.color.clear();
+                                                        self.composer_text_effect.italic = false;
+                                                    } else {
+                                                        if !fcol.is_empty() {
+                                                            self.composer_text_effect.color =
+                                                                fcol.to_string();
+                                                        }
+                                                        self.composer_text_effect.italic = fitalic;
+                                                    }
+                                                }
+                                            }
+                                        });
+
+                                        ui.label(
+                                            RichText::new("Màu chữ")
+                                                .size(11.5)
+                                                .color(pal.text_secondary)
+                                                .strong(),
+                                        );
+                                        ui.horizontal(|ui| {
+                                            for (hex, name, swatch) in [
+                                                ("", "Mặc định", pal.text_primary),
+                                                ("db342e", "Đỏ", Color32::from_rgb(0xdb, 0x34, 0x2e)),
+                                                ("f27806", "Cam", Color32::from_rgb(0xf2, 0x78, 0x06)),
+                                                ("f7b503", "Vàng", Color32::from_rgb(0xf7, 0xb5, 0x03)),
+                                                ("15a85f", "Xanh lá", Color32::from_rgb(0x15, 0xa8, 0x5f)),
+                                            ] {
+                                                let sel = self.composer_text_effect.color == hex;
+                                                let (sr, sresp) = ui.allocate_exact_size(
+                                                    Vec2::splat(22.0),
+                                                    Sense::click(),
+                                                );
+                                                ui.painter().circle_filled(sr.center(), 8.0, swatch);
+                                                if sel {
+                                                    ui.painter().circle_stroke(
+                                                        sr.center(),
+                                                        10.0,
+                                                        Stroke::new(1.8_f32, pal.primary),
+                                                    );
+                                                }
+                                                if sresp
+                                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                                    .on_hover_text(name)
+                                                    .clicked()
+                                                {
+                                                    self.composer_text_effect.color =
+                                                        hex.to_string();
+                                                }
+                                            }
+                                        });
+
+                                        ui.horizontal(|ui| {
+                                            let b_sel = self.composer_text_effect.bold;
+                                            if ui
+                                                .selectable_label(
+                                                    b_sel,
+                                                    RichText::new("B").strong().size(12.5),
+                                                )
+                                                .on_hover_text("In đậm")
+                                                .clicked()
+                                            {
+                                                self.composer_text_effect.bold = !b_sel;
+                                            }
+                                            let i_sel = self.composer_text_effect.italic;
+                                            if ui
+                                                .selectable_label(
+                                                    i_sel,
+                                                    RichText::new("I").italics().size(12.5),
+                                                )
+                                                .on_hover_text("In nghiêng")
+                                                .clicked()
+                                            {
+                                                self.composer_text_effect.italic = !i_sel;
+                                            }
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    if ui
+                                                        .small_button("Đặt lại")
+                                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                                        .clicked()
+                                                    {
+                                                        self.composer_text_effect =
+                                                            crate::chat::TextEffect::default();
+                                                    }
+                                                },
+                                            );
+                                        });
+                                    });
+
                                 let (att_rect, att_resp) = ui.allocate_exact_size(
                                     Vec2::new(30.0, 28.0),
                                     Sense::click(),
@@ -11360,11 +11593,22 @@ impl ZaloGuiApp {
                                                     &text,
                                                     None,
                                                 );
-                                                let _ = tx.send(WorkerCmd::SendMessage {
-                                                    to_id: thread_id.clone(),
-                                                    text,
-                                                    is_group,
-                                                });
+                                                if self.composer_text_effect.has_visual_style() {
+                                                    let _ = tx.send(WorkerCmd::SendStyledMessage {
+                                                        to_id: thread_id.clone(),
+                                                        text,
+                                                        is_group,
+                                                        text_effect: self
+                                                            .composer_text_effect
+                                                            .clone(),
+                                                    });
+                                                } else {
+                                                    let _ = tx.send(WorkerCmd::SendMessage {
+                                                        to_id: thread_id.clone(),
+                                                        text,
+                                                        is_group,
+                                                    });
+                                                }
                                             }
                                         }
                                     } else if enter_pressed {

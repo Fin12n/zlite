@@ -3859,6 +3859,7 @@ impl MessageStore {
                 let mut oa_card: Option<crate::chat::OaRichCard> = None;
                 let mut media_group: Option<crate::chat::MediaGroupLayout> = None;
                 let mut media_size: Option<[u32; 2]> = None;
+                let mut text_effect: Option<crate::chat::TextEffect> = None;
                 let mut voice_duration: Option<serde_json::Value> = None;
                 if !sm.raw_json.is_empty() {
                     // Expiry tombstone (`{"vanished":true}`): authoritative —
@@ -3910,6 +3911,7 @@ impl MessageStore {
                             existing.location = None;
                             existing.media_group = None;
                             existing.media_size = None;
+                            existing.text_effect = None;
                             existing.sticker_id = None;
                             existing.sticker_cate_id = None;
                             existing.sticker_type = None;
@@ -3987,6 +3989,10 @@ impl MessageStore {
                             .get("is_edited")
                             .and_then(|v| v.as_bool())
                             .unwrap_or(false);
+                        text_effect = val
+                            .get("text_effect")
+                            .and_then(|v| serde_json::from_value::<crate::chat::TextEffect>(v.clone()).ok())
+                            .filter(|fx| !fx.is_empty());
                         link_url = val
                             .get("link_url")
                             .and_then(|v| v.as_str())
@@ -4217,6 +4223,7 @@ impl MessageStore {
                     oa_card,
                     media_group,
                     media_size,
+                    text_effect,
 
                     ..snapshot.unwrap_or_default()
                 };
@@ -4397,6 +4404,9 @@ impl MessageStore {
                     }
                     if existing.media_group.is_none() {
                         existing.media_group = cm.media_group;
+                    }
+                    if existing.text_effect.is_none() {
+                        existing.text_effect = cm.text_effect;
                     }
                 } else {
                     t.messages.push(cm);
@@ -4625,6 +4635,13 @@ impl From<&ChatMessage> for StoredMessage {
         }
         if m.edited {
             meta.insert("is_edited".into(), serde_json::json!(true));
+        }
+        if let Some(ref fx) = m.text_effect {
+            if !fx.is_empty() {
+                if let Ok(v) = serde_json::to_value(fx) {
+                    meta.insert("text_effect".into(), v);
+                }
+            }
         }
         if let Some(lurl) = &m.link_url {
             meta.insert("link_url".into(), serde_json::json!(lurl));

@@ -130,6 +130,202 @@ impl OaRichCard {
     }
 }
 
+/// Optional rich text effect (size, color, font style) decoded from Zalo `propertyExt`
+/// or `textProperties` (`styles`), and encoded to Zalo's native `textProperties` on send.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TextEffect {
+    /// Size preset: `"giant"` (`f_20`), `"large"` (`f_18`), `"small"` (`f_13`), or empty (`normal`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub size: String,
+    /// Optional 6-digit lowercase hex color without `#` (e.g. `"f7b503"`, `"db342e"`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    /// Optional font preset: `"young"`, `"pangolin"`, `"pixel"`, `"serif"`, `"mono"`, or empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub font: String,
+    /// Italic text style.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub italic: bool,
+    /// Bold text style.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bold: bool,
+    /// Lossless raw `propertyExt` payload when received from Zalo Mobile/WS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_property_ext: Option<Value>,
+}
+
+impl TextEffect {
+    /// Returns `true` when no visual text effect is active.
+    pub fn is_empty(&self) -> bool {
+        self.size.is_empty()
+            && self.color.is_empty()
+            && self.font.is_empty()
+            && !self.italic
+            && !self.bold
+            && self.raw_property_ext.is_none()
+    }
+
+    /// Returns `true` when any user-visible style (size, color, font, italic, bold) is set.
+    pub fn has_visual_style(&self) -> bool {
+        !self.size.is_empty()
+            || !self.color.is_empty()
+            || !self.font.is_empty()
+            || self.italic
+            || self.bold
+    }
+
+    /// Parse a Zalo `textProperties` / `propertyExt` pair from an incoming wire message item.
+    pub fn from_wire_item(it: &Value, raw_content_val: Option<&Value>) -> Option<Self> {
+        let mut fx = Self::default();
+
+        if let Some(raw_prop) = it
+            .get("propertyExt")
+            .or_else(|| it.get("properties"))
+            .or_else(|| it.get("property"))
+        {
+            let prop_val = match raw_prop {
+                Value::String(s) if !s.trim().is_empty() => {
+                    serde_json::from_str::<Value>(s.trim()).ok()
+                }
+                Value::Object(_) => Some(raw_prop.clone()),
+                _ => None,
+            };
+            if let Some(pv) = prop_val {
+                let mut meaningful = false;
+                if let Some(sz) = pv.get("size").and_then(Value::as_i64) {
+                    if sz != 0 {
+                        meaningful = true;
+                        fx.size = if sz == 2 || sz >= 20 {
+                            "giant".to_string()
+                        } else if sz >= 17 {
+                            "large".to_string()
+                        } else if sz == 1 || sz < 0 || (sz >= 8 && sz <= 13) {
+                            "small".to_string()
+                        } else {
+                            String::new()
+                        };
+                    }
+                }
+                if let Some(col) = pv.get("color").and_then(Value::as_i64) {
+                    let rgb = (col as u32) & 0x00ff_ffff;
+                    if col != 0 && col != -1 && rgb != 0x0000_0000 && rgb != 0x0005_0a19 {
+                        meaningful = true;
+                        fx.color = format!("{rgb:06x}");
+                    }
+                } else if let Some(col_s) = pv.get("color").and_then(Value::as_str) {
+                    let hex = col_s.trim().trim_start_matches('#').to_ascii_lowercase();
+                    if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                        meaningful = true;
+                        fx.color = hex;
+                    }
+                }
+                if let Some(ext_raw) = pv.get("ext") {
+                    let ext_val = match ext_raw {
+                        Value::String(s) if !s.trim().is_empty() => {
+                            serde_json::from_str::<Value>(s.trim()).ok()
+                        }
+                        Value::Object(_) => Some(ext_raw.clone()),
+                        _ => None,
+                    };
+                    if let Some(ev) = ext_val {
+                        if let Some(fs) = ev
+                            .get("fontStyle")
+                            .or_else(|| ev.get("font"))
+                            .or_else(|| ev.get("style"))
+                            .and_then(Value::as_str)
+                        {
+                            let low = fs.trim().to_ascii_lowercase();
+                            if low.contains("young") {
+                                fx.font = "young".to_string();
+                                fx.italic = true;
+                                meaningful = true;
+                            } else if low.contains("pangolin") {
+                                fx.font = "pangolin".to_string();
+                                meaningful = true;
+                            } else if low.contains("pixel") {
+                                fx.font = "pixel".to_string();
+                                meaningful = true;
+                            } else if low.contains("serif") {
+                                fx.font = "serif".to_string();
+                                meaningful = true;
+                            }
+                        }
+                    }
+                }
+                if meaningful || fx.has_visual_style() {
+                    fx.raw_property_ext = Some(pv);
+                }
+            }
+        }
+
+        if let Some(rv) = raw_content_val {
+            let is_rtf = rv
+                .get("action")
+                .and_then(Value::as_str)
+                .is_some_and(|a| a.eq_ignore_ascii_case("rtf"));
+            if is_rtf {
+                if let Some(params_raw) = rv.get("params") {
+                    let p_val = match params_raw {
+                        Value::String(s) => serde_json::from_str::<Value>(s.trim()).ok(),
+                        Value::Object(_) => Some(params_raw.clone()),
+                        _ => None,
+                    };
+                    if let Some(styles) = p_val
+                        .as_ref()
+                        .and_then(|v| v.get("styles"))
+                        .and_then(Value::as_array)
+                    {
+                        let title_len = rv
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .map(|t| t.encode_utf16().count())
+                            .unwrap_or(0);
+                        for st_obj in styles {
+                            let start = st_obj.get("start").and_then(Value::as_u64).unwrap_or(0) as usize;
+                            let len = st_obj.get("len").and_then(Value::as_u64).unwrap_or(0) as usize;
+                            let covers_msg = title_len == 0 || (start == 0 && len >= title_len);
+                            if !covers_msg {
+                                continue;
+                            }
+                            if let Some(st_str) = st_obj.get("st").and_then(Value::as_str) {
+                                for tok in st_str.split(',').map(str::trim) {
+                                    match tok {
+                                        "f_20" => fx.size = "giant".to_string(),
+                                        "f_18" => {
+                                            if fx.size.is_empty() {
+                                                fx.size = "large".to_string();
+                                            }
+                                        }
+                                        "f_13" => fx.size = "small".to_string(),
+                                        "i" => fx.italic = true,
+                                        "b" => fx.bold = true,
+                                        _ if tok.starts_with("c_") && tok.len() == 8 => {
+                                            let hex = tok[2..].to_ascii_lowercase();
+                                            if hex.chars().all(|c| c.is_ascii_hexdigit())
+                                                && hex != "000000"
+                                                && hex != "050a19"
+                                            {
+                                                fx.color = hex;
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if fx.is_empty() {
+            None
+        } else {
+            Some(fx)
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ChatMessage {
     #[serde(default)]
@@ -213,6 +409,9 @@ pub struct ChatMessage {
     /// Photo album membership (`group_layout_id`); consecutive photos sharing it render as one grid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_group: Option<MediaGroupLayout>,
+    /// Rich text size, color, or `Aa` font style effect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_effect: Option<TextEffect>,
     /// Pixel size the sender declared for a photo (`params.width`/`height`). Lets the chat
     /// reserve the final size before the thumbnail loads, so the list does not jump.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -369,11 +568,16 @@ impl ChatMessage {
         if gained_media_size {
             self.media_size = incoming.media_size;
         }
+        let gained_text_effect = self.text_effect.is_none() && incoming.text_effect.is_some();
+        if gained_text_effect {
+            self.text_effect = incoming.text_effect.clone();
+        }
         self.delivery = self.delivery.merge(incoming.delivery);
         gained_media_group
             || notice_text_changed
             || gained_oa_card
             || gained_media_size
+            || gained_text_effect
             || previous_mentions != self.resolved_mention_uids
             || before
                 != (
@@ -1889,6 +2093,9 @@ pub fn merge_thread_into(
             if existing_msg.board_topic_id.is_empty() && !msg.board_topic_id.is_empty() {
                 existing_msg.board_topic_id = msg.board_topic_id;
             }
+            if existing_msg.text_effect.is_none() && msg.text_effect.is_some() {
+                existing_msg.text_effect = msg.text_effect;
+            }
             existing_msg.is_starred = existing_msg.is_starred || msg.is_starred;
             identities.insert(existing_msg, idx);
         } else {
@@ -2497,8 +2704,17 @@ pub(crate) fn next_client_message_id() -> u64 {
 
 /// Convert inline Markdown (`**bold**`, `__underline__`, `~~strikethrough~~`, `*italic*`) and
 /// line-prefix styles (`## `, `- `, `1. `) into Zalo PC's native `(clean_text, Option<textProperties>)`
-/// format (`{"styles":[{"start":N,"len":M,"st":"b,i,u,s,f_18,lst_1,lst_2"}],"ver":0}` in `compact-app-pc.js`).
+/// format (`{"styles":[{"start":N,"len":M,"st":"b,i,u,s,f_20,f_18,f_13,c_rrggbb,lst_1,lst_2"}],"ver":0}`).
 pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
+    extract_zalo_rtf_text_properties_with_effect(raw, None)
+}
+
+/// Convert inline Markdown plus an optional whole-message [`TextEffect`] into Zalo's native
+/// `(clean_text, Option<textProperties>)` wire payload understood by both Zalo Mobile and Zalo PC.
+pub fn extract_zalo_rtf_text_properties_with_effect(
+    raw: &str,
+    effect: Option<&TextEffect>,
+) -> (String, Option<String>) {
     let mut out_text = String::with_capacity(raw.len());
     let mut styles: Vec<Value> = Vec::new();
 
@@ -2581,6 +2797,35 @@ pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
         }
     }
 
+    if let Some(fx) = effect.filter(|e| e.has_visual_style()) {
+        let total_u16 = out_text.encode_utf16().count();
+        if total_u16 > 0 {
+            let mut tokens: Vec<String> = Vec::new();
+            match fx.size.as_str() {
+                "giant" => tokens.push("f_20".to_string()),
+                "large" => tokens.push("f_18".to_string()),
+                "small" => tokens.push("f_13".to_string()),
+                _ => {}
+            }
+            if fx.color.len() == 6 && fx.color.chars().all(|c| c.is_ascii_hexdigit()) {
+                tokens.push(format!("c_{}", fx.color.to_ascii_lowercase()));
+            }
+            if fx.bold {
+                tokens.push("b".to_string());
+            }
+            if fx.italic {
+                tokens.push("i".to_string());
+            }
+            if !tokens.is_empty() {
+                styles.push(json!({
+                    "start": 0,
+                    "len": total_u16,
+                    "st": tokens.join(","),
+                }));
+            }
+        }
+    }
+
     if styles.is_empty() {
         (raw.to_string(), None)
     } else {
@@ -2634,7 +2879,8 @@ fn format_incoming_zalo_rtf(title: &str, params_str: &str) -> String {
         }
         let seg = String::from_utf16_lossy(&u16_units[s..e]);
         let tags: Vec<&str> = st.split(',').collect();
-        let is_bold = tags.contains(&"b") || tags.iter().any(|t| t.starts_with("f_"));
+        let is_bold = tags.contains(&"b")
+            || tags.iter().any(|t| matches!(*t, "f_18" | "f_20"));
         let is_italic = tags.contains(&"i");
         let is_under = tags.contains(&"u");
         let is_strike = tags.contains(&"s");
@@ -2672,10 +2918,21 @@ pub(crate) async fn send_message_with_client_id(
     text: &str,
     now: u64,
 ) -> Result<Value> {
+    send_message_with_client_id_and_effect(s, to_id, text, now, None).await
+}
+
+/// Send a 1-1 text message with an explicit client ID and optional [`TextEffect`].
+pub(crate) async fn send_message_with_client_id_and_effect(
+    s: &Session,
+    to_id: &str,
+    text: &str,
+    now: u64,
+    text_effect: Option<&TextEffect>,
+) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let (clean_text, text_props_opt) = extract_zalo_rtf_text_properties(text);
+    let (clean_text, text_props_opt) = extract_zalo_rtf_text_properties_with_effect(text, text_effect);
     let mut body = obj(&[
         ("toid", json!(to_id)),
         ("message", json!(clean_text)),
@@ -2724,6 +2981,17 @@ pub(crate) async fn send_group_message_with_client_id(
     text: &str,
     now: u64,
 ) -> Result<Value> {
+    send_group_message_with_client_id_and_effect(s, grid, text, now, None).await
+}
+
+/// Send a group text message with an explicit client ID and optional [`TextEffect`].
+pub(crate) async fn send_group_message_with_client_id_and_effect(
+    s: &Session,
+    grid: &str,
+    text: &str,
+    now: u64,
+    text_effect: Option<&TextEffect>,
+) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
@@ -2731,7 +2999,7 @@ pub(crate) async fn send_group_message_with_client_id(
         .trim_start_matches("group_")
         .trim_start_matches('g')
         .trim_start_matches('G');
-    let (clean_text, text_props_opt) = extract_zalo_rtf_text_properties(text);
+    let (clean_text, text_props_opt) = extract_zalo_rtf_text_properties_with_effect(text, text_effect);
     let mut body = obj(&[
         ("grid", json!(clean_grid)),
         ("message", json!(clean_text)),
@@ -10652,6 +10920,8 @@ pub(crate) fn parse_chat_message_for_account(
         crate::message_model::MessageKind::Text
     };
 
+    let text_effect = TextEffect::from_wire_item(it, raw_content_val);
+
     Some(ChatMessage {
         kind: msg_kind,
         id: msg_id,
@@ -10662,6 +10932,7 @@ pub(crate) fn parse_chat_message_for_account(
         time,
         is_outgoing,
         ts,
+        text_effect,
         delivery: if is_outgoing {
             crate::message_model::DeliveryState::ServerAccepted
         } else {
@@ -11164,6 +11435,9 @@ pub fn merge_previews_for_account(
                     existing.is_pinned = existing.is_pinned || parsed.is_pinned;
                     if existing.board_topic_id.is_empty() && !parsed.board_topic_id.is_empty() {
                         existing.board_topic_id = parsed.board_topic_id;
+                    }
+                    if existing.text_effect.is_none() && parsed.text_effect.is_some() {
+                        existing.text_effect = parsed.text_effect;
                     }
                     existing.is_starred = existing.is_starred || parsed.is_starred;
                     identities.insert(existing, row);
@@ -16441,5 +16715,80 @@ mod board_pin_protocol_tests {
 
         let created = json!({ "error_code": 0, "data": { "topic": { "id": "topic-xyz" } } });
         assert_eq!(extract_created_topic_id(&created), "topic-xyz");
+    }
+}
+
+#[cfg(test)]
+mod text_effect_protocol_tests {
+    use super::*;
+
+    #[test]
+    fn encodes_text_effect_into_zalo_native_text_properties() {
+        let fx = TextEffect {
+            size: "giant".to_string(),
+            color: "f7b503".to_string(),
+            font: "young".to_string(),
+            italic: true,
+            bold: false,
+            raw_property_ext: None,
+        };
+        let (clean, props) = extract_zalo_rtf_text_properties_with_effect("Hi", Some(&fx));
+        assert_eq!(clean, "Hi");
+        let parsed: Value = serde_json::from_str(&props.expect("textProperties")).expect("json");
+        assert_eq!(parsed["ver"], 0);
+        assert_eq!(parsed["styles"][0]["start"], 0);
+        assert_eq!(parsed["styles"][0]["len"], 2);
+        assert_eq!(parsed["styles"][0]["st"], "f_20,c_f7b503,i");
+    }
+
+    #[test]
+    fn decodes_incoming_rtf_and_property_ext_text_effects() {
+        let rtf_item = json!({
+            "msgId": "501",
+            "msgType": "webchat",
+            "uidFrom": "123",
+            "content": {
+                "action": "rtf",
+                "title": "Mini",
+                "params": "{\"styles\":[{\"start\":0,\"len\":4,\"st\":\"f_13,c_15a85f\"}],\"ver\":0}"
+            }
+        });
+        let parsed_rtf = parse_chat_message(&rtf_item).expect("rtf msg");
+        let fx = parsed_rtf.text_effect.expect("text_effect");
+        assert_eq!(fx.size, "small");
+        assert_eq!(fx.color, "15a85f");
+        assert!(!parsed_rtf.text.starts_with("**"));
+
+        let prop_item = json!({
+            "msgId": "502",
+            "msgType": "chat.text",
+            "uidFrom": "123",
+            "content": "Text",
+            "propertyExt": {
+                "size": 2,
+                "color": 0x00f7_b503_i64,
+                "ext": "{\"fontStyle\":\"Young\"}"
+            }
+        });
+        let parsed_prop = parse_chat_message(&prop_item).expect("prop msg");
+        let fx2 = parsed_prop.text_effect.expect("prop text_effect");
+        assert_eq!(fx2.size, "giant");
+        assert_eq!(fx2.color, "f7b503");
+        assert_eq!(fx2.font, "young");
+        assert!(fx2.italic);
+        assert!(fx2.raw_property_ext.is_some());
+
+        let mini_item = json!({
+            "msgId": "503",
+            "msgType": "chat.text",
+            "uidFrom": "123",
+            "content": "Mini",
+            "propertyExt": { "size": 1 }
+        });
+        let parsed_mini = parse_chat_message(&mini_item).expect("mini msg");
+        assert_eq!(
+            parsed_mini.text_effect.expect("mini fx").size,
+            "small"
+        );
     }
 }

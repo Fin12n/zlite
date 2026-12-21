@@ -493,6 +493,21 @@ pub(super) fn font_family_semibold() -> egui::FontFamily {
     egui::FontFamily::Name("semibold".into())
 }
 
+/// Font family identifier for `Aa` handwriting/script styles (`Young`, `Pangolin`).
+pub(super) fn font_family_textfx_script() -> egui::FontFamily {
+    egui::FontFamily::Name("textfx_script".into())
+}
+
+/// Font family identifier for `Aa` serif styles.
+pub(super) fn font_family_textfx_serif() -> egui::FontFamily {
+    egui::FontFamily::Name("textfx_serif".into())
+}
+
+/// Font family identifier for `Aa` pixel/monospace styles.
+pub(super) fn font_family_textfx_mono() -> egui::FontFamily {
+    egui::FontFamily::Name("textfx_mono".into())
+}
+
 pub(super) fn parse_hex_color(s: &str) -> Option<Color32> {
     let hex = s.trim().trim_start_matches('#');
     if hex.len() == 6 {
@@ -1742,6 +1757,70 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         semibold.push("cjk_font".to_owned());
     }
     semibold.push("lucide_font".to_owned());
+
+    let load_os_font_first = |fonts: &mut egui::FontDefinitions, key: &str, paths: &[&str]| {
+        for p in paths {
+            if let Ok(bytes) = std::fs::read(p) {
+                fonts
+                    .font_data
+                    .insert(key.to_owned(), egui::FontData::from_owned(bytes).into());
+                return true;
+            }
+        }
+        false
+    };
+    let script_loaded = load_os_font_first(
+        &mut fonts,
+        "os_textfx_script",
+        &[
+            "C:/Windows/Fonts/segoepr.ttf",
+            "C:/Windows/Fonts/comic.ttf",
+            "/System/Library/Fonts/Supplemental/ChalkboardSE.ttc",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+        ],
+    );
+    let serif_loaded = load_os_font_first(
+        &mut fonts,
+        "os_textfx_serif",
+        &[
+            "C:/Windows/Fonts/georgia.ttf",
+            "C:/Windows/Fonts/times.ttf",
+            "/System/Library/Fonts/Supplemental/Georgia.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+        ],
+    );
+    let mono_fx_loaded = load_os_font_first(
+        &mut fonts,
+        "os_textfx_mono",
+        &[
+            "C:/Windows/Fonts/consola.ttf",
+            "/System/Library/Fonts/Menlo.ttc",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        ],
+    );
+
+    let has_vn = fonts.font_data.contains_key("vietnamese_font");
+    let has_cjk = fonts.font_data.contains_key("cjk_font");
+    for (fam, os_key, loaded) in [
+        (font_family_textfx_script(), "os_textfx_script", script_loaded),
+        (font_family_textfx_serif(), "os_textfx_serif", serif_loaded),
+        (font_family_textfx_mono(), "os_textfx_mono", mono_fx_loaded),
+    ] {
+        let entry = fonts.families.entry(fam).or_default();
+        if loaded {
+            entry.push(os_key.to_owned());
+        }
+        entry.push("bundled_sans".to_owned());
+        entry.push(EMOJI_FONT.to_owned());
+        if has_vn {
+            entry.push("vietnamese_font".to_owned());
+        }
+        if has_cjk {
+            entry.push("cjk_font".to_owned());
+        }
+        entry.push("lucide_font".to_owned());
+    }
 
     ctx.set_fonts(fonts);
 }

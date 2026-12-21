@@ -684,6 +684,13 @@ pub enum WorkerCmd {
         text: String,
         is_group: bool,
     },
+    /// Send a text message with rich [`crate::chat::TextEffect`] (`Aa` font/color/size).
+    SendStyledMessage {
+        to_id: String,
+        text: String,
+        is_group: bool,
+        text_effect: crate::chat::TextEffect,
+    },
     SendQuote {
         to_id: String,
         text: String,
@@ -6117,6 +6124,62 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             current_req = req;
                                         }
                                         None => break,
+                                    }
+                                }
+                            });
+                        }
+                        WorkerCmd::SendStyledMessage {
+                            to_id,
+                            text,
+                            is_group,
+                            text_effect,
+                        } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let client_id = crate::chat::next_client_message_id();
+                                let res = if is_group {
+                                    crate::chat::send_group_message_with_client_id_and_effect(
+                                        &s,
+                                        &to_id,
+                                        &text,
+                                        client_id,
+                                        Some(&text_effect),
+                                    )
+                                    .await
+                                } else {
+                                    crate::chat::send_message_with_client_id_and_effect(
+                                        &s,
+                                        &to_id,
+                                        &text,
+                                        client_id,
+                                        Some(&text_effect),
+                                    )
+                                    .await
+                                };
+                                match res {
+                                    Ok(resp) => {
+                                        let msg_id = extract_msg_id(&resp);
+                                        let _ = gui_tx_clone.send(GuiEvent::StyledMessageSent {
+                                            client_message_id: client_id.to_string(),
+                                            thread_id: to_id,
+                                            text,
+                                            msg_id,
+                                            text_effect,
+                                        });
+                                        ctx_clone.request_repaint();
+                                    }
+                                    Err(e) => {
+                                        let err_s = e.to_string();
+                                        crate::logger::log_error("gui::send_styled_message", &err_s);
+                                        let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            thread_id: to_id,
+                                            text,
+                                            error: err_s,
+                                        });
+                                        ctx_clone.request_repaint();
                                     }
                                 }
                             });

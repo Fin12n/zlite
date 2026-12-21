@@ -1429,6 +1429,13 @@ pub enum GuiEvent {
         text: String,
         msg_id: String,
     },
+    StyledMessageSent {
+        client_message_id: String,
+        thread_id: String,
+        text: String,
+        msg_id: String,
+        text_effect: crate::chat::TextEffect,
+    },
     StickerSent {
         client_message_id: String,
         thread_id: String,
@@ -3439,6 +3446,8 @@ pub struct ZaloGuiApp {
     board_pins_by_thread: HashMap<String, Vec<crate::chat::BoardTopic>>,
     /// Unix timestamp (seconds) of the last board pin refresh per thread id.
     board_pins_fetched_at: HashMap<String, i64>,
+    /// Active composer text effect (`Aa` size / color / font style) for outgoing messages.
+    composer_text_effect: crate::chat::TextEffect,
     /// Xem trước tài liệu (session-only): msg_id → text đã trích.
     doc_previews: crate::mem_compact::CompressedTextCache,
     memory_compact_ticks: u32,
@@ -4003,6 +4012,7 @@ impl ZaloGuiApp {
             polls: HashMap::new(),
             board_pins_by_thread: HashMap::new(),
             board_pins_fetched_at: HashMap::new(),
+            composer_text_effect: crate::chat::TextEffect::default(),
             doc_previews: crate::mem_compact::CompressedTextCache::new(32, 1024 * 1024),
             memory_compact_ticks: 0,
             doc_preview_blobs: crate::mem_compact::BoundedCache::new(4, 4 * 1024 * 1024),
@@ -7628,6 +7638,55 @@ impl ZaloGuiApp {
                     if !self.app_locked {
                         self.app_lock_ui.last_activity_ui_time = ctx.input(|i| i.time);
                     }
+                }
+                GuiEvent::StyledMessageSent {
+                    client_message_id,
+                    thread_id,
+                    text,
+                    msg_id,
+                    text_effect,
+                } => {
+                    let sent_matches_draft = self.draft_matches_sent(&thread_id, &text, None);
+                    if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+                        t.preview = text.clone();
+                        let now = crate::ui::clock();
+                        t.time = now.clone();
+                        let final_id = if msg_id.is_empty() {
+                            format!("out_{client_message_id}")
+                        } else {
+                            msg_id
+                        };
+                        merge_sent_message(
+                            t,
+                            ChatMessage {
+                                id: final_id,
+                                client_message_id,
+                                sender: "Tôi".into(),
+                                text,
+                                time: now,
+                                is_outgoing: true,
+                                ts: (crate::login::unix_now() * 1000) as i64,
+                                text_effect: if text_effect.is_empty() {
+                                    None
+                                } else {
+                                    Some(text_effect)
+                                },
+                                ..Default::default()
+                            },
+                        );
+                        self.persist_threads_async();
+                    }
+                    if sent_matches_draft {
+                        self.draft_map.remove(&thread_id);
+                        self.draft_reply_map.remove(&thread_id);
+                        self.draft_reply_msgs.remove(&thread_id);
+                        self.draft_threads.remove(&thread_id);
+                        let db = crate::store::db_path_for_account(&self.user_uin);
+                        if let Ok(mut st) = crate::store::MessageStore::open(&db) {
+                            let _ = st.delete_draft(&thread_id);
+                        }
+                    }
+                    self.status_msg = format!("Đã gửi tin nhắn lúc {}", crate::ui::clock());
                 }
                 GuiEvent::MessageSent {
                     client_message_id,

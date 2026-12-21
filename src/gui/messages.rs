@@ -1739,6 +1739,8 @@ pub(super) struct BubbleTextStyle {
     pub font_family: egui::FontFamily,
     pub italic: bool,
     pub bold: bool,
+    pub underline: bool,
+    pub strike: bool,
 }
 
 impl BubbleTextStyle {
@@ -1753,14 +1755,16 @@ impl BubbleTextStyle {
             font_family: egui::FontFamily::Proportional,
             italic: false,
             bold: false,
+            underline: false,
+            strike: false,
         };
         let Some(fx) = effect.filter(|e| e.has_visual_style()) else {
             return style;
         };
         style.base_size = match fx.size.as_str() {
-            "giant" => 28.0,
-            "large" => 18.5,
-            "small" => 11.5,
+            "giant" => 26.0,
+            "large" => 18.0,
+            "small" => 12.0,
             _ => 14.0,
         };
         style.font_family = match fx.font.as_str() {
@@ -1781,6 +1785,8 @@ impl BubbleTextStyle {
         }
         style.italic = fx.italic;
         style.bold = fx.bold;
+        style.underline = fx.underline;
+        style.strike = fx.strike;
         style
     }
 
@@ -1803,6 +1809,16 @@ fn append_md_run_to_job(
 ) {
     let base_size = size_override;
     let base_color = style.color;
+    let base_underline = if style.underline {
+        Stroke::new(1.0_f32, base_color)
+    } else {
+        Stroke::NONE
+    };
+    let base_strike = if style.strike {
+        Stroke::new(1.0_f32, base_color)
+    } else {
+        Stroke::NONE
+    };
     match run {
         InlineMdRun::Plain(s) => job.append(
             s,
@@ -1811,6 +1827,8 @@ fn append_md_run_to_job(
                 font_id: style.font_id(base_size),
                 color: base_color,
                 italics: style.italic,
+                underline: base_underline,
+                strikethrough: base_strike,
                 ..Default::default()
             },
         ),
@@ -2037,6 +2055,8 @@ fn render_markdown_inline_rich_opts(
         font_family: egui::FontFamily::Proportional,
         italic: false,
         bold: false,
+        underline: false,
+        strike: false,
     };
     render_markdown_inline_rich_styled(ui, text, &style, base_size, pal, zalo_bold)
 }
@@ -2066,6 +2086,8 @@ pub(super) fn render_chat_markdown_block_opts(
         font_family: egui::FontFamily::Proportional,
         italic: false,
         bold: false,
+        underline: false,
+        strike: false,
     };
     render_chat_markdown_block_styled(ui, raw, &style, pal, enabled, zalo_bold)
 }

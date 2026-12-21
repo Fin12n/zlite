@@ -149,6 +149,12 @@ pub struct TextEffect {
     /// Bold text style.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bold: bool,
+    /// Underline text style (`u` in Zalo `textProperties`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub underline: bool,
+    /// Strikethrough text style (`s` in Zalo `textProperties`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub strike: bool,
     /// Lossless raw `propertyExt` payload when received from Zalo Mobile/WS.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_property_ext: Option<Value>,
@@ -162,16 +168,20 @@ impl TextEffect {
             && self.font.is_empty()
             && !self.italic
             && !self.bold
+            && !self.underline
+            && !self.strike
             && self.raw_property_ext.is_none()
     }
 
-    /// Returns `true` when any user-visible style (size, color, font, italic, bold) is set.
+    /// Returns `true` when any user-visible style (size, color, font, italic, bold, underline, strike) is set.
     pub fn has_visual_style(&self) -> bool {
         !self.size.is_empty()
             || !self.color.is_empty()
             || !self.font.is_empty()
             || self.italic
             || self.bold
+            || self.underline
+            || self.strike
     }
 
     /// Optional trace helper for `CTDOZLITE_TEXTFX_TRACE=1` (logs formatting metadata only).
@@ -343,6 +353,8 @@ impl TextEffect {
                                         "f_13" => fx.size = "small".to_string(),
                                         "i" => fx.italic = true,
                                         "b" => fx.bold = true,
+                                        "u" => fx.underline = true,
+                                        "s" => fx.strike = true,
                                         _ if tok.starts_with("c_") && tok.len() == 8 => {
                                             let hex = tok[2..].to_ascii_lowercase();
                                             if hex.chars().all(|c| c.is_ascii_hexdigit())
@@ -2859,6 +2871,12 @@ pub fn extract_zalo_rtf_text_properties_with_effect(
             }
             if fx.italic {
                 tokens.push("i".to_string());
+            }
+            if fx.underline {
+                tokens.push("u".to_string());
+            }
+            if fx.strike {
+                tokens.push("s".to_string());
             }
             if !tokens.is_empty() {
                 styles.push(json!({
@@ -16771,9 +16789,11 @@ mod text_effect_protocol_tests {
         let fx = TextEffect {
             size: "giant".to_string(),
             color: "f7b503".to_string(),
-            font: "young".to_string(),
+            font: String::new(),
             italic: true,
             bold: false,
+            underline: true,
+            strike: false,
             raw_property_ext: None,
         };
         let (clean, props) = extract_zalo_rtf_text_properties_with_effect("Hi", Some(&fx));
@@ -16782,7 +16802,7 @@ mod text_effect_protocol_tests {
         assert_eq!(parsed["ver"], 0);
         assert_eq!(parsed["styles"][0]["start"], 0);
         assert_eq!(parsed["styles"][0]["len"], 2);
-        assert_eq!(parsed["styles"][0]["st"], "f_20,c_f7b503,i");
+        assert_eq!(parsed["styles"][0]["st"], "f_20,c_f7b503,i,u");
     }
 
     #[test]

@@ -10459,124 +10459,103 @@ impl ZaloGuiApp {
                                                         &str,
                                                         &str,
                                                         Color32,
-                                                        egui::FontFamily,
                                                         bool,
                                                         bool,
-                                                    ); 10] = [
+                                                    ); 7] = [
                                                         (
+                                                            "Mặc định",
                                                             "",
-                                                            "Hello",
                                                             "",
                                                             pill_default_ink,
-                                                            egui::FontFamily::Proportional,
                                                             false,
                                                             false,
                                                         ),
                                                         (
-                                                            "young",
-                                                            "Young",
-                                                            "f7b503",
-                                                            Color32::from_rgb(214, 152, 0),
-                                                            font_family_textfx_script(),
-                                                            true,
-                                                            false,
-                                                        ),
-                                                        (
-                                                            "school",
-                                                            "School",
+                                                            "Nổi bật",
+                                                            "",
                                                             "db342e",
                                                             Color32::from_rgb(219, 52, 46),
-                                                            font_family_semibold(),
                                                             false,
                                                             true,
                                                         ),
                                                         (
-                                                            "pangolin",
-                                                            "Pangolin",
-                                                            "2589d0",
-                                                            Color32::from_rgb(37, 137, 208),
-                                                            font_family_textfx_script(),
+                                                            "Ấm áp",
+                                                            "large",
+                                                            "f27806",
+                                                            Color32::from_rgb(242, 120, 6),
                                                             false,
                                                             false,
                                                         ),
                                                         (
-                                                            "fountain",
-                                                            "Fountain",
+                                                            "Nắng",
+                                                            "",
+                                                            "f7b503",
+                                                            Color32::from_rgb(214, 152, 0),
+                                                            true,
+                                                            false,
+                                                        ),
+                                                        (
+                                                            "Tươi mới",
+                                                            "",
                                                             "15a85f",
                                                             Color32::from_rgb(21, 168, 95),
-                                                            font_family_textfx_serif(),
-                                                            true,
                                                             false,
+                                                            true,
                                                         ),
                                                         (
-                                                            "pixel",
-                                                            "Pixel",
+                                                            "Siêu to",
+                                                            "giant",
                                                             "",
                                                             pill_default_ink,
-                                                            font_family_textfx_mono(),
                                                             false,
-                                                            false,
-                                                        ),
-                                                        (
-                                                            "vintage",
-                                                            "Vintage",
-                                                            "6366f1",
-                                                            Color32::from_rgb(99, 102, 241),
-                                                            font_family_textfx_serif(),
-                                                            true,
                                                             true,
                                                         ),
                                                         (
-                                                            "terminal",
-                                                            "Terminal",
-                                                            "15a85f",
-                                                            Color32::from_rgb(21, 168, 95),
-                                                            font_family_textfx_mono(),
-                                                            false,
-                                                            false,
-                                                        ),
-                                                        (
-                                                            "florence",
-                                                            "Florence",
-                                                            "e11d48",
-                                                            Color32::from_rgb(225, 29, 72),
-                                                            font_family_textfx_script(),
-                                                            true,
-                                                            false,
-                                                        ),
-                                                        (
-                                                            "retro",
-                                                            "Retro",
-                                                            "f27806",
-                                                            Color32::from_rgb(217, 119, 6),
-                                                            font_family_textfx_serif(),
+                                                            "Chữ nhỏ",
+                                                            "small",
+                                                            "",
+                                                            Color32::from_rgb(80, 90, 108),
                                                             false,
                                                             false,
                                                         ),
                                                     ];
                                                     for (
-                                                        fcode,
                                                         flabel,
+                                                        fsize,
                                                         fhex,
                                                         fink,
-                                                        ffam,
                                                         fitalic,
                                                         fbold,
                                                     ) in presets
                                                     {
-                                                        let sel =
-                                                            self.composer_text_effect.font == fcode
-                                                                && (!fcode.is_empty()
-                                                                    || !self
-                                                                        .composer_text_effect
-                                                                        .has_visual_style());
+                                                        let sel = self.composer_text_effect.size
+                                                            == fsize
+                                                            && self.composer_text_effect.color
+                                                                == fhex
+                                                            && self.composer_text_effect.italic
+                                                                == fitalic
+                                                            && self.composer_text_effect.bold
+                                                                == fbold
+                                                            && !self.composer_text_effect.underline
+                                                            && !self.composer_text_effect.strike;
+                                                        let fam = if fbold {
+                                                            font_family_semibold()
+                                                        } else {
+                                                            egui::FontFamily::Proportional
+                                                        };
+                                                        let fpx = match fsize {
+                                                            "giant" => 15.0,
+                                                            "large" => 14.0,
+                                                            "small" => 11.5,
+                                                            _ => 13.0,
+                                                        };
                                                         let mut job =
                                                             egui::text::LayoutJob::default();
                                                         job.append(
                                                             flabel,
                                                             0.0,
                                                             egui::TextFormat {
-                                                                font_id: FontId::new(13.0, ffam),
+                                                                font_id: FontId::new(fpx, fam),
                                                                 color: fink,
                                                                 italics: fitalic,
                                                                 ..Default::default()
@@ -10584,7 +10563,7 @@ impl ZaloGuiApp {
                                                         );
                                                         let galley = ui.painter().layout_job(job);
                                                         let pill_w =
-                                                            (galley.size().x + 22.0).max(62.0);
+                                                            (galley.size().x + 22.0).max(66.0);
                                                         let (pill_rect, pill_resp) = ui
                                                             .allocate_exact_size(
                                                                 Vec2::new(pill_w, 30.0),
@@ -10625,19 +10604,17 @@ impl ZaloGuiApp {
                                                             )
                                                             .clicked()
                                                         {
-                                                            if fcode.is_empty() {
-                                                                self.composer_text_effect =
-                                                                    crate::chat::TextEffect::default();
-                                                            } else {
-                                                                self.composer_text_effect.font =
-                                                                    fcode.to_string();
-                                                                self.composer_text_effect.color =
-                                                                    fhex.to_string();
-                                                                self.composer_text_effect.italic =
-                                                                    fitalic;
-                                                                self.composer_text_effect.bold =
-                                                                    fbold;
-                                                            }
+                                                            self.composer_text_effect =
+                                                                crate::chat::TextEffect {
+                                                                    size: fsize.to_string(),
+                                                                    color: fhex.to_string(),
+                                                                    font: String::new(),
+                                                                    italic: fitalic,
+                                                                    bold: fbold,
+                                                                    underline: false,
+                                                                    strike: false,
+                                                                    raw_property_ext: None,
+                                                                };
                                                         }
                                                     }
                                                 });
@@ -10751,6 +10728,28 @@ impl ZaloGuiApp {
                                                 .clicked()
                                             {
                                                 self.composer_text_effect.italic = !i_sel;
+                                            }
+                                            let u_sel = self.composer_text_effect.underline;
+                                            if ui
+                                                .selectable_label(
+                                                    u_sel,
+                                                    RichText::new("U").underline().size(12.0),
+                                                )
+                                                .on_hover_text("Gạch chân")
+                                                .clicked()
+                                            {
+                                                self.composer_text_effect.underline = !u_sel;
+                                            }
+                                            let s_sel = self.composer_text_effect.strike;
+                                            if ui
+                                                .selectable_label(
+                                                    s_sel,
+                                                    RichText::new("S").strikethrough().size(12.0),
+                                                )
+                                                .on_hover_text("Gạch ngang")
+                                                .clicked()
+                                            {
+                                                self.composer_text_effect.strike = !s_sel;
                                             }
 
                                             ui.with_layout(

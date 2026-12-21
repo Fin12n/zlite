@@ -160,6 +160,63 @@ pub fn parse_search_query(raw: &str) -> SearchQuery {
     q
 }
 
+/// SQL of [`MessageStore::list_unread_threads`] with an extra `WHERE` filter and a `LIMIT`
+/// expression, so the one-thread lookup [`MessageStore::unread_thread`] counts exactly the same way.
+macro_rules! unread_threads_sql {
+    ($filter:literal, $limit:literal) => {
+        concat!(
+            "SELECT t.thread_id, COALESCE(t.name, ''), COALESCE(t.is_group, 0), t.last_read_msg_id,
+                    COUNT(m.msg_id), MAX(m.ts),
+                    (SELECT COALESCE(l.text, '') FROM messages l
+                      WHERE l.thread_id = t.thread_id AND l.is_outgoing = 0
+                      ORDER BY l.ts DESC LIMIT 1),
+                    (SELECT COALESCE(l.sender_name, '') FROM messages l
+                      WHERE l.thread_id = t.thread_id AND l.is_outgoing = 0
+                      ORDER BY l.ts DESC LIMIT 1)
+             FROM threads t
+             JOIN messages m ON m.thread_id = t.thread_id
+             WHERE t.last_read_msg_id != '' AND t.last_read_msg_id NOT GLOB '*[^0-9]*'
+               AND COALESCE(m.is_outgoing, 0) = 0
+               AND m.msg_id != '' AND m.msg_id NOT GLOB '*[^0-9]*'
+               AND (length(m.msg_id) > length(t.last_read_msg_id)
+                    OR (length(m.msg_id) = length(t.last_read_msg_id)
+                        AND m.msg_id > t.last_read_msg_id)) ",
+            $filter,
+            " GROUP BY t.thread_id
+             ORDER BY MAX(m.ts) DESC
+             LIMIT ",
+            $limit
+        )
+    };
+}
+
+fn unread_summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UnreadThreadSummary> {
+    Ok(UnreadThreadSummary {
+        thread_id: r.get(0)?,
+        name: r.get(1)?,
+        is_group: r.get::<_, i64>(2)? != 0,
+        last_read_msg_id: r.get(3)?,
+        unread_count: r.get::<_, i64>(4)?.max(0) as usize,
+        latest_ts: r.get(5).unwrap_or(0),
+        latest_text: r.get(6).unwrap_or_default(),
+        latest_sender: r.get(7).unwrap_or_default(),
+    })
+}
+
+/// One thread with unread incoming messages (see [`MessageStore::list_unread_threads`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnreadThreadSummary {
+    pub thread_id: String,
+    pub name: String,
+    pub is_group: bool,
+    pub last_read_msg_id: String,
+    pub unread_count: usize,
+    /// Epoch milliseconds of the newest unread message.
+    pub latest_ts: i64,
+    pub latest_text: String,
+    pub latest_sender: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct StoredThread {
     pub thread_id: String,
@@ -3047,6 +3104,58 @@ impl MessageStore {
             params![thread_id, last_msg_id],
         )?;
         Ok(())
+    }
+
+    /// Threads with incoming messages newer than their stored read point, most recent first.
+    ///
+    /// Only threads whose `last_read_msg_id` is a known numeric server id are counted: without an
+    /// authoritative read point the unread count is unknown (see `unread::UnreadState`).
+    /// Message ids are compared numerically (length first, then lexicographically).
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub fn list_unread_threads(&self, limit: usize) -> Result<Vec<UnreadThreadSummary>> {
+        let mut stmt = self.conn.prepare(unread_threads_sql!("", "?1"))?;
+        let rows = stmt.query_map(params![limit as i64], unread_summary_from_row)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    /// The [`Self::list_unread_threads`] entry of `thread_id` alone, whatever its rank among the
+    /// other unread threads; `None` when it has no unread incoming message (or no read point).
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub fn unread_thread(&self, thread_id: &str) -> Result<Option<UnreadThreadSummary>> {
+        use rusqlite::OptionalExtension;
+        self.conn
+            .query_row(
+                unread_threads_sql!("AND t.thread_id = ?1 AND m.thread_id = ?1", "1"),
+                params![thread_id],
+                unread_summary_from_row,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    /// Newest stored message with a numeric server id in `thread_id`, as `(msg_id, is_group)`.
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub fn latest_server_message(&self, thread_id: &str) -> Result<Option<(String, bool)>> {
+        use rusqlite::OptionalExtension;
+        self.conn
+            .query_row(
+                "SELECT m.msg_id,
+                        COALESCE((SELECT is_group FROM threads WHERE thread_id = m.thread_id), 0)
+                 FROM messages m
+                 WHERE m.thread_id = ?1 AND m.msg_id != '' AND m.msg_id NOT GLOB '*[^0-9]*'
+                 ORDER BY m.ts DESC, length(m.msg_id) DESC, m.msg_id DESC
+                 LIMIT 1",
+                params![thread_id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0)),
+            )
+            .optional()
+            .map_err(Into::into)
     }
 
     /// Lưu cấu hình vanish 1 thread vào bảng phụ `thread_vanish` (persist + load restart).

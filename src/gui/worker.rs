@@ -8038,7 +8038,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             }
                             current_password_task = Some(tokio::spawn(async move {
                                 let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(
-                                    "Đang xác thực tài khoản…".into(),
+                                    crate::login_error::AUTHENTICATING_STATUS.into(),
                                 ));
                                 ctx_clone.request_repaint();
                                 let mut s = session_clone.lock().await;
@@ -8190,8 +8190,14 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         }
                                     }
                                     Err(e) => {
-                                        let _ = gui_tx_clone
-                                            .send(GuiEvent::LoginFailed(e.to_string()));
+                                        let failure =
+                                            crate::login_error::LoginFailure::classify(&e);
+                                        crate::logger::log_error(
+                                            "gui::login_password",
+                                            &failure.log_line(),
+                                        );
+                                        crate::logger::log_login_failure(&failure.log_line());
+                                        let _ = gui_tx_clone.send(GuiEvent::LoginFailed(failure));
                                         ctx_clone.request_repaint();
                                     }
                                 }

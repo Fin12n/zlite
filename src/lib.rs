@@ -20,6 +20,7 @@ pub mod history_sync;
 pub mod location;
 pub mod logger;
 pub mod login;
+pub mod login_error;
 pub mod media;
 pub mod message_model;
 /// Exact quoted-message references in loaded conversations.

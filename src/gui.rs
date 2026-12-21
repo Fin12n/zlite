@@ -1375,7 +1375,7 @@ pub enum GuiEvent {
         uin: String,
         avatar: Option<String>,
     },
-    LoginFailed(String),
+    LoginFailed(crate::login_error::LoginFailure),
     FriendsLoaded {
         account: String,
         epoch: u64,
@@ -3245,6 +3245,9 @@ pub struct ZaloGuiApp {
     password_input: String,
     login_in_progress: bool,
     login_status_msg: String,
+    /// Last classified password-login failure; its copy button shows only while
+    /// `login_status_msg` still holds its message.
+    login_failure: Option<crate::login_error::LoginFailure>,
 
     qr_texture: Option<TextureHandle>,
     qr_blurred_texture: Option<TextureHandle>,
@@ -3848,6 +3851,7 @@ impl ZaloGuiApp {
             password_input: String::new(),
             login_in_progress: false,
             login_status_msg: String::new(),
+            login_failure: None,
             qr_texture: None,
             qr_blurred_texture: None,
             qr_state: QrVisualState::Loading,
@@ -6776,9 +6780,13 @@ impl ZaloGuiApp {
                         self.app_lock_ui.last_activity_ui_time = ctx.input(|i| i.time);
                     }
                 }
-                GuiEvent::LoginFailed(err) => {
+                GuiEvent::LoginFailed(failure) => {
                     self.login_in_progress = false;
-                    self.login_status_msg = format!("Lỗi đăng nhập: {err}");
+                    if self.status_msg == crate::login_error::AUTHENTICATING_STATUS {
+                        self.status_msg.clear();
+                    }
+                    self.login_status_msg = failure.message();
+                    self.login_failure = Some(failure);
                 }
                 GuiEvent::FriendsLoaded { ids, .. } => {
                     if !ids.is_empty() {
@@ -12435,6 +12443,15 @@ impl ZaloGuiApp {
                                 pal.danger_text,
                             )
                         };
+                        let copy_detail = self
+                            .login_failure
+                            .as_ref()
+                            .filter(|f| {
+                                !self.login_in_progress
+                                    && !f.detail.is_empty()
+                                    && f.message() == self.login_status_msg
+                            })
+                            .map(|f| f.detail.clone());
                         egui::Frame::NONE
                             .fill(fill)
                             .stroke(Stroke::new(1.0_f32, stroke))
@@ -12450,6 +12467,16 @@ impl ZaloGuiApp {
                                     )
                                     .wrap(),
                                 );
+                                if let Some(detail) = copy_detail {
+                                    let copy = ui.small_button(
+                                        RichText::new("Sao chép chi tiết kỹ thuật")
+                                            .color(pal.text_secondary)
+                                            .size(11.0),
+                                    );
+                                    if copy.clicked() {
+                                        ui.ctx().copy_text(detail);
+                                    }
+                                }
                             });
                         ui.add_space(12.0);
                     }

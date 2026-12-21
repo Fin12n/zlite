@@ -9473,6 +9473,38 @@ impl ZaloGuiApp {
                                 BubbleAction::SaveMedia { url, file_name } => {
                                     self.save_media(url, file_name);
                                 }
+                                BubbleAction::SaveAs {
+                                    url,
+                                    file_name,
+                                    is_media,
+                                } => {
+                                    let scope = backup_media_scope();
+                                    std::thread::spawn(move || {
+                                        let Some(dir) = super::attachments::pick_save_folder()
+                                        else {
+                                            return;
+                                        };
+                                        let dir_str = dir.to_string_lossy().into_owned();
+                                        if let Some(tx) = WORKER_TX.get() {
+                                            if is_media {
+                                                let _ = tx.send(WorkerCmd::SaveMedia {
+                                                    url,
+                                                    file_name,
+                                                    download_dir: dir_str,
+                                                    cached_path: None,
+                                                    backup_scope: scope,
+                                                });
+                                            } else {
+                                                let _ = tx.send(WorkerCmd::DownloadFile {
+                                                    url,
+                                                    file_name,
+                                                    download_dir: dir_str,
+                                                    backup_scope: scope,
+                                                });
+                                            }
+                                        }
+                                    });
+                                }
                                 BubbleAction::PrintImage {
                                     url,
                                     fallback_url,
@@ -9514,10 +9546,12 @@ impl ZaloGuiApp {
                                 }
                                 BubbleAction::FetchDocPreview { url, file_name, msg_id } => {
                                     // Chặn gửi trùng khi user bấm liên tục.
+                                    self.doc_preview_auto_open =
+                                        Some((msg_id.clone(), file_name.clone()));
                                     if self.doc_preview_loading.insert(msg_id.clone()) {
                                         self.doc_preview_errors.remove(&msg_id);
                                         self.show_toast(format!(
-                                            "⏳ Đang trích nội dung \"{file_name}\"…"
+                                            "⏳ Đang mở xem trước \"{file_name}\"…"
                                         ));
                                         if let Some(tx) = WORKER_TX.get() {
                                             let _ = tx.send(WorkerCmd::FetchDocPreview {

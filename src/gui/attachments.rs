@@ -304,6 +304,11 @@ pub fn pick_attachments(mode: PickMode) -> Option<Vec<PathBuf>> {
     (!picked.is_empty()).then_some(picked)
 }
 
+/// Native OS folder picker for choosing a destination folder when saving files/media.
+pub fn pick_save_folder() -> Option<PathBuf> {
+    pick_native_folder()
+}
+
 /// Single-file native dialog for settings flows (history import). Blocking.
 pub fn pick_single_file() -> Option<PathBuf> {
     pick_native_files(false, false).into_iter().next()

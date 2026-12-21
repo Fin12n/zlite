@@ -5686,15 +5686,28 @@ fn render_doc_card(
         && previewable_ext(file_name);
 
     let trigger_open = |action: &mut Option<BubbleAction>| {
-        if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
-            if !url.to_ascii_lowercase().contains("/renewmedia") {
-                let _ = open_external_url(url);
-            } else {
-                *action = Some(BubbleAction::DownloadFile {
+        if preview.is_some() || preview_page.is_some() {
+            *action = Some(BubbleAction::OpenDocViewer {
+                msg_id: msg.id.clone(),
+                file_name: file_name.to_string(),
+            });
+            return;
+        }
+        if previewable_ext(file_name) {
+            if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
+                *action = Some(BubbleAction::FetchDocPreview {
                     url: url.to_string(),
                     file_name: file_name.to_string(),
+                    msg_id: msg.id.clone(),
                 });
+                return;
             }
+        }
+        if let Some(url) = attachment_download_target(msg) {
+            *action = Some(BubbleAction::DownloadFile {
+                url: url.to_string(),
+                file_name: file_name.to_string(),
+            });
         }
     };
 
@@ -7394,6 +7407,12 @@ pub(super) enum BubbleAction {
         url: String,
         file_name: String,
     },
+    /// Prompt the user to choose a destination folder and save the file or media there.
+    SaveAs {
+        url: String,
+        file_name: String,
+        is_media: bool,
+    },
     PrintImage {
         url: String,
         fallback_url: Option<String>,
@@ -8058,6 +8077,16 @@ pub(super) fn bubble_context_menu(
                                 });
                                 close_menu = true;
                             }
+                            if menu_item(ui, lucide::FOLDER_OPEN, "Lưu thành…", pal.text_primary)
+                                .clicked()
+                            {
+                                action = Some(BubbleAction::SaveAs {
+                                    url: photo_open_target(msg, thumb_url),
+                                    file_name: msg.link_title.clone().unwrap_or_default(),
+                                    is_media: true,
+                                });
+                                close_menu = true;
+                            }
                         }
                     }
 
@@ -8108,7 +8137,7 @@ pub(super) fn bubble_context_menu(
                                 {
                                     action = Some(BubbleAction::SaveMedia {
                                         url: url.to_string(),
-                                        file_name: resolved_name,
+                                        file_name: resolved_name.clone(),
                                     });
                                     close_menu = true;
                                 }
@@ -8117,7 +8146,17 @@ pub(super) fn bubble_context_menu(
                             {
                                 action = Some(BubbleAction::DownloadFile {
                                     url: url.to_string(),
+                                    file_name: resolved_name.clone(),
+                                });
+                                close_menu = true;
+                            }
+                            if menu_item(ui, lucide::FOLDER_OPEN, "Lưu thành…", pal.text_primary)
+                                .clicked()
+                            {
+                                action = Some(BubbleAction::SaveAs {
+                                    url: url.to_string(),
                                     file_name: resolved_name,
+                                    is_media,
                                 });
                                 close_menu = true;
                             }

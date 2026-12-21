@@ -3466,6 +3466,8 @@ pub struct ZaloGuiApp {
     doc_preview_errors: HashMap<String, String>,
     /// Popup xem đầy đủ text tài liệu (msg_id, file_name, text).
     doc_viewer: Option<(String, String, String)>,
+    /// Pending `(msg_id, file_name)` to open automatically in `doc_viewer` once `DocPreviewReady` arrives.
+    doc_preview_auto_open: Option<(String, String)>,
     user_online_map: HashMap<String, (bool, String)>,
     allow_quit: bool,
     #[cfg(windows)]
@@ -4028,6 +4030,7 @@ impl ZaloGuiApp {
             saving_media: HashSet::new(),
             doc_preview_errors: HashMap::new(),
             doc_viewer: None,
+            doc_preview_auto_open: None,
             user_online_map: HashMap::new(),
             allow_quit: false,
             #[cfg(windows)]
@@ -9886,10 +9889,26 @@ impl ZaloGuiApp {
                             thumb_bytes,
                         );
                     }
-                    self.doc_previews.insert(msg_id, &text);
+                    self.doc_previews.insert(msg_id.clone(), &text);
+                    if let Some((pending_id, pending_name)) = self.doc_preview_auto_open.as_ref() {
+                        if pending_id == &msg_id {
+                            let fname = pending_name.clone();
+                            self.doc_preview_auto_open = None;
+                            if !text.is_empty() || self.doc_preview_blobs.contains_key(&msg_id) {
+                                self.doc_viewer = Some((msg_id, fname, text));
+                            }
+                        }
+                    }
                 }
                 GuiEvent::DocPreviewFailed { msg_id, err } => {
                     self.doc_preview_loading.remove(&msg_id);
+                    if self
+                        .doc_preview_auto_open
+                        .as_ref()
+                        .is_some_and(|(pid, _)| pid == &msg_id)
+                    {
+                        self.doc_preview_auto_open = None;
+                    }
                     self.doc_preview_errors.insert(msg_id, err);
                 }
                 GuiEvent::GroupSummaryReady { message } => {

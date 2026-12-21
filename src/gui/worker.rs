@@ -9819,7 +9819,7 @@ async fn download_preview_bytes(
         .content_length()
         .is_some_and(|len| len > crate::doc_preview::MAX_PREVIEW_BYTES as u64)
     {
-        return Err("File quá lớn để xem trước (>10MB), hãy tải về.".to_string());
+        return Err("File quá lớn để xem trước (>64MB), hãy tải về.".to_string());
     }
     let cap = resp
         .content_length()
@@ -9832,7 +9832,7 @@ async fn download_preview_bytes(
         .map_err(|e| format!("Lỗi đọc dữ liệu tập tin: {e}"))?
     {
         if buf.len().saturating_add(chunk.len()) > crate::doc_preview::MAX_PREVIEW_BYTES {
-            return Err("File quá lớn để xem trước (>10MB), hãy tải về.".to_string());
+            return Err("File quá lớn để xem trước (>64MB), hãy tải về.".to_string());
         }
         buf.extend_from_slice(&chunk);
     }

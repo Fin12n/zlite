@@ -9480,16 +9480,25 @@ impl ZaloGuiApp {
                                 } => {
                                     let scope = backup_media_scope();
                                     std::thread::spawn(move || {
-                                        let Some(dir) = super::attachments::pick_save_folder()
+                                        let Some(dest_path) =
+                                            super::attachments::pick_save_file_path(&file_name)
                                         else {
                                             return;
                                         };
-                                        let dir_str = dir.to_string_lossy().into_owned();
+                                        let dir_str = dest_path
+                                            .parent()
+                                            .map(|p| p.to_string_lossy().into_owned())
+                                            .unwrap_or_default();
+                                        let chosen_name = dest_path
+                                            .file_name()
+                                            .map(|n| n.to_string_lossy().into_owned())
+                                            .filter(|s| !s.is_empty())
+                                            .unwrap_or(file_name);
                                         if let Some(tx) = WORKER_TX.get() {
                                             if is_media {
                                                 let _ = tx.send(WorkerCmd::SaveMedia {
                                                     url,
-                                                    file_name,
+                                                    file_name: chosen_name,
                                                     download_dir: dir_str,
                                                     cached_path: None,
                                                     backup_scope: scope,
@@ -9497,7 +9506,7 @@ impl ZaloGuiApp {
                                             } else {
                                                 let _ = tx.send(WorkerCmd::DownloadFile {
                                                     url,
-                                                    file_name,
+                                                    file_name: chosen_name,
                                                     download_dir: dir_str,
                                                     backup_scope: scope,
                                                 });

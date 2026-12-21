@@ -9,11 +9,11 @@ use std::io::{self, Cursor, Read, Write};
 pub const MAX_PREVIEW_CHARS: usize = 20_000;
 /// Max visual pages rendered per document preview in RAM.
 pub const MAX_PREVIEW_PAGES: usize = 8;
-/// Max download size for a preview fetch (10 MiB).
-pub const MAX_PREVIEW_BYTES: usize = 10 * 1024 * 1024;
+/// Max download size for a preview fetch (64 MiB).
+pub const MAX_PREVIEW_BYTES: usize = 64 * 1024 * 1024;
 const MAX_RENDERED_PAGE_PNG_BYTES: usize = 4 * 1024 * 1024;
-const MAX_PREVIEW_ZIP_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_PREVIEW_ZIP_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_PREVIEW_ZIP_ENTRY_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_PREVIEW_ZIP_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 const PREVIEW_TOO_LARGE: &str = "File quá lớn để xem trước";
 /// Max spreadsheet rows extracted per sheet.
 const MAX_SHEET_ROWS: usize = 100;

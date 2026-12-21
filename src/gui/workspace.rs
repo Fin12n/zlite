@@ -8526,7 +8526,7 @@ impl ZaloGuiApp {
                         .data(|d| d.get_temp::<bool>(Id::new("composer_textfx_bar_open")))
                         .unwrap_or(false)
                     {
-                        88.0
+                        44.0
                     } else {
                         0.0
                     };
@@ -10430,374 +10430,387 @@ impl ZaloGuiApp {
                             let textfx_bar_id = Id::new("composer_textfx_bar_open");
                             let mut textfx_bar_open: bool =
                                 ui.ctx().data(|d| d.get_temp(textfx_bar_id)).unwrap_or(false);
-                            let textfx_default_mode_id = Id::new("composer_textfx_default_mode");
-                            let mut textfx_default_mode: bool = ui
-                                .ctx()
-                                .data(|d| d.get_temp(textfx_default_mode_id))
-                                .unwrap_or(true);
+                            let toggle_rtf_hotkey = ui.input(|i| {
+                                (i.modifiers.command || i.modifiers.ctrl)
+                                    && i.modifiers.shift
+                                    && i.key_pressed(Key::X)
+                            });
+                            if toggle_rtf_hotkey {
+                                textfx_bar_open = !textfx_bar_open;
+                                ui.ctx()
+                                    .data_mut(|d| d.insert_temp(textfx_bar_id, textfx_bar_open));
+                            }
 
                             if textfx_bar_open {
                                 egui::Frame::NONE
                                     .fill(pal.bg_elevated)
-                                    .corner_radius(CornerRadius::same(10))
+                                    .corner_radius(CornerRadius::same(8))
                                     .stroke(Stroke::new(1.0_f32, pal.border))
-                                    .inner_margin(Margin::symmetric(10, 7))
+                                    .inner_margin(Margin::symmetric(8, 4))
                                     .show(ui, |ui| {
-                                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                                        egui::ScrollArea::horizontal()
-                                            .id_salt("composer_textfx_pills_scroll")
-                                            .scroll_bar_visibility(
-                                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
-                                            )
-                                            .show(ui, |ui| {
-                                                ui.horizontal(|ui| {
-                                                    ui.spacing_mut().item_spacing.x = 6.0;
-                                                    let pill_bg = if pal.is_dark {
-                                                        Color32::from_rgb(244, 246, 250)
-                                                    } else {
-                                                        Color32::WHITE
-                                                    };
-                                                    let pill_default_ink =
-                                                        Color32::from_rgb(24, 30, 44);
-                                                    let presets: [(
-                                                        &str,
-                                                        &str,
-                                                        &str,
-                                                        &str,
-                                                        Option<u64>,
-                                                        Color32,
-                                                        bool,
-                                                        bool,
-                                                    ); 7] = [
-                                                        (
-                                                            "Mặc định",
-                                                            "",
-                                                            "",
-                                                            "",
-                                                            None,
-                                                            pill_default_ink,
-                                                            false,
-                                                            false,
-                                                        ),
-                                                        (
-                                                            "Nổi bật",
-                                                            "",
-                                                            "db342e",
-                                                            "",
-                                                            None,
-                                                            Color32::from_rgb(219, 52, 46),
-                                                            false,
-                                                            true,
-                                                        ),
-                                                        (
-                                                            "Ấm áp",
-                                                            "large",
-                                                            "f27806",
-                                                            "",
-                                                            None,
-                                                            Color32::from_rgb(242, 120, 6),
-                                                            false,
-                                                            false,
-                                                        ),
-                                                        (
-                                                            "Nắng",
-                                                            "",
-                                                            "f7b503",
-                                                            "",
-                                                            None,
-                                                            Color32::from_rgb(214, 152, 0),
-                                                            true,
-                                                            false,
-                                                        ),
-                                                        (
-                                                            "Tươi mới",
-                                                            "",
-                                                            "15a85f",
-                                                            "",
-                                                            None,
-                                                            Color32::from_rgb(21, 168, 95),
-                                                            false,
-                                                            true,
-                                                        ),
-                                                        (
-                                                            "Siêu to",
-                                                            "giant",
-                                                            "",
-                                                            "",
-                                                            None,
-                                                            pill_default_ink,
-                                                            false,
-                                                            true,
-                                                        ),
-                                                        (
-                                                            "Chữ nhỏ",
-                                                            "small",
-                                                            "",
-                                                            "",
-                                                            None,
-                                                            Color32::from_rgb(80, 90, 108),
-                                                            false,
-                                                            false,
-                                                        ),
-                                                    ];
-                                                    for (
-                                                        flabel,
-                                                        fsize,
-                                                        fhex,
-                                                        ffont,
-                                                        ftypo,
-                                                        fink,
-                                                        fitalic,
-                                                        fbold,
-                                                    ) in presets
-                                                    {
-                                                        let sel = if flabel == "Mặc định" {
-                                                            textfx_default_mode
-                                                                && self.composer_text_effect.font.is_empty()
-                                                                && self.composer_text_effect.typo_id.is_none()
-                                                        } else {
-                                                            !textfx_default_mode
-                                                                && self.composer_text_effect.size == fsize
-                                                                && self.composer_text_effect.color == fhex
-                                                                && self.composer_text_effect.font == ffont
-                                                                && self.composer_text_effect.typo_id == ftypo
-                                                                && self.composer_text_effect.italic == fitalic
-                                                                && self.composer_text_effect.bold == fbold
-                                                                && !self.composer_text_effect.underline
-                                                                && !self.composer_text_effect.strike
-                                                        };
-                                                        let fam = match ffont {
-                                                            "young" => font_family_textfx_script(),
-                                                            "pixel" => font_family_textfx_mono(),
-                                                            _ if fbold => font_family_semibold(),
-                                                            _ => egui::FontFamily::Proportional,
-                                                        };
-                                                        let fpx = match fsize {
-                                                            "giant" => 15.0,
-                                                            "large" => 14.0,
-                                                            "small" => 11.5,
-                                                            _ => 13.0,
-                                                        };
-                                                        let mut job =
-                                                            egui::text::LayoutJob::default();
-                                                        job.append(
-                                                            flabel,
-                                                            0.0,
-                                                            egui::TextFormat {
-                                                                font_id: FontId::new(fpx, fam),
-                                                                color: fink,
-                                                                italics: fitalic,
-                                                                ..Default::default()
-                                                            },
-                                                        );
-                                                        let galley = ui.painter().layout_job(job);
-                                                        let pill_w =
-                                                            (galley.size().x + 22.0).max(66.0);
-                                                        let (pill_rect, pill_resp) = ui
-                                                            .allocate_exact_size(
-                                                                Vec2::new(pill_w, 30.0),
-                                                                Sense::click(),
-                                                            );
-                                                        ui.painter().rect_filled(
-                                                            pill_rect,
-                                                            CornerRadius::same(9),
-                                                            pill_bg,
-                                                        );
-                                                        ui.painter().rect_stroke(
-                                                            pill_rect,
-                                                            CornerRadius::same(9),
-                                                            Stroke::new(
-                                                                if sel { 2.0_f32 } else { 1.0_f32 },
-                                                                if sel {
-                                                                    pal.primary
-                                                                } else {
-                                                                    pal.border
-                                                                },
-                                                            ),
-                                                            egui::StrokeKind::Inside,
-                                                        );
-                                                        let text_pos = Pos2::new(
-                                                            pill_rect.center().x
-                                                                - galley.size().x * 0.5,
-                                                            pill_rect.center().y
-                                                                - galley.size().y * 0.5,
-                                                        );
-                                                        ui.painter().galley(
-                                                            text_pos,
-                                                            galley,
-                                                            fink,
-                                                        );
-                                                        if pill_resp
-                                                            .on_hover_cursor(
-                                                                CursorIcon::PointingHand,
-                                                            )
-                                                            .clicked()
-                                                        {
-                                                            textfx_default_mode =
-                                                                flabel == "Mặc định";
-                                                            ui.ctx().data_mut(|d| {
-                                                                d.insert_temp(
-                                                                    textfx_default_mode_id,
-                                                                    textfx_default_mode,
-                                                                )
-                                                            });
-                                                            self.composer_text_effect =
-                                                                crate::chat::TextEffect {
-                                                                    size: fsize.to_string(),
-                                                                    color: fhex.to_string(),
-                                                                    font: ffont.to_string(),
-                                                                    italic: fitalic,
-                                                                    bold: fbold,
-                                                                    underline: false,
-                                                                    strike: false,
-                                                                    typo_id: ftypo,
-                                                                    raw_property_ext: None,
-                                                                };
-                                                        }
-                                                    }
-                                                });
-                                            });
-
                                         ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 5.0;
-                                            for (code, label) in [
-                                                ("small", "Nhỏ"),
-                                                ("", "Thường"),
-                                                ("large", "Lớn"),
-                                                ("giant", "Siêu to"),
-                                            ] {
-                                                let sel = self.composer_text_effect.size == code;
-                                                let btn = egui::Button::new(
-                                                    RichText::new(label)
-                                                        .size(11.5)
-                                                        .color(if sel {
-                                                            pal.primary_hover
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+
+                                            let draw_rtf_btn = |ui: &mut egui::Ui,
+                                                                label: RichText,
+                                                                active: bool,
+                                                                tip: &str|
+                                             -> egui::Response {
+                                                let btn = egui::Button::new(label)
+                                                    .fill(if active {
+                                                        pal.soft_tint(pal.primary)
+                                                    } else {
+                                                        Color32::TRANSPARENT
+                                                    })
+                                                    .stroke(Stroke::new(
+                                                        1.0_f32,
+                                                        if active {
+                                                            pal.soft_stroke(pal.primary)
                                                         } else {
-                                                            pal.text_secondary
-                                                        }),
-                                                )
-                                                .fill(if sel {
-                                                    pal.soft_tint(pal.primary)
-                                                } else {
-                                                    Color32::TRANSPARENT
-                                                })
-                                                .stroke(Stroke::new(
-                                                    1.0_f32,
-                                                    if sel { pal.primary } else { pal.border },
-                                                ))
-                                                .corner_radius(CornerRadius::same(6))
-                                                .min_size(Vec2::new(0.0, 22.0));
-                                                if ui
-                                                    .add(btn)
+                                                            Color32::TRANSPARENT
+                                                        },
+                                                    ))
+                                                    .corner_radius(CornerRadius::same(6))
+                                                    .min_size(Vec2::new(28.0, 26.0));
+                                                ui.add(btn)
                                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                                    .clicked()
-                                                {
-                                                    self.composer_text_effect.size =
-                                                        code.to_string();
-                                                }
-                                            }
+                                                    .on_hover_text(tip)
+                                            };
 
-                                            if textfx_default_mode
-                                                && self.composer_text_effect.font.is_empty()
-                                                && self.composer_text_effect.typo_id.is_none()
-                                            {
-                                                ui.add_space(4.0);
-                                                for (hex, name, swatch) in [
-                                                    ("", "Mặc định", pal.text_primary),
-                                                    (
-                                                        "db342e",
-                                                        "Đỏ",
-                                                        Color32::from_rgb(0xdb, 0x34, 0x2e),
-                                                    ),
-                                                    (
-                                                        "f27806",
-                                                        "Cam",
-                                                        Color32::from_rgb(0xf2, 0x78, 0x06),
-                                                    ),
-                                                    (
-                                                        "f7b503",
-                                                        "Vàng",
-                                                        Color32::from_rgb(0xf7, 0xb5, 0x03),
-                                                    ),
-                                                    (
-                                                        "15a85f",
-                                                        "Xanh lá",
-                                                        Color32::from_rgb(0x15, 0xa8, 0x5f),
-                                                    ),
-                                                ] {
-                                                    let sel =
-                                                        self.composer_text_effect.color == hex;
-                                                    let (sr, sresp) = ui.allocate_exact_size(
-                                                        Vec2::splat(18.0),
-                                                        Sense::click(),
-                                                    );
-                                                    ui.painter().circle_filled(
-                                                        sr.center(),
-                                                        6.5,
-                                                        swatch,
-                                                    );
-                                                    if sel {
-                                                        ui.painter().circle_stroke(
-                                                            sr.center(),
-                                                            8.5,
-                                                            Stroke::new(1.6_f32, pal.primary),
-                                                        );
-                                                    }
-                                                    if sresp
-                                                        .on_hover_cursor(CursorIcon::PointingHand)
-                                                        .on_hover_text(name)
-                                                        .clicked()
-                                                    {
-                                                        self.composer_text_effect.color =
-                                                            hex.to_string();
-                                                    }
-                                                }
-                                            }
-
-                                            ui.add_space(4.0);
                                             let b_sel = self.composer_text_effect.bold;
-                                            if ui
-                                                .selectable_label(
-                                                    b_sel,
-                                                    RichText::new("B").strong().size(12.0),
-                                                )
-                                                .on_hover_text("In đậm")
-                                                .clicked()
+                                            if draw_rtf_btn(
+                                                ui,
+                                                RichText::new("B").strong().size(13.0).color(
+                                                    if b_sel {
+                                                        pal.primary_hover
+                                                    } else {
+                                                        pal.text_primary
+                                                    },
+                                                ),
+                                                b_sel,
+                                                "In đậm",
+                                            )
+                                            .clicked()
                                             {
                                                 self.composer_text_effect.bold = !b_sel;
                                             }
+
                                             let i_sel = self.composer_text_effect.italic;
-                                            if ui
-                                                .selectable_label(
-                                                    i_sel,
-                                                    RichText::new("I").italics().size(12.0),
-                                                )
-                                                .on_hover_text("In nghiêng")
-                                                .clicked()
+                                            if draw_rtf_btn(
+                                                ui,
+                                                RichText::new("I").italics().size(13.0).color(
+                                                    if i_sel {
+                                                        pal.primary_hover
+                                                    } else {
+                                                        pal.text_primary
+                                                    },
+                                                ),
+                                                i_sel,
+                                                "In nghiêng",
+                                            )
+                                            .clicked()
                                             {
                                                 self.composer_text_effect.italic = !i_sel;
                                             }
+
                                             let u_sel = self.composer_text_effect.underline;
-                                            if ui
-                                                .selectable_label(
-                                                    u_sel,
-                                                    RichText::new("U").underline().size(12.0),
-                                                )
-                                                .on_hover_text("Gạch chân")
-                                                .clicked()
+                                            if draw_rtf_btn(
+                                                ui,
+                                                RichText::new("U").underline().size(13.0).color(
+                                                    if u_sel {
+                                                        pal.primary_hover
+                                                    } else {
+                                                        pal.text_primary
+                                                    },
+                                                ),
+                                                u_sel,
+                                                "Gạch chân",
+                                            )
+                                            .clicked()
                                             {
                                                 self.composer_text_effect.underline = !u_sel;
                                             }
+
                                             let s_sel = self.composer_text_effect.strike;
-                                            if ui
-                                                .selectable_label(
-                                                    s_sel,
-                                                    RichText::new("S").strikethrough().size(12.0),
-                                                )
-                                                .on_hover_text("Gạch ngang")
-                                                .clicked()
+                                            if draw_rtf_btn(
+                                                ui,
+                                                RichText::new("S")
+                                                    .strikethrough()
+                                                    .size(13.0)
+                                                    .color(if s_sel {
+                                                        pal.primary_hover
+                                                    } else {
+                                                        pal.text_primary
+                                                    }),
+                                                s_sel,
+                                                "Gạch ngang chữ",
+                                            )
+                                            .clicked()
                                             {
                                                 self.composer_text_effect.strike = !s_sel;
+                                            }
+
+                                            let sz_active = !self.composer_text_effect.size.is_empty();
+                                            let sz_resp = draw_rtf_btn(
+                                                ui,
+                                                RichText::new("tT").size(12.5).color(if sz_active {
+                                                    pal.primary_hover
+                                                } else {
+                                                    pal.text_primary
+                                                }),
+                                                sz_active,
+                                                "Cỡ chữ",
+                                            );
+                                            egui::Popup::from_toggle_button_response(&sz_resp)
+                                                .id(Id::new("rtf_fontsize_popup"))
+                                                .close_behavior(
+                                                    egui::PopupCloseBehavior::CloseOnClickOutside,
+                                                )
+                                                .show(|ui| {
+                                                    ui.set_min_width(120.0);
+                                                    for (code, label, px) in [
+                                                        ("small", "Nhỏ", 12.0),
+                                                        ("", "Thường", 13.5),
+                                                        ("large", "Lớn", 15.5),
+                                                        ("giant", "Rất lớn", 18.0),
+                                                    ] {
+                                                        let sel =
+                                                            self.composer_text_effect.size == code;
+                                                        if ui
+                                                            .selectable_label(
+                                                                sel,
+                                                                RichText::new(label).size(px),
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            self.composer_text_effect.size =
+                                                                code.to_string();
+                                                            ui.close();
+                                                        }
+                                                    }
+                                                });
+
+                                            let active_color_swatch =
+                                                if !self.composer_text_effect.color.is_empty() {
+                                                    parse_hex_color(
+                                                        &self.composer_text_effect.color,
+                                                    )
+                                                    .unwrap_or(pal.text_primary)
+                                                } else {
+                                                    pal.text_primary
+                                                };
+                                            let (col_rect, col_resp) = ui.allocate_exact_size(
+                                                Vec2::new(28.0, 26.0),
+                                                Sense::click(),
+                                            );
+                                            if col_resp.hovered()
+                                                || !self.composer_text_effect.color.is_empty()
+                                            {
+                                                ui.painter().rect_filled(
+                                                    col_rect,
+                                                    CornerRadius::same(6),
+                                                    if !self.composer_text_effect.color.is_empty() {
+                                                        pal.soft_tint(pal.primary)
+                                                    } else {
+                                                        pal.bg_hover
+                                                    },
+                                                );
+                                            }
+                                            ui.painter().text(
+                                                Pos2::new(
+                                                    col_rect.center().x,
+                                                    col_rect.center().y - 2.0,
+                                                ),
+                                                egui::Align2::CENTER_CENTER,
+                                                "A",
+                                                FontId::proportional(13.0),
+                                                pal.text_primary,
+                                            );
+                                            ui.painter().rect_filled(
+                                                egui::Rect::from_center_size(
+                                                    Pos2::new(
+                                                        col_rect.center().x,
+                                                        col_rect.bottom() - 4.0,
+                                                    ),
+                                                    Vec2::new(14.0, 2.5),
+                                                ),
+                                                CornerRadius::same(1),
+                                                active_color_swatch,
+                                            );
+                                            let col_resp = col_resp
+                                                .on_hover_cursor(CursorIcon::PointingHand)
+                                                .on_hover_text("Đổi màu chữ");
+                                            egui::Popup::from_toggle_button_response(&col_resp)
+                                                .id(Id::new("rtf_color_popup"))
+                                                .close_behavior(
+                                                    egui::PopupCloseBehavior::CloseOnClickOutside,
+                                                )
+                                                .show(|ui| {
+                                                    ui.horizontal(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                                        for (hex, name, swatch) in [
+                                                            ("", "Mặc định", pal.text_primary),
+                                                            (
+                                                                "db342e",
+                                                                "Đỏ",
+                                                                Color32::from_rgb(0xdb, 0x34, 0x2e),
+                                                            ),
+                                                            (
+                                                                "f27806",
+                                                                "Cam",
+                                                                Color32::from_rgb(0xf2, 0x78, 0x06),
+                                                            ),
+                                                            (
+                                                                "f7b503",
+                                                                "Vàng",
+                                                                Color32::from_rgb(0xf7, 0xb5, 0x03),
+                                                            ),
+                                                            (
+                                                                "15a85f",
+                                                                "Xanh lá",
+                                                                Color32::from_rgb(0x15, 0xa8, 0x5f),
+                                                            ),
+                                                        ] {
+                                                            let sel =
+                                                                self.composer_text_effect.color
+                                                                    == hex;
+                                                            let (sr, sresp) = ui
+                                                                .allocate_exact_size(
+                                                                    Vec2::splat(22.0),
+                                                                    Sense::click(),
+                                                                );
+                                                            ui.painter().circle_filled(
+                                                                sr.center(),
+                                                                8.0,
+                                                                swatch,
+                                                            );
+                                                            if sel {
+                                                                ui.painter().circle_stroke(
+                                                                    sr.center(),
+                                                                    10.0,
+                                                                    Stroke::new(
+                                                                        1.8_f32,
+                                                                        pal.primary,
+                                                                    ),
+                                                                );
+                                                            }
+                                                            if sresp
+                                                                .on_hover_cursor(
+                                                                    CursorIcon::PointingHand,
+                                                                )
+                                                                .on_hover_text(name)
+                                                                .clicked()
+                                                            {
+                                                                self.composer_text_effect.color =
+                                                                    hex.to_string();
+                                                                ui.close();
+                                                            }
+                                                        }
+                                                    });
+                                                });
+
+                                            if draw_rtf_btn(
+                                                ui,
+                                                RichText::new("Tx")
+                                                    .size(12.0)
+                                                    .color(pal.text_secondary),
+                                                false,
+                                                "Bỏ tất cả định dạng",
+                                            )
+                                            .clicked()
+                                            {
+                                                self.composer_text_effect =
+                                                    crate::chat::TextEffect::default();
+                                            }
+
+                                            let (sep_r, _) = ui.allocate_exact_size(
+                                                Vec2::new(1.0, 18.0),
+                                                Sense::hover(),
+                                            );
+                                            ui.painter().rect_filled(
+                                                sep_r,
+                                                CornerRadius::ZERO,
+                                                pal.border,
+                                            );
+
+                                            if draw_rtf_btn(
+                                                ui,
+                                                RichText::new("•≡")
+                                                    .size(12.5)
+                                                    .color(pal.text_primary),
+                                                false,
+                                                "Gạch đầu dòng",
+                                            )
+                                            .clicked()
+                                            {
+                                                if self.input_message.is_empty()
+                                                    || self.input_message.ends_with('\n')
+                                                {
+                                                    self.input_message.push_str("- ");
+                                                } else {
+                                                    self.input_message.push_str("\n- ");
+                                                }
+                                            }
+
+                                            if draw_rtf_btn(
+                                                ui,
+                                                RichText::new("1.")
+                                                    .size(12.0)
+                                                    .color(pal.text_primary),
+                                                false,
+                                                "Đánh số",
+                                            )
+                                            .clicked()
+                                            {
+                                                if self.input_message.is_empty()
+                                                    || self.input_message.ends_with('\n')
+                                                {
+                                                    self.input_message.push_str("1. ");
+                                                } else {
+                                                    self.input_message.push_str("\n1. ");
+                                                }
+                                            }
+
+                                            if draw_rtf_btn(
+                                                ui,
+                                                RichText::new("→")
+                                                    .size(13.0)
+                                                    .color(pal.text_primary),
+                                                false,
+                                                "Thụt lề",
+                                            )
+                                            .clicked()
+                                            {
+                                                if let Some(pos) = self.input_message.rfind('\n') {
+                                                    self.input_message.insert_str(pos + 1, "  ");
+                                                } else {
+                                                    self.input_message.insert_str(0, "  ");
+                                                }
+                                            }
+
+                                            if draw_rtf_btn(
+                                                ui,
+                                                RichText::new("←")
+                                                    .size(13.0)
+                                                    .color(pal.text_primary),
+                                                false,
+                                                "Bỏ thụt lề",
+                                            )
+                                            .clicked()
+                                            {
+                                                let line_start = self
+                                                    .input_message
+                                                    .rfind('\n')
+                                                    .map(|p| p + 1)
+                                                    .unwrap_or(0);
+                                                if self.input_message[line_start..]
+                                                    .starts_with("  ")
+                                                {
+                                                    self.input_message.replace_range(
+                                                        line_start..line_start + 2,
+                                                        "",
+                                                    );
+                                                }
                                             }
 
                                             ui.with_layout(
@@ -10823,7 +10836,9 @@ impl ZaloGuiApp {
                                                     );
                                                     if xresp
                                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                                        .on_hover_text("Đóng thanh kiểu chữ")
+                                                        .on_hover_text(
+                                                            "Đóng thanh định dạng (Ctrl + Shift + X)",
+                                                        )
                                                         .clicked()
                                                     {
                                                         textfx_bar_open = false;
@@ -11028,7 +11043,7 @@ impl ZaloGuiApp {
                                 );
                                 if aa_resp
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Thanh kiểu chữ & cỡ chữ (Aa)")
+                                    .on_hover_text("Định dạng tin nhắn (Ctrl + Shift + X)")
                                     .clicked()
                                 {
                                     textfx_bar_open = !textfx_bar_open;

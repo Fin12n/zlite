@@ -9818,7 +9818,7 @@ fn extract_link_info(
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
                 .map(str::to_string);
-            let desc = o
+            let mut desc = o
                 .get("description")
                 .or_else(|| o.get("caption"))
                 .and_then(Value::as_str)
@@ -9880,6 +9880,20 @@ fn extract_link_info(
                     || p_json.get("checksum").is_some()
                 {
                     has_file_params = true;
+                }
+                if desc.is_none() && !is_voice && !is_video {
+                    let fsz = p_json
+                        .get("fileSize")
+                        .or_else(|| p_json.get("fSize"))
+                        .or_else(|| o.get("fileSize"))
+                        .and_then(|v| {
+                            v.as_u64()
+                                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+                        })
+                        .filter(|&sz| sz > 0);
+                    if let Some(sz) = fsz {
+                        desc = Some(format_file_size(sz));
+                    }
                 }
                 src = p_json
                     .get("src")

@@ -5638,138 +5638,247 @@ fn render_doc_card(
 ) -> Option<BubbleAction> {
     let (icon, kind_label) = attachment_kind_label(kind);
     let mut action = None;
-
-    // 1. Header: 40x40 Icon Badge on left + File Name & Metadata on right
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
-        let icon_col = match kind {
-            AttachmentKind::Pdf => Color32::from_rgb(235, 87, 87),
-            AttachmentKind::Word => Color32::from_rgb(45, 120, 240),
-            AttachmentKind::Excel => Color32::from_rgb(39, 174, 96),
-            AttachmentKind::PowerPoint => Color32::from_rgb(242, 153, 74),
-            AttachmentKind::Archive => Color32::from_rgb(242, 201, 76),
-            _ => pal.primary,
-        };
-        let (badge_rect, _) = ui.allocate_exact_size(Vec2::new(40.0, 40.0), Sense::hover());
-        ui.painter()
-            .rect_filled(badge_rect, CornerRadius::same(8), pal.soft_tint(icon_col));
-        ui.painter().rect_stroke(
-            badge_rect,
-            CornerRadius::same(8),
-            Stroke::new(1.0_f32, pal.soft_stroke(icon_col)),
-            egui::StrokeKind::Middle,
-        );
-        draw_lucide_icon(ui.painter(), badge_rect.center(), icon, 20.0, icon_col);
-
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
-            let display_name = truncate_chars(file_name, 50);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(display_name)
-                        .size(13.5)
-                        .color(text_col)
-                        .strong(),
-                )
-                .wrap(),
-            )
-            .on_hover_text(file_name);
-
-            let ext = crate::chat::attachment_file_extension(file_name).to_ascii_uppercase();
-            let meta = if ext.is_empty() || kind_label.to_ascii_uppercase().contains(&ext) {
-                kind_label.to_string()
-            } else if kind_label.eq_ignore_ascii_case("Bài thuyết trình") {
-                format!("{kind_label} {ext}")
-            } else {
-                format!("{kind_label} · {ext}")
-            };
-            ui.label(
-                RichText::new(meta)
-                    .size(11.5)
-                    .color(text_col.linear_multiply(0.7)),
-            );
-        });
-    });
-
-    ui.add_space(8.0);
-
-    // 2. Action buttons: harmonious dimensions, matching rounding and styling
     let secondary_btn_fill = pal.bg_elevated;
     let secondary_btn_stroke = Stroke::new(1.0_f32, pal.border);
+
+    let (badge_fill, flap_fill, badge_tag) = match kind {
+        AttachmentKind::Pdf => (
+            Color32::from_rgb(224, 67, 67),
+            Color32::from_rgb(245, 130, 130),
+            "PDF",
+        ),
+        AttachmentKind::Word => (
+            Color32::from_rgb(43, 121, 247),
+            Color32::from_rgb(122, 174, 255),
+            "W",
+        ),
+        AttachmentKind::Excel => (
+            Color32::from_rgb(33, 163, 102),
+            Color32::from_rgb(104, 206, 155),
+            "X",
+        ),
+        AttachmentKind::PowerPoint => (
+            Color32::from_rgb(229, 91, 52),
+            Color32::from_rgb(248, 152, 120),
+            "P",
+        ),
+        AttachmentKind::Archive => (
+            Color32::from_rgb(217, 155, 38),
+            Color32::from_rgb(242, 202, 118),
+            "Z",
+        ),
+        AttachmentKind::Text => (
+            Color32::from_rgb(100, 116, 139),
+            Color32::from_rgb(156, 172, 194),
+            "T",
+        ),
+        _ => (
+            Color32::from_rgb(79, 107, 240),
+            Color32::from_rgb(144, 164, 250),
+            "",
+        ),
+    };
 
     let can_fetch_preview = preview.is_none()
         && preview_page.is_none()
         && !preview_loading
         && preview_error.is_none()
         && previewable_ext(file_name);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-        let open_resp = ui
-            .add(
-                egui::Button::new(
-                    RichText::new("Mở")
-                        .size(12.0)
-                        .color(pal.primary_hover)
-                        .strong(),
-                )
-                .fill(pal.soft_tint(pal.primary))
-                .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
-                .corner_radius(CornerRadius::same(8))
-                .min_size(Vec2::new(50.0, 28.0)),
-            )
+
+    let trigger_open = |action: &mut Option<BubbleAction>| {
+        if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
+            if !url.to_ascii_lowercase().contains("/renewmedia") {
+                let _ = open_external_url(url);
+            } else {
+                *action = Some(BubbleAction::DownloadFile {
+                    url: url.to_string(),
+                    file_name: file_name.to_string(),
+                });
+            }
+        }
+    };
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(12.0, 0.0);
+
+        let (badge_rect, badge_resp) =
+            ui.allocate_exact_size(Vec2::new(40.0, 44.0), Sense::click());
+        let p = ui.painter();
+        let fold = 11.0_f32;
+        let r = 5.0_f32;
+        let bl = badge_rect.left();
+        let bt = badge_rect.top();
+        let br = badge_rect.right();
+        let bb = badge_rect.bottom();
+        let body_pts = vec![
+            Pos2::new(bl + r, bt),
+            Pos2::new(br - fold, bt),
+            Pos2::new(br, bt + fold),
+            Pos2::new(br, bb - r),
+            Pos2::new(br - r, bb),
+            Pos2::new(bl + r, bb),
+            Pos2::new(bl, bb - r),
+            Pos2::new(bl, bt + r),
+        ];
+        p.add(egui::Shape::convex_polygon(body_pts, badge_fill, Stroke::NONE));
+        let flap_pts = vec![
+            Pos2::new(br - fold, bt),
+            Pos2::new(br, bt + fold),
+            Pos2::new(br - fold, bt + fold),
+        ];
+        p.add(egui::Shape::convex_polygon(flap_pts, flap_fill, Stroke::NONE));
+        let tag_center = Pos2::new(badge_rect.center().x, badge_rect.center().y + 3.0);
+        if badge_tag.is_empty() {
+            draw_lucide_icon(p, tag_center, icon, 18.0, Color32::WHITE);
+        } else {
+            let tag_sz = if badge_tag.len() > 2 { 10.5 } else { 18.0 };
+            p.text(
+                tag_center,
+                egui::Align2::CENTER_CENTER,
+                badge_tag,
+                FontId::new(tag_sz, font_family_semibold()),
+                Color32::WHITE,
+            );
+        }
+        if badge_resp
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Mở bằng ứng dụng mặc định / trình duyệt");
-        if open_resp.clicked() {
-            if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
-                if !url.to_ascii_lowercase().contains("/renewmedia") {
-                    let _ = open_external_url(url);
+            .on_hover_text("Mở tập tin")
+            .clicked()
+        {
+            trigger_open(&mut action);
+        }
+
+        let dl_reserve = 38.0_f32;
+        let text_max_w = (ui.available_width() - dl_reserve).max(120.0);
+        ui.allocate_ui_with_layout(
+            Vec2::new(text_max_w, 44.0),
+            Layout::top_down(Align::Min),
+            |ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(0.0, 4.0);
+                let display_name = truncate_chars(file_name, 52);
+                let name_resp = ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new(display_name)
+                                .font(FontId::new(13.5, font_family_semibold()))
+                                .color(text_col),
+                        )
+                        .wrap()
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(format!("{file_name}\nNhấn để mở tập tin"));
+                if name_resp.clicked() {
+                    trigger_open(&mut action);
+                }
+
+                let ext = crate::chat::attachment_file_extension(file_name).to_ascii_uppercase();
+                let size_str = msg
+                    .link_desc
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| {
+                        !s.is_empty()
+                            && (s.ends_with(" B")
+                                || s.ends_with(" KB")
+                                || s.ends_with(" MB")
+                                || s.ends_with(" GB"))
+                    });
+                let meta = if let Some(sz) = size_str {
+                    if ext.is_empty() {
+                        sz.to_string()
+                    } else {
+                        format!("{sz} · {ext}")
+                    }
+                } else if ext.is_empty() || kind_label.to_ascii_uppercase().contains(&ext) {
+                    kind_label.to_string()
+                } else if kind_label.eq_ignore_ascii_case("Bài thuyết trình") {
+                    format!("{kind_label} {ext}")
                 } else {
+                    format!("{kind_label} · {ext}")
+                };
+
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
+                    ui.label(
+                        RichText::new(meta)
+                            .size(12.0)
+                            .color(text_col.linear_multiply(0.68)),
+                    );
+                    if can_fetch_preview {
+                        let prev_resp = ui
+                            .add(
+                                egui::Label::new(
+                                    RichText::new("Xem trước")
+                                        .size(12.0)
+                                        .color(pal.primary_hover),
+                                )
+                                .sense(Sense::click()),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text("Xem trước trang tài liệu ngay trong app");
+                        if prev_resp.clicked() {
+                            if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
+                                action = Some(BubbleAction::FetchDocPreview {
+                                    url: url.to_string(),
+                                    file_name: file_name.to_string(),
+                                    msg_id: msg.id.clone(),
+                                });
+                            }
+                        }
+                    }
+                });
+            },
+        );
+
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let (dl_rect, dl_resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+            ui.painter().rect_filled(
+                dl_rect,
+                CornerRadius::same(6),
+                if dl_resp.hovered() {
+                    pal.bg_hover
+                } else {
+                    Color32::TRANSPARENT
+                },
+            );
+            ui.painter().rect_stroke(
+                dl_rect,
+                CornerRadius::same(6),
+                Stroke::new(
+                    1.0_f32,
+                    if dl_resp.hovered() {
+                        pal.text_muted
+                    } else {
+                        pal.border
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+            draw_lucide_icon(
+                ui.painter(),
+                dl_rect.center(),
+                lucide::DOWNLOAD,
+                15.0,
+                if dl_resp.hovered() {
+                    pal.text_primary
+                } else {
+                    pal.text_secondary
+                },
+            );
+            if dl_resp
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Lưu về máy")
+                .clicked()
+            {
+                if let Some(url) = attachment_download_target(msg) {
                     action = Some(BubbleAction::DownloadFile {
                         url: url.to_string(),
                         file_name: file_name.to_string(),
                     });
                 }
             }
-        }
-        let save_resp = ui
-            .add(
-                egui::Button::new(RichText::new("Lưu về máy").size(12.0).color(pal.text_primary))
-                    .fill(secondary_btn_fill)
-                    .stroke(secondary_btn_stroke)
-                    .corner_radius(CornerRadius::same(8))
-                    .min_size(Vec2::new(86.0, 28.0)),
-            )
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Tải và lưu tập tin về máy tính");
-        if save_resp.clicked() {
-            if let Some(url) = attachment_download_target(msg) {
-                action = Some(BubbleAction::DownloadFile {
-                    url: url.to_string(),
-                    file_name: file_name.to_string(),
-                });
-            }
-        }
-        if can_fetch_preview {
-            let prev_resp = ui
-                .add(
-                    egui::Button::new(RichText::new("Xem trước").size(12.0).color(pal.text_primary))
-                        .fill(secondary_btn_fill)
-                        .stroke(secondary_btn_stroke)
-                        .corner_radius(CornerRadius::same(8))
-                        .min_size(Vec2::new(86.0, 28.0)),
-                )
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Xem trước trang tài liệu ngay trong app");
-            if prev_resp.clicked() {
-                if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
-                    action = Some(BubbleAction::FetchDocPreview {
-                        url: url.to_string(),
-                        file_name: file_name.to_string(),
-                        msg_id: msg.id.clone(),
-                    });
-                }
-            }
-        }
+        });
     });
 
     if let Some((page_tex, total_pages)) = preview_page {
@@ -7754,7 +7863,9 @@ pub(super) fn bubble_context_menu(
                         close_menu = true;
                     }
 
+                    let is_file_or_media_card = is_zalo_file_or_video_message(msg);
                     if !vanished
+                        && !is_file_or_media_card
                         && menu_item(ui, lucide::COPY, "Copy tin nhắn", pal.text_primary)
                             .clicked()
                     {
@@ -7815,7 +7926,7 @@ pub(super) fn bubble_context_menu(
                     // dịch"; đang pending → disable; còn lại chọn nguồn
                     // ("Tự động" = heuristic; Latin ngoài en nên chọn tay vì
                     // MyMemory autodetect không đáng tin).
-                    if !vanished && !msg.text.trim().is_empty() {
+                    if !vanished && !is_file_or_media_card && !msg.text.trim().is_empty() {
                         if msg.translation.is_some() {
                             if menu_item(ui, lucide::GLOBE, "Ẩn bản dịch", pal.text_primary)
                                 .clicked()
@@ -7958,11 +8069,6 @@ pub(super) fn bubble_context_menu(
                                 msg.text.trim(),
                                 msg.link_url.as_deref().unwrap_or_default(),
                             );
-                            let label = if resolved_name.chars().count() > 18 {
-                                format!("Lưu \"{}…\"", truncate_chars(&resolved_name, 16))
-                            } else {
-                                format!("Lưu \"{resolved_name}\"")
-                            };
                             if let Some(remote_url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
                                 if matches!(
                                     classify_attachment(msg),
@@ -8006,7 +8112,7 @@ pub(super) fn bubble_context_menu(
                                     });
                                     close_menu = true;
                                 }
-                            } else if menu_item(ui, lucide::PAPERCLIP, &label, pal.text_primary)
+                            } else if menu_item(ui, lucide::DOWNLOAD, "Lưu về máy", pal.text_primary)
                                 .clicked()
                             {
                                 action = Some(BubbleAction::DownloadFile {

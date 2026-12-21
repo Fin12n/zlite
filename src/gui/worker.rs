@@ -2993,9 +2993,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .map(|l| l.uin.as_str())
                                     .unwrap_or_default()
                                     .to_string();
-                                let refused = ws_refused.as_ref().is_some_and(|r| {
-                                    r.holds(&cur_uin, &cur_sek, tokio::time::Instant::now())
-                                });
+                                let refused = ws_refused
+                                    .as_ref()
+                                    .is_some_and(|r| r.holds_now(&cur_uin, &cur_sek));
                                 if !cur_sek.is_empty()
                                     && !refused
                                     && (ws_rx.is_none() || ws_sek != cur_sek || ws_uin != cur_uin)
@@ -3241,11 +3241,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 )
                                             });
                                             if rejected {
-                                                let next = crate::socket::RefusedCredentials::after_refusal(
+                                                let next = crate::socket::RefusedCredentials::after_refusal_now(
                                                     ws_refused.as_ref(),
                                                     &ws_uin,
                                                     &ws_sek,
-                                                    tokio::time::Instant::now(),
                                                 );
                                                 crate::logger::log_sync(&format!(
                                                     "WS session refused by the server (strike {}), waiting {}s before reconnecting",

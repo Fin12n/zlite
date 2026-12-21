@@ -10430,6 +10430,11 @@ impl ZaloGuiApp {
                             let textfx_bar_id = Id::new("composer_textfx_bar_open");
                             let mut textfx_bar_open: bool =
                                 ui.ctx().data(|d| d.get_temp(textfx_bar_id)).unwrap_or(false);
+                            let textfx_default_mode_id = Id::new("composer_textfx_default_mode");
+                            let mut textfx_default_mode: bool = ui
+                                .ctx()
+                                .data(|d| d.get_temp(textfx_default_mode_id))
+                                .unwrap_or(true);
 
                             if textfx_bar_open {
                                 egui::Frame::NONE
@@ -10566,20 +10571,21 @@ impl ZaloGuiApp {
                                                         fbold,
                                                     ) in presets
                                                     {
-                                                        let sel = self.composer_text_effect.size
-                                                            == fsize
-                                                            && self.composer_text_effect.color
-                                                                == fhex
-                                                            && self.composer_text_effect.font
-                                                                == ffont
-                                                            && self.composer_text_effect.typo_id
-                                                                == ftypo
-                                                            && self.composer_text_effect.italic
-                                                                == fitalic
-                                                            && self.composer_text_effect.bold
-                                                                == fbold
-                                                            && !self.composer_text_effect.underline
-                                                            && !self.composer_text_effect.strike;
+                                                        let sel = if flabel == "Mặc định" {
+                                                            textfx_default_mode
+                                                                && self.composer_text_effect.font.is_empty()
+                                                                && self.composer_text_effect.typo_id.is_none()
+                                                        } else {
+                                                            !textfx_default_mode
+                                                                && self.composer_text_effect.size == fsize
+                                                                && self.composer_text_effect.color == fhex
+                                                                && self.composer_text_effect.font == ffont
+                                                                && self.composer_text_effect.typo_id == ftypo
+                                                                && self.composer_text_effect.italic == fitalic
+                                                                && self.composer_text_effect.bold == fbold
+                                                                && !self.composer_text_effect.underline
+                                                                && !self.composer_text_effect.strike
+                                                        };
                                                         let fam = match ffont {
                                                             "young" => font_family_textfx_script(),
                                                             "pixel" => font_family_textfx_mono(),
@@ -10647,6 +10653,14 @@ impl ZaloGuiApp {
                                                             )
                                                             .clicked()
                                                         {
+                                                            textfx_default_mode =
+                                                                flabel == "Mặc định";
+                                                            ui.ctx().data_mut(|d| {
+                                                                d.insert_temp(
+                                                                    textfx_default_mode_id,
+                                                                    textfx_default_mode,
+                                                                )
+                                                            });
                                                             self.composer_text_effect =
                                                                 crate::chat::TextEffect {
                                                                     size: fsize.to_string(),
@@ -10703,50 +10717,60 @@ impl ZaloGuiApp {
                                                 }
                                             }
 
-                                            ui.add_space(4.0);
-                                            for (hex, name, swatch) in [
-                                                ("", "Mặc định", pal.text_primary),
-                                                (
-                                                    "db342e",
-                                                    "Đỏ",
-                                                    Color32::from_rgb(0xdb, 0x34, 0x2e),
-                                                ),
-                                                (
-                                                    "f27806",
-                                                    "Cam",
-                                                    Color32::from_rgb(0xf2, 0x78, 0x06),
-                                                ),
-                                                (
-                                                    "f7b503",
-                                                    "Vàng",
-                                                    Color32::from_rgb(0xf7, 0xb5, 0x03),
-                                                ),
-                                                (
-                                                    "15a85f",
-                                                    "Xanh lá",
-                                                    Color32::from_rgb(0x15, 0xa8, 0x5f),
-                                                ),
-                                            ] {
-                                                let sel = self.composer_text_effect.color == hex;
-                                                let (sr, sresp) = ui.allocate_exact_size(
-                                                    Vec2::splat(18.0),
-                                                    Sense::click(),
-                                                );
-                                                ui.painter().circle_filled(sr.center(), 6.5, swatch);
-                                                if sel {
-                                                    ui.painter().circle_stroke(
-                                                        sr.center(),
-                                                        8.5,
-                                                        Stroke::new(1.6_f32, pal.primary),
+                                            if textfx_default_mode
+                                                && self.composer_text_effect.font.is_empty()
+                                                && self.composer_text_effect.typo_id.is_none()
+                                            {
+                                                ui.add_space(4.0);
+                                                for (hex, name, swatch) in [
+                                                    ("", "Mặc định", pal.text_primary),
+                                                    (
+                                                        "db342e",
+                                                        "Đỏ",
+                                                        Color32::from_rgb(0xdb, 0x34, 0x2e),
+                                                    ),
+                                                    (
+                                                        "f27806",
+                                                        "Cam",
+                                                        Color32::from_rgb(0xf2, 0x78, 0x06),
+                                                    ),
+                                                    (
+                                                        "f7b503",
+                                                        "Vàng",
+                                                        Color32::from_rgb(0xf7, 0xb5, 0x03),
+                                                    ),
+                                                    (
+                                                        "15a85f",
+                                                        "Xanh lá",
+                                                        Color32::from_rgb(0x15, 0xa8, 0x5f),
+                                                    ),
+                                                ] {
+                                                    let sel =
+                                                        self.composer_text_effect.color == hex;
+                                                    let (sr, sresp) = ui.allocate_exact_size(
+                                                        Vec2::splat(18.0),
+                                                        Sense::click(),
                                                     );
-                                                }
-                                                if sresp
-                                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                                    .on_hover_text(name)
-                                                    .clicked()
-                                                {
-                                                    self.composer_text_effect.color =
-                                                        hex.to_string();
+                                                    ui.painter().circle_filled(
+                                                        sr.center(),
+                                                        6.5,
+                                                        swatch,
+                                                    );
+                                                    if sel {
+                                                        ui.painter().circle_stroke(
+                                                            sr.center(),
+                                                            8.5,
+                                                            Stroke::new(1.6_f32, pal.primary),
+                                                        );
+                                                    }
+                                                    if sresp
+                                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                                        .on_hover_text(name)
+                                                        .clicked()
+                                                    {
+                                                        self.composer_text_effect.color =
+                                                            hex.to_string();
+                                                    }
                                                 }
                                             }
 

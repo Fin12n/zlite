@@ -235,19 +235,26 @@ impl TextEffect {
                             .and_then(Value::as_str)
                         {
                             let low = fs.trim().to_ascii_lowercase();
-                            if low.contains("young") {
-                                fx.font = "young".to_string();
-                                fx.italic = true;
-                                meaningful = true;
-                            } else if low.contains("pangolin") {
-                                fx.font = "pangolin".to_string();
-                                meaningful = true;
-                            } else if low.contains("pixel") {
-                                fx.font = "pixel".to_string();
-                                meaningful = true;
-                            } else if low.contains("serif") {
-                                fx.font = "serif".to_string();
-                                meaningful = true;
+                            for (key, preset, italic) in [
+                                ("young", "young", true),
+                                ("school", "school", false),
+                                ("pangolin", "pangolin", false),
+                                ("fountain", "fountain", true),
+                                ("pixel", "pixel", false),
+                                ("vintage", "vintage", true),
+                                ("terminal", "terminal", false),
+                                ("florence", "florence", true),
+                                ("retro", "retro", false),
+                                ("serif", "serif", false),
+                            ] {
+                                if low.contains(key) {
+                                    fx.font = preset.to_string();
+                                    if italic {
+                                        fx.italic = true;
+                                    }
+                                    meaningful = true;
+                                    break;
+                                }
                             }
                         }
                     }

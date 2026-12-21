@@ -1764,9 +1764,10 @@ impl BubbleTextStyle {
             _ => 14.0,
         };
         style.font_family = match fx.font.as_str() {
-            "young" | "pangolin" => font_family_textfx_script(),
-            "pixel" | "mono" => font_family_textfx_mono(),
-            "serif" => font_family_textfx_serif(),
+            "young" | "pangolin" | "florence" => font_family_textfx_script(),
+            "pixel" | "terminal" | "mono" => font_family_textfx_mono(),
+            "fountain" | "vintage" | "retro" | "serif" => font_family_textfx_serif(),
+            "school" => font_family_semibold(),
             _ => egui::FontFamily::Proportional,
         };
         if !fx.color.is_empty() {

@@ -3032,25 +3032,6 @@ pub(crate) async fn send_message_with_client_id_and_effect(
     if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
         map.insert("textProperties".into(), json!(tp));
     }
-    if let (Some(tid), Some(map)) = (
-        text_effect.and_then(|e| e.typo_id),
-        body.as_object_mut(),
-    ) {
-        let ext_json = json!({
-            "decorInfo": { "decorType": 4, "typoId": tid }
-        })
-        .to_string();
-        map.insert(
-            "propertyExt".into(),
-            json!({
-                "color": -1,
-                "size": -1,
-                "type": -1,
-                "subType": 0,
-                "ext": ext_json,
-            }),
-        );
-    }
     let params = s.encoded_params(&body)?;
 
     let host = if s.domains.chat.contains("-msg-chat.")
@@ -3118,25 +3099,6 @@ pub(crate) async fn send_group_message_with_client_id_and_effect(
     ]);
     if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
         map.insert("textProperties".into(), json!(tp));
-    }
-    if let (Some(tid), Some(map)) = (
-        text_effect.and_then(|e| e.typo_id),
-        body.as_object_mut(),
-    ) {
-        let ext_json = json!({
-            "decorInfo": { "decorType": 4, "typoId": tid }
-        })
-        .to_string();
-        map.insert(
-            "propertyExt".into(),
-            json!({
-                "color": -1,
-                "size": -1,
-                "type": -1,
-                "subType": 0,
-                "ext": ext_json,
-            }),
-        );
     }
     let params = s.encoded_params(&body)?;
     let url = format!(

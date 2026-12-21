@@ -9433,14 +9433,20 @@ impl ZaloGuiApp {
                                         let url_clone = url.clone();
                                         let target_path = temp_path;
                                         std::thread::spawn(move || {
+                                            let Some(proxy) = worker::applied_proxy_blocking() else {
+                                                crate::logger::log_sync("video download: applied proxy unknown, not connecting");
+                                                return;
+                                            };
                                             let rt = tokio::runtime::Builder::new_current_thread()
                                                 .enable_all()
                                                 .build();
                                             if let Ok(rt) = rt {
                                                 rt.block_on(async {
-                                                    let client = reqwest::Client::builder()
-                                                        .timeout(std::time::Duration::from_secs(60))
-                                                        .build();
+                                                    let client = crate::session::proxied_client_builder(proxy.as_deref())
+                                                        .and_then(|b| Ok(b.timeout(std::time::Duration::from_secs(60)).build()?));
+                                                    if client.is_err() {
+                                                        crate::logger::log_sync("video download: proxy_config");
+                                                    }
                                                     if let Ok(client) = client {
                                                         if let Ok(resp) = client.get(&url_clone).send().await {
                                                             if resp.status().is_success() {

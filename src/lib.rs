@@ -40,6 +40,7 @@ pub mod window_activate;
 /// Exit with `_exit` when the X server connection is lost, instead of hanging in Xlib.
 #[cfg(target_os = "linux")]
 pub mod x11_io_error;
+pub mod proxy_tunnel;
 pub mod socket;
 pub mod storage_manager;
 pub mod store;

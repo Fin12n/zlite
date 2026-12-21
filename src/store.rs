@@ -237,6 +237,71 @@ pub const VANISH_TOMBSTONE_JSON: &str = r#"{"vanished":true}"#;
 
 const SCHEMA_VERSION: i64 = 9;
 
+/// FTS5 index over `messages.text` / `messages.sender_name`, keyed by `messages.rowid`.
+const FTS_TABLE: &str = "messages_fts";
+
+/// Guard on `messages_fts_au`: an UPDATE that leaves both indexed columns as they were does not
+/// rewrite the FTS row. Also the marker [`MessageStore::ensure_fts_update_trigger`] looks for.
+const FTS_AU_WHEN: &str = "WHEN OLD.text IS NOT NEW.text OR OLD.sender_name IS NOT NEW.sender_name";
+
+/// `CREATE TRIGGER` for `messages_fts_au`, shared by the first creation and the upgrade.
+fn fts_au_trigger_sql() -> String {
+    format!(
+        "CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF text, sender_name ON messages
+         {FTS_AU_WHEN} BEGIN
+             DELETE FROM {FTS_TABLE} WHERE rowid = OLD.rowid;
+             INSERT INTO {FTS_TABLE}(rowid, body, sender)
+             VALUES (NEW.rowid, {body_new}, {sender_new});
+         END;",
+        body_new = fts_fold_sql("NEW.text"),
+        sender_new = fts_fold_sql("NEW.sender_name"),
+    )
+}
+
+/// SQL expression folding `đ`/`Đ` to `d` (the FTS5 `unicode61` tokenizer strips every other
+/// Vietnamese diacritic itself but treats `đ` as a distinct letter).
+fn fts_fold_sql(column: &str) -> String {
+    format!("replace(replace(COALESCE({column}, ''), 'đ', 'd'), 'Đ', 'd')")
+}
+
+/// Build an FTS5 `MATCH` expression from free text: every alphanumeric token becomes a quoted
+/// prefix term (`"tok"*`), all ANDed. `đ`/`Đ` fold to `d` to mirror [`fts_fold_sql`].
+/// With `column`, terms are restricted to that FTS column. Returns `None` when no token remains.
+pub fn fts_match_expression(query: &str, column: Option<&str>) -> Option<String> {
+    let folded: String = query
+        .chars()
+        .map(|c| if c == 'đ' || c == 'Đ' { 'd' } else { c })
+        .collect();
+    let terms: Vec<String> = folded
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|tok| !tok.is_empty())
+        .map(|tok| format!("\"{tok}\"*"))
+        .collect();
+    if terms.is_empty() {
+        return None;
+    }
+    let joined = terms.join(" AND ");
+    Some(match column {
+        Some(col) => format!("{col} : ({joined})"),
+        None => joined,
+    })
+}
+
+fn stored_message_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredMessage> {
+    let is_outgoing_num: i64 = row.get(7)?;
+    Ok(StoredMessage {
+        msg_id: row.get(0)?,
+        thread_id: row.get(1)?,
+        sender_id: row.get(2).unwrap_or_default(),
+        sender_name: row.get(3).unwrap_or_default(),
+        text: row.get(4).unwrap_or_default(),
+        msg_type: row.get(5).unwrap_or_default(),
+        ts: row.get(6)?,
+        is_outgoing: is_outgoing_num != 0,
+        raw_json: row.get(8).unwrap_or_default(),
+    })
+}
+
 #[derive(Deserialize)]
 struct ImportedSnapshotMessage {
     original_owner: bool,
@@ -561,6 +626,7 @@ impl MessageStore {
             |row| row.get(0),
         )?;
         if table_exists && user_ver >= SCHEMA_VERSION {
+            Self::ensure_fts_schema(conn);
             return Ok(());
         }
 
@@ -621,8 +687,141 @@ impl MessageStore {
         if user_ver < SCHEMA_VERSION {
             Self::migrate_backup_schema(conn)?;
         }
+        Self::ensure_fts_schema(conn);
 
         Ok(())
+    }
+
+    /// Create the `messages_fts` full-text index (FTS5) and its sync triggers, then backfill it.
+    ///
+    /// The index is keyed by `messages.rowid` and stores `fts_fold_sql(text)` / sender name with the
+    /// `unicode61 remove_diacritics 2` tokenizer, so `"duong"` matches `"Đường"`. Triggers are plain
+    /// SQL and keep working on connections (or older app versions) that never call this function,
+    /// which is why `user_version` is not bumped. Failure is logged and ignored: search then falls
+    /// back to `LIKE`. `messages` must never be `VACUUM`ed without calling [`Self::rebuild_fts`],
+    /// because `VACUUM` may renumber the implicit rowids of a table with a TEXT primary key.
+    fn ensure_fts_schema(conn: &Connection) {
+        if Self::table_exists(conn, FTS_TABLE).unwrap_or(false) {
+            Self::ensure_fts_update_trigger(conn);
+            return;
+        }
+        let result = (|| -> Result<()> {
+            conn.execute_batch("SAVEPOINT ensure_messages_fts")?;
+            let created = conn.execute_batch(&format!(
+                "CREATE VIRTUAL TABLE {FTS_TABLE} USING fts5(
+                     body, sender, tokenize = 'unicode61 remove_diacritics 2'
+                 );
+                 CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
+                     INSERT INTO {FTS_TABLE}(rowid, body, sender)
+                     VALUES (NEW.rowid, {body_new}, {sender_new});
+                 END;
+                 CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN
+                     DELETE FROM {FTS_TABLE} WHERE rowid = OLD.rowid;
+                 END;
+                 {au_trigger}
+                 INSERT INTO {FTS_TABLE}(rowid, body, sender)
+                     SELECT rowid, {body_m}, {sender_m} FROM messages;",
+                body_new = fts_fold_sql("NEW.text"),
+                sender_new = fts_fold_sql("NEW.sender_name"),
+                au_trigger = fts_au_trigger_sql(),
+                body_m = fts_fold_sql("text"),
+                sender_m = fts_fold_sql("sender_name"),
+            ));
+            match created {
+                Ok(()) => conn.execute_batch("RELEASE ensure_messages_fts")?,
+                Err(error) => {
+                    let _ = conn.execute_batch(
+                        "ROLLBACK TO ensure_messages_fts; RELEASE ensure_messages_fts",
+                    );
+                    return Err(error.into());
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            crate::logger::log_error("store::fts", &format!("FTS5 index unavailable: {error}"));
+        }
+    }
+
+    /// Replace a `messages_fts_au` trigger created before [`FTS_AU_WHEN`] existed. The trigger keeps
+    /// its name, so an older app version neither duplicates nor recreates it; no data is rewritten,
+    /// which is why `user_version` is not bumped. A missing trigger is left alone. Failure (for
+    /// example a busy writer on another connection) is logged and retried on the next open.
+    fn ensure_fts_update_trigger(conn: &Connection) {
+        use rusqlite::OptionalExtension;
+        let result = (|| -> Result<()> {
+            conn.execute_batch("SAVEPOINT ensure_messages_fts_au")?;
+            let swapped = (|| -> Result<()> {
+                let sql: Option<String> = conn
+                    .query_row(
+                        "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'messages_fts_au'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if sql.is_some_and(|sql| !sql.contains(FTS_AU_WHEN)) {
+                    conn.execute_batch(&format!(
+                        "DROP TRIGGER messages_fts_au; {}",
+                        fts_au_trigger_sql()
+                    ))?;
+                }
+                Ok(())
+            })();
+            match swapped {
+                Ok(()) => conn.execute_batch("RELEASE ensure_messages_fts_au")?,
+                Err(error) => {
+                    let _ = conn.execute_batch(
+                        "ROLLBACK TO ensure_messages_fts_au; RELEASE ensure_messages_fts_au",
+                    );
+                    return Err(error);
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            crate::logger::log_error(
+                "store::fts",
+                &format!("FTS update trigger not upgraded: {error}"),
+            );
+        }
+    }
+
+    /// Whether the `messages_fts` index exists on this connection's database.
+    pub fn has_fts_index(&self) -> bool {
+        Self::table_exists(&self.conn, FTS_TABLE).unwrap_or(false)
+    }
+
+    /// Drop and repopulate `messages_fts` from `messages` (e.g. after a `VACUUM`).
+    ///
+    /// # Errors
+    /// Returns an error if the index is missing or the rebuild statement fails.
+    pub fn rebuild_fts(&self) -> Result<()> {
+        if !self.has_fts_index() {
+            anyhow::bail!("Chưa có chỉ mục tìm kiếm FTS5");
+        }
+        self.conn.execute_batch(&format!(
+            "SAVEPOINT rebuild_messages_fts;
+             DELETE FROM {FTS_TABLE};
+             INSERT INTO {FTS_TABLE}(rowid, body, sender)
+                 SELECT rowid, {body}, {sender} FROM messages;
+             RELEASE rebuild_messages_fts;",
+            body = fts_fold_sql("text"),
+            sender = fts_fold_sql("sender_name"),
+        ))?;
+        Ok(())
+    }
+
+    /// Run an FTS5 `MATCH` and return matching messages, newest first.
+    fn search_fts(&self, match_expr: &str, limit: usize) -> Result<Vec<StoredMessage>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
+             FROM messages
+             WHERE rowid IN (SELECT rowid FROM {FTS_TABLE} WHERE {FTS_TABLE} MATCH ?1)
+             ORDER BY ts DESC
+             LIMIT ?2"
+        ))?;
+        let rows = stmt.query_map(params![match_expr, limit as i64], stored_message_from_row)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
     }
 
     pub(crate) fn open_for_backup_account(uin: &str) -> Result<Self> {
@@ -2323,6 +2522,27 @@ impl MessageStore {
     /// Query SQLite messages với operators: from:, in:, has:link|file|image|voice,
     /// before:/after: (YYYY-MM-DD), is:starred|pinned, "cụm chính xác", #hashtag.
     pub fn search_messages_advanced(&self, query: &crate::store::SearchQuery, limit: usize) -> Result<Vec<StoredMessage>> {
+        // Free words go through FTS5 when indexed; an empty FTS result retries with substring LIKE.
+        let fts_words = if query.words.is_empty() || !self.has_fts_index() {
+            None
+        } else {
+            fts_match_expression(&query.words.join(" "), Some("body"))
+        };
+        if let Some(expr) = fts_words.as_deref() {
+            let hits = self.search_messages_advanced_inner(query, limit, Some(expr))?;
+            if !hits.is_empty() {
+                return Ok(hits);
+            }
+        }
+        self.search_messages_advanced_inner(query, limit, None)
+    }
+
+    fn search_messages_advanced_inner(
+        &self,
+        query: &crate::store::SearchQuery,
+        limit: usize,
+        fts_words: Option<&str>,
+    ) -> Result<Vec<StoredMessage>> {
         let mut sql = String::from(
             "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json FROM messages WHERE 1 = 1",
         );
@@ -2368,9 +2588,16 @@ impl MessageStore {
             sql.push_str(" AND LOWER(text) LIKE LOWER(?) ESCAPE '\\'");
             args.push(P::S(like(&format!("#{tag}"))));
         }
-        for w in &query.words {
-            sql.push_str(" AND LOWER(text) LIKE LOWER(?) ESCAPE '\\'");
-            args.push(P::S(like(w)));
+        if let Some(expr) = fts_words {
+            sql.push_str(&format!(
+                " AND rowid IN (SELECT rowid FROM {FTS_TABLE} WHERE {FTS_TABLE} MATCH ?)"
+            ));
+            args.push(P::S(expr.to_owned()));
+        } else {
+            for w in &query.words {
+                sql.push_str(" AND LOWER(text) LIKE LOWER(?) ESCAPE '\\'");
+                args.push(P::S(like(w)));
+            }
         }
         sql.push_str(" ORDER BY ts DESC LIMIT ?");
         args.push(P::I(limit as i64));
@@ -2927,11 +3154,22 @@ impl MessageStore {
         Ok(())
     }
 
-    /// Search messages across all threads by keyword (case-insensitive substring match) (#35).
+    /// Search messages across all threads by keyword (#35): FTS5 word-prefix match ignoring
+    /// diacritics when indexed, else case-insensitive substring match.
     pub fn search_messages(&self, query: &str, limit: usize) -> Result<Vec<StoredMessage>> {
         let q = query.trim();
         if q.is_empty() {
             return Ok(Vec::new());
+        }
+        // FTS5 first (indexed, diacritic-insensitive word-prefix match); a miss falls back to the
+        // substring `LIKE` scan so mid-word fragments keep matching as before.
+        if self.has_fts_index() {
+            if let Some(expr) = fts_match_expression(q, None) {
+                let hits = self.search_fts(&expr, limit)?;
+                if !hits.is_empty() {
+                    return Ok(hits);
+                }
+            }
         }
         let pattern = format!("%{}%", q.replace('%', "\\%").replace('_', "\\_"));
         let mut stmt = self.conn.prepare(

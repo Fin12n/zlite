@@ -155,7 +155,7 @@ pub struct TextEffect {
     /// Strikethrough text style (`s` in Zalo `textProperties`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub strike: bool,
-    /// Zalo Mobile `propertyExt.ext.decorInfo.typoId` (`decorType: 4`, e.g. `13598` = Young, `15433` = Pixel).
+    /// Zalo Mobile `propertyExt.ext.decorInfo.typoId` (`decorType: 4`, e.g. `15433` = Young, `13598` = Pixel).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typo_id: Option<u64>,
     /// Lossless raw `propertyExt` payload when received from Zalo Mobile/WS.
@@ -288,14 +288,14 @@ impl TextEffect {
                             fx.typo_id = Some(tid);
                             meaningful = true;
                             match tid {
-                                13598 => {
+                                15433 => {
                                     fx.font = "young".to_string();
                                     if fx.color.is_empty() {
                                         fx.color = "f7b503".to_string();
                                     }
                                     fx.italic = true;
                                 }
-                                15433 => {
+                                13598 => {
                                     fx.font = "pixel".to_string();
                                 }
                                 _ => {}
@@ -650,7 +650,9 @@ impl ChatMessage {
         if gained_media_size {
             self.media_size = incoming.media_size;
         }
-        let gained_text_effect = self.text_effect.is_none() && incoming.text_effect.is_some();
+        let gained_text_effect = (self.text_effect.is_none() && incoming.text_effect.is_some())
+            || (incoming.text_effect.as_ref().is_some_and(|e| e.typo_id.is_some())
+                && self.text_effect != incoming.text_effect);
         if gained_text_effect {
             self.text_effect = incoming.text_effect.clone();
         }
@@ -16940,12 +16942,12 @@ mod text_effect_protocol_tests {
                 "color": -1,
                 "type": -1,
                 "subType": 0,
-                "ext": "{\"decorInfo\":{\"decorType\":4,\"typoId\":13598}}"
+                "ext": "{\"decorInfo\":{\"decorType\":4,\"typoId\":15433}}"
             }
         });
         let parsed_young = parse_chat_message(&decor_young).expect("young decor");
         let fx_y = parsed_young.text_effect.expect("young fx");
-        assert_eq!(fx_y.typo_id, Some(13598));
+        assert_eq!(fx_y.typo_id, Some(15433));
         assert_eq!(fx_y.font, "young");
         assert_eq!(fx_y.color, "f7b503");
         assert!(fx_y.italic);
@@ -16960,12 +16962,12 @@ mod text_effect_protocol_tests {
                 "color": -1,
                 "type": -1,
                 "subType": 0,
-                "ext": "{\"decorInfo\":{\"decorType\":4,\"typoId\":15433}}"
+                "ext": "{\"decorInfo\":{\"decorType\":4,\"typoId\":13598}}"
             }
         });
         let parsed_pixel = parse_chat_message(&decor_pixel).expect("pixel decor");
         let fx_p = parsed_pixel.text_effect.expect("pixel fx");
-        assert_eq!(fx_p.typo_id, Some(15433));
+        assert_eq!(fx_p.typo_id, Some(13598));
         assert_eq!(fx_p.font, "pixel");
     }
 }

@@ -500,7 +500,7 @@ code, .mono { font-family: var(--font-mono); }
 }
 .ram-spec span { display: block; margin-top: 4px; font-size: 13px; color: var(--text-3); }
 
-/* Chapter 3: Editorial Kinetic Feature Ledger (zero fake UI boxes) */
+/* Chapter 3: Real Product Showcase (Dark/Light Wipe + Interactive Screenshot Ledger) */
 .ledger-section {
   border-top: 1px solid var(--border);
   padding: clamp(72px, 10vh, 112px) 0;
@@ -511,7 +511,7 @@ code, .mono { font-family: var(--font-mono); }
   align-items: flex-end;
   flex-wrap: wrap;
   gap: 16px;
-  margin-bottom: 40px;
+  margin-bottom: 36px;
 }
 .ledger-head h2 {
   margin: 0;
@@ -520,51 +520,160 @@ code, .mono { font-family: var(--font-mono); }
   letter-spacing: -0.03em;
   line-height: 1.08;
 }
-.ledger-head a {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  color: var(--accent);
-}
+.ledger-head a { font-family: var(--font-mono); font-size: 13px; color: var(--accent); }
 .ledger-head a:hover { text-decoration: underline; }
 
+/* Interactive Dark / Light Theme Wipe Slider */
+.compare-wrap {
+  margin-bottom: 64px;
+}
+.compare-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.compare-meta strong { color: var(--text); }
+.compare-stage {
+  position: relative;
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-2);
+  user-select: none;
+  touch-action: pan-y;
+}
+.compare-stage img { width: 100%; display: block; pointer-events: none; }
+.compare-light {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 0 0 var(--split, 50%));
+}
+.compare-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--split, 50%);
+  width: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  transform: translateX(-1px);
+}
+.compare-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.compare-range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+}
+.compare-tags {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  right: 14px;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.c-badge {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  background: rgba(7, 10, 16, 0.82);
+  color: #F8FAFC;
+}
+
+/* Interactive Screenshot Showcase Split */
+.shot-split {
+  display: grid;
+  grid-template-columns: 0.92fr 1.08fr;
+  gap: 32px;
+  align-items: center;
+}
 .ledger-list { border-top: 1px solid var(--border); }
 .ledger-row {
-  display: grid;
-  grid-template-columns: 1.1fr 1.4fr auto;
-  gap: 24px;
-  align-items: center;
-  padding: 28px 12px;
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 20px 14px;
   border-bottom: 1px solid var(--border);
-  transition: background 220ms var(--ease-out), padding-left 260ms var(--ease-out);
+  transition: background 200ms var(--ease-out), padding-left 240ms var(--ease-out);
 }
-.ledger-row:hover {
-  background: color-mix(in srgb, var(--bg-2) 72%, transparent);
-  padding-left: 24px;
+.ledger-row:hover, .ledger-row.active {
+  background: color-mix(in srgb, var(--bg-2) 86%, transparent);
+  padding-left: 22px;
+}
+.ledger-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
 }
 .ledger-row h3 {
   margin: 0;
-  font-size: clamp(1.25rem, 2vw, 1.65rem);
+  font-size: clamp(1.1rem, 1.6vw, 1.35rem);
   font-weight: 700;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.02em;
   color: var(--text);
 }
-.ledger-row p {
-  margin: 0;
-  font-size: 15px;
-  color: var(--text-2);
-  max-width: 52ch;
-}
-.ledger-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.ledger-row.active h3 { color: var(--accent); }
+.ledger-row p { margin: 0; font-size: 14px; color: var(--text-2); line-height: 1.5; }
 .pill-link {
   font-family: var(--font-mono);
-  font-size: 12px;
-  padding: 6px 12px;
+  font-size: 11.5px;
+  padding: 3px 10px;
   border-radius: var(--radius-pill);
-  background: var(--bg-2);
+  background: var(--bg-3);
   color: var(--text-2);
-  border: 1px solid var(--border);
+  flex-shrink: 0;
 }
-.pill-link:hover { border-color: var(--accent); color: var(--accent); }
+
+.shot-viewer {
+  position: relative;
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-2);
+  aspect-ratio: 14 / 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.shot-viewer img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--bg-2);
+  transition: transform 240ms var(--ease-out);
+}
 
 /* Chapter 4: Workspace & TUI */
 .duo-grid {
@@ -730,9 +839,8 @@ footer {
   .nav-links, .nav-cta-desktop { display: none; }
   .nav-toggle { display: inline-flex; }
   .pin-ram-section { min-height: auto; }
-  .ram-grid, .duo-grid, .dl-grid, .ledger-row { grid-template-columns: 1fr; }
+  .ram-grid, .duo-grid, .dl-grid, .shot-split { grid-template-columns: 1fr; }
   .ram-specs { grid-template-columns: repeat(2, 1fr); }
-  .ledger-tags { justify-content: flex-start; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -810,7 +918,7 @@ footer {
             <span style="display:inline-flex;align-items:center;gap:8px;"><i class="live-dot" aria-hidden="true"></i>ctdozlite v0.1.9 — Native Rust</span>
             <span id="heroRamBadge" class="num">~97 MB · 1 process</span>
           </div>
-          <img src="assets/app-real.png" width="2038" height="1398" decoding="async" alt="Giao diện thật của ctdozlite trên máy tính">
+          <img src="assets/app-real.png" width="1600" height="1098" decoding="async" alt="Giao diện thật của ctdozlite v0.1.9 trên Windows 11">
         </div>
       </div>
     </div>
@@ -876,51 +984,72 @@ footer {
     </div>
   </section>
 
-  <!-- Chapter 3: Editorial Kinetic Feature Ledger -->
+  <!-- Chapter 3: Real Product Showcase -->
   <section class="ledger-section" id="whats-new">
     <div class="wrap">
       <div class="ledger-head">
-        <h2>Có gì mới ở v0.1.9.</h2>
+        <h2>Giao diện thật trên v0.1.9.</h2>
         <a href="https://github.com/ctdoteam1110/ctdozlite/blob/main/CHANGELOG.md#019---2026-12-21" target="_blank" rel="noreferrer">Xem đầy đủ Changelog &rarr;</a>
       </div>
 
-      <div class="ledger-list">
-        <div class="ledger-row">
-          <h3>Voice native &amp; Gợi ý :emoji</h3>
-          <p>Ghi âm/phát tin nhắn thoại tốc độ 1x–2x, Cài đặt thẻ nhóm mới, Nhãn dán/Emoji nổi và gợi ý <code>:shortcode</code> không làm mất nháp.</p>
-          <div class="ledger-tags">
-            <a class="pill-link" href="https://github.com/ctdoteam1110/ctdozlite/pull/318" target="_blank" rel="noreferrer">#318</a>
-            <span class="pill-link">#285</span>
+      <!-- Interactive Dark / Light Wipe Slider -->
+      <div class="compare-wrap">
+        <div class="compare-meta">
+          <span><strong>Kéo thanh trượt để so sánh Dark Mode &amp; Light Mode</strong> — Cài đặt thẻ nhóm &amp; Quản lý dữ liệu 3 tầng</span>
+          <span class="mono" style="font-size:12px;color:var(--text-3)">56 MB · Media / Cache / Hệ thống</span>
+        </div>
+        <div class="compare-stage" id="compareStage" style="--split: 50%;">
+          <img src="assets/shot-settings-dark.webp" width="1400" height="960" loading="lazy" decoding="async" alt="Cài đặt Quản lý dữ liệu ctdozlite v0.1.9 ở chế độ Tối">
+          <div class="compare-light">
+            <img src="assets/shot-settings-light.webp" width="1400" height="960" loading="lazy" decoding="async" alt="Cài đặt Quản lý dữ liệu ctdozlite v0.1.9 ở chế độ Sáng">
           </div>
+          <div class="compare-tags">
+            <span class="c-badge">Dark Mode</span>
+            <span class="c-badge">Light Mode</span>
+          </div>
+          <div class="compare-handle" aria-hidden="true"><div class="compare-knob">&harr;</div></div>
+          <input class="compare-range" id="compareRange" type="range" min="4" max="96" value="50" aria-label="Kéo để so sánh giao diện Tối và Sáng">
+        </div>
+      </div>
+
+      <!-- Interactive Real Screenshot Feature Switcher -->
+      <div class="shot-split">
+        <div class="ledger-list" role="tablist" aria-label="Ảnh chụp tính năng nổi bật">
+          <button class="ledger-row active" type="button" role="tab" aria-selected="true" data-shot="emoji">
+            <div class="ledger-row-top">
+              <h3>Gợi ý :emoji shortcode</h3>
+              <span class="pill-link">PR #318</span>
+            </div>
+            <p>Gõ <code>:shortcode</code> trong khung chat để chèn nhanh Twemoji bằng Tab/Enter mà không mất bản nháp.</p>
+          </button>
+
+          <button class="ledger-row" type="button" role="tab" aria-selected="false" data-shot="stickers">
+            <div class="ledger-row-top">
+              <h3>Nhãn dán &amp; Emoji nổi</h3>
+              <span class="pill-link">Kho 356+</span>
+            </div>
+            <p>Popover nổi tìm kiếm nhãn dán tiếng Việt, dock chuyển bộ nhanh, kèm tin nhắn thoại native tốc độ 1x–2x.</p>
+          </button>
+
+          <button class="ledger-row" type="button" role="tab" aria-selected="false" data-shot="print">
+            <div class="ledger-row-top">
+              <h3>In ảnh trực tiếp &amp; Copy ảnh</h3>
+              <span class="pill-link">#277 · #306</span>
+            </div>
+            <p>Cửa sổ in WYSIWYG (8 khổ giấy, lưới 1–9 ảnh, lưu PNG) kèm sao chép ảnh bitmap <code>Ctrl+C</code> và album mosaic.</p>
+          </button>
+
+          <button class="ledger-row" type="button" role="tab" aria-selected="false" data-shot="call">
+            <div class="ledger-row-top">
+              <h3>Gọi Video ZRTP &amp; Linux / Win11</h3>
+              <span class="pill-link">OpenH264</span>
+            </div>
+            <p>Gọi thoại/video thuần Rust mã hóa ZRTP, cửa sổ Win11 DWM (#293) và trọn bộ bản vá Linux Wayland/X11/D-Bus.</p>
+          </button>
         </div>
 
-        <div class="ledger-row">
-          <h3>Copy ảnh &amp; Album mosaic</h3>
-          <p>Sao chép ảnh bitmap/PNG bằng <code>Ctrl+C</code>, lưu toàn bộ album một bấm, zoom chuẩn ±25%, in ảnh trực tiếp và chuyển ngôn ngữ VI/EN.</p>
-          <div class="ledger-tags">
-            <a class="pill-link" href="https://github.com/ctdoteam1110/ctdozlite/pull/282" target="_blank" rel="noreferrer">#282</a>
-            <span class="pill-link">#306 · #280 · #261</span>
-          </div>
-        </div>
-
-        <div class="ledger-row">
-          <h3>Win32 DWM Windows 11</h3>
-          <p>Bo góc hệ thống, Snap Layouts, hit-test sát viền mượt, thông báo tray giữ đủ tên/avatar, đồng bộ đã đọc <code>seenv2</code> thời gian thực.</p>
-          <div class="ledger-tags">
-            <a class="pill-link" href="https://github.com/ctdoteam1110/ctdozlite/pull/293" target="_blank" rel="noreferrer">#293</a>
-            <span class="pill-link">#301–#304 · #314</span>
-          </div>
-        </div>
-
-        <div class="ledger-row">
-          <h3>Linux Wayland/X11 &amp; Video Native</h3>
-          <p>Theme hệ thống theo OS, gom nhóm thông báo D-Bus kèm avatar, mở cửa sổ từ tray, Wayland <code>app_id</code>, hết treo khi thoát và crate video native.</p>
-          <div class="ledger-tags">
-            <a class="pill-link" href="https://github.com/ctdoteam1110/ctdozlite/pull/312" target="_blank" rel="noreferrer">#311–#316</a>
-            <a class="pill-link" href="https://github.com/ctdoteam1110/ctdozlite/pull/317" target="_blank" rel="noreferrer">#317 · #323</a>
-            <a class="pill-link" href="https://github.com/ctdoteam1110/ctdozlite/pull/324" target="_blank" rel="noreferrer">#324</a>
-            <a class="pill-link" href="https://github.com/ctdoteam1110/ctdozlite/pull/322" target="_blank" rel="noreferrer">#320–#322</a>
-          </div>
+        <div class="shot-viewer" aria-live="polite">
+          <img id="activeShotImg" src="assets/shot-emoji.webp" width="1137" height="711" loading="lazy" decoding="async" alt="Gợi ý :emoji shortcode trong khung soạn tin ctdozlite v0.1.9">
         </div>
       </div>
     </div>
@@ -1106,22 +1235,39 @@ document.addEventListener('DOMContentLoaded', () => {
     if (card) card.classList.add('recommended');
   }
 
-  // Interactive emoji & voice controls
-  const preview = document.getElementById('composerPreview');
-  document.querySelectorAll('.emoji-item').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.emoji-item').forEach((b) => b.classList.remove('picked'));
-      btn.classList.add('picked');
-      if (preview) preview.innerHTML = btn.dataset.word + ' <code>' + btn.dataset.code + '</code>';
+  // Interactive Dark / Light Theme Wipe Slider + Real Screenshot Switcher
+  const compareStage = document.getElementById('compareStage');
+  const compareRange = document.getElementById('compareRange');
+  if (compareStage && compareRange) {
+    compareRange.addEventListener('input', () => {
+      compareStage.style.setProperty('--split', compareRange.value + '%');
     });
+  }
+
+  const SHOTS = {
+    emoji: { src: 'assets/shot-emoji.webp', alt: 'Gợi ý :emoji shortcode trong khung soạn tin ctdozlite v0.1.9' },
+    stickers: { src: 'assets/shot-stickers.webp', alt: 'Popover Nhãn dán và Emoji nổi trên ctdozlite v0.1.9' },
+    print: { src: 'assets/shot-print.webp', alt: 'Cửa sổ in ảnh trực tiếp native trên ctdozlite' },
+    call: { src: 'assets/shot-call.webp', alt: 'Cửa sổ gọi video Zalo Video ZRTP thuần Rust trên ctdozlite' }
+  };
+  const activeShotImg = document.getElementById('activeShotImg');
+  document.querySelectorAll('[data-shot]').forEach((btn) => {
+    const activate = () => {
+      const key = btn.dataset.shot;
+      const meta = SHOTS[key];
+      document.querySelectorAll('[data-shot]').forEach((b) => {
+        const on = b.dataset.shot === key;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+      if (activeShotImg && meta && activeShotImg.getAttribute('src') !== meta.src) {
+        activeShotImg.src = meta.src;
+        activeShotImg.alt = meta.alt;
+      }
+    };
+    btn.addEventListener('click', activate);
+    btn.addEventListener('mouseenter', activate);
   });
-  const speeds = ['1x', '1.5x', '2x'];
-  let speedIdx = 0;
-  const speedBtn = document.getElementById('voiceSpeedBtn');
-  if (speedBtn) speedBtn.addEventListener('click', () => { speedIdx = (speedIdx + 1) % speeds.length; speedBtn.textContent = speeds[speedIdx]; });
-  const playBtn = document.getElementById('voicePlayBtn');
-  const voiceBars = document.getElementById('voiceBars');
-  if (playBtn && voiceBars) playBtn.addEventListener('click', () => voiceBars.classList.toggle('playing'));
 
   // Download channel switcher
   const RELEASES = {

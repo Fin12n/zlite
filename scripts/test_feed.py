@@ -92,7 +92,7 @@ def main():
             user_info = json.loads(dec).get('data', {}).get('profile', {})
             print(f"  🟢 Phiên ĐANG HOẠT ĐỘNG (Valid)!")
             print(f"     • Tên Zalo:  {user_info.get('displayName')}")
-            print(f"     • Số đt:     {user_info.get('phoneNumber', 'Ẩn')}")
+            print(f"     • Số đt:     {'[Đã ẩn]' if user_info.get('phoneNumber') else 'Ẩn'}")
             print(f"     • Giới tính: {'Nam' if user_info.get('gender') == 0 else 'Nữ'}")
             print(f"     • Avatar:    {user_info.get('avatar', '')[:65]}...")
         else:

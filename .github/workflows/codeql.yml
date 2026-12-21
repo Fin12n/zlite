@@ -21,50 +21,21 @@ concurrency:
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - language: rust
-            build-mode: manual
-          - language: actions
-            build-mode: none
-          - language: python
-            build-mode: none
-    env:
-      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+        language: [rust, actions, python]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Setup Rust toolchain
-        if: matrix.language == 'rust'
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo artifacts
-        if: matrix.language == 'rust'
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install Linux build dependencies
-        if: matrix.language == 'rust'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config nasm \
-            libasound2-dev libxcb-render0-dev libxcb-shape0-dev \
-            libxcb-xfixes0-dev libxkbcommon-dev libssl-dev \
-            libgtk-3-dev
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v3
         with:
           languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build-mode }}
-
-      - name: Build Rust workspace for CodeQL
-        if: matrix.language == 'rust'
-        run: cargo check --locked --all-targets
+          build-mode: none
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v3

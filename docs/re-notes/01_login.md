@@ -21,7 +21,7 @@ genServicesDecodeAesKey     "LCEW+XgyWHheUbHs4bSm4Q=="
 genServicesDecryptAesKey    "b419830e37258e92d57adcfb0c65920d"
 callV2TransportAesKey       "yjAF9oqMWl6XfXYJn9mA7w=="
 legacyNativeMigrationAesKey "S2h1ZUJlb0RvbTE5MDg4NQ=="
-MAP_API_KEY         "AIzaSyBkeSHnerWPkqVM1-b5kk1xvtol7qAOi-A"  # Google Maps, irrelevant
+MAP_API_KEY         "<REDACTED_GOOGLE_MAPS_KEY>"  # Google Maps, irrelevant
 ZLOG_MODULE_KEY     key "vOTH6sd9pNWjRriqCc7rDxs01lwHzfr3" iv "7eb5dbe084b7eedeef04e2622d46ba00"
 ```
 

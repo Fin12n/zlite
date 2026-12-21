@@ -8980,7 +8980,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     ctx_clone.request_repaint();
                                     return;
                                 }
-                                let client = session_clone.lock().await.http.clone();
+                                let client = session_clone.lock().await.trusted_download_client().clone();
                                 let result = save_media_to_downloads(
                                     &client,
                                     &url,
@@ -9128,19 +9128,40 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
-                                let client = { session_clone.lock().await.clone().http };
-                                let res = download_preview_bytes(&client, &url).await;
+                                let req = {
+                                    let s = session_clone.lock().await;
+                                    s.build_trusted_download_request(
+                                        &url,
+                                        std::time::Duration::from_secs(60),
+                                    )
+                                };
+                                let res = match req {
+                                    Ok(rb) => download_preview_bytes(rb).await,
+                                    Err(_) => Err(
+                                        "Từ chối xem trước URL ngoài hệ thống Zalo.".to_string(),
+                                    ),
+                                };
                                 match res {
                                     Ok(bytes) => {
                                         let ext = crate::chat::attachment_file_extension(&file_name);
                                         let extracted = tokio::task::spawn_blocking(move || {
                                             let text_res =
                                                 crate::doc_preview::extract_text(&bytes, &ext);
-                                            let page_pngs = crate::doc_preview::render_visual_pages(
-                                                &bytes,
-                                                &ext,
-                                                crate::doc_preview::MAX_PREVIEW_PAGES,
-                                            );
+                                            let skip_visual = text_res
+                                                .as_ref()
+                                                .err()
+                                                .is_some_and(|e| {
+                                                    e.contains("File quá lớn để xem trước")
+                                                });
+                                            let page_pngs = if skip_visual {
+                                                Vec::new()
+                                            } else {
+                                                crate::doc_preview::render_visual_pages(
+                                                    &bytes,
+                                                    &ext,
+                                                    crate::doc_preview::MAX_PREVIEW_PAGES,
+                                                )
+                                            };
                                             let thumb = page_pngs.first().and_then(|png| {
                                                 let dyn_img = image::load_from_memory(png).ok()?;
                                                 let small = if dyn_img.width() > 360 || dyn_img.height() > 480 {
@@ -9909,6 +9930,9 @@ async fn download_attachment_with_original_name(
     mut cancel: tokio::sync::watch::Receiver<bool>,
     reporter: DownloadReporter,
 ) -> Result<(String, String), String> {
+    if !crate::endpoints::is_trusted_zalo_download_url(url) {
+        return Err("Từ chối tải tập tin từ URL ngoài hệ thống Zalo.".to_string());
+    }
     let dl_dir = download_dir.to_owned();
     let target_dir = tokio::task::spawn_blocking(move || {
         crate::storage_manager::ensure_writable_download_dir(&dl_dir)
@@ -10003,6 +10027,9 @@ async fn save_media_to_dir(
     hint: &str,
     target_dir: std::path::PathBuf,
 ) -> Result<(String, String), String> {
+    if !crate::endpoints::is_trusted_zalo_download_url(url) {
+        return Err("Từ chối tải media từ URL ngoài hệ thống Zalo.".to_string());
+    }
     let mut resp = client
         .get(url)
         .send()
@@ -10067,11 +10094,9 @@ async fn fetch_and_parse_zinstant_card(
 }
 
 async fn download_preview_bytes(
-    client: &reqwest::Client,
-    url: &str,
+    request: reqwest::RequestBuilder,
 ) -> Result<Vec<u8>, String> {
-    let mut resp = client
-        .get(url)
+    let mut resp = request
         .send()
         .await
         .map_err(|e| format!("Không thể tải tập tin: {e}"))?;

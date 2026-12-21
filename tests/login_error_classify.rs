@@ -157,3 +157,16 @@ fn login_failure_log_appends_and_rotates() {
     let text = std::fs::read_to_string(&path).unwrap();
     assert_eq!(text.lines().count(), 1, "rotated: {}", text.len());
 }
+
+#[test]
+fn classify_and_log_line_scrub_json_quoted_auth_and_proxy_credentials() {
+    let err = anyhow::anyhow!(
+        "socks5h://alice:s3cr3t@10.0.0.1:1080 failed: {{\"zpw_sek\": \"SEK999\", \"password\": \"PW888\"}} Authorization: Bearer TOK777"
+    );
+    let failure = LoginFailure::classify(&err);
+    for secret in ["alice", "s3cr3t", "SEK999", "PW888", "TOK777"] {
+        assert!(!failure.detail.contains(secret), "detail leaked {secret}: {}", failure.detail);
+        let line = failure.log_line();
+        assert!(!line.contains(secret), "log_line leaked {secret}: {line}");
+    }
+}

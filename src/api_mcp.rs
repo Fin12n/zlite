@@ -313,18 +313,23 @@ pub async fn handle_mcp_request_bound(
                     } else {
                         HistoryAccess::ReadScheduled
                     };
+                    let bound_tid = bound.clone();
                     match with_history(
                         session_account(session).await,
                         db_path,
                         access,
                         move |store, uin| {
                             if threads {
-                                Ok(serde_json::to_string_pretty(&load_account_threads(
-                                    uin, store, 20,
-                                ))?)
+                                let mut list = load_account_threads(uin, store, 20);
+                                if let Some(tid) = bound_tid.as_deref() {
+                                    list.retain(|t| t.id == tid);
+                                }
+                                Ok(serde_json::to_string_pretty(&list)?)
                             } else {
-                                let scheduled =
-                                    scheduler::list_pending_scheduled_on(&store.conn, None)?;
+                                let scheduled = scheduler::list_pending_scheduled_on(
+                                    &store.conn,
+                                    bound_tid.as_deref(),
+                                )?;
                                 Ok(serde_json::to_string_pretty(&scheduled)?)
                             }
                         },
@@ -339,6 +344,16 @@ pub async fn handle_mcp_request_bound(
                     }
                 }
                 "zalo://autoreply" => {
+                    if let Some(tid) = bound {
+                        return Some(json!({
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {
+                                "code": -32000,
+                                "message": format!("Resource zalo://autoreply is blocked for thread-bound MCP session ({tid})")
+                            }
+                        }));
+                    }
                     let rules = load_autoreply_rules();
                     serde_json::to_string_pretty(&rules).unwrap_or_else(|_| "[]".into())
                 }
@@ -747,6 +762,7 @@ async fn execute_tool_call(
             };
             let items: Vec<Value> = threads
                 .into_iter()
+                .filter(|t| bound.as_deref().is_none_or(|tid| t.id == tid))
                 .take(limit)
                 .map(|t| {
                     json!({
@@ -1580,7 +1596,11 @@ pub async fn read_http_request<R: AsyncReadExt + Unpin>(
             if let Some(end) = find_header_end(&buf) {
                 let head = String::from_utf8_lossy(&buf[..end]).into_owned();
                 let cl = parse_content_length(&head)?;
-                if end + 4 + cl > MAX_HTTP_REQUEST_BYTES {
+                if end
+                    .checked_add(4)
+                    .and_then(|n| n.checked_add(cl))
+                    .is_none_or(|n| n > MAX_HTTP_REQUEST_BYTES)
+                {
                     return Err((413, "Request entity too large"));
                 }
                 header_end = Some(end);

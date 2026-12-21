@@ -304,9 +304,35 @@ pub fn pick_attachments(mode: PickMode) -> Option<Vec<PathBuf>> {
     (!picked.is_empty()).then_some(picked)
 }
 
+/// Sanitize an untrusted attachment display name into a safe bare filename for Save As dialogs.
+fn sanitize_save_basename(raw: &str) -> String {
+    let leaf = raw
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    let cleaned: String = leaf
+        .chars()
+        .map(|c| {
+            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_start_matches(['.', '-', ' ']).trim();
+    if trimmed.is_empty() {
+        "file".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 /// Native OS Save As dialog returning the chosen destination file path (`None` on cancel).
 pub fn pick_save_file_path(default_name: &str) -> Option<PathBuf> {
-    pick_native_save_file(default_name)
+    let safe_name = sanitize_save_basename(default_name);
+    pick_native_save_file(&safe_name)
 }
 
 /// Single-file native dialog for settings flows (history import). Blocking.
@@ -629,7 +655,7 @@ fn pick_native_save_file(default_name: &str) -> Option<PathBuf> {
         "zenity",
         &["--file-selection", "--save", "--confirm-overwrite", &fn_arg],
     )
-    .or_else(|| run_dialog_command("kdialog", &["--getsavefilename", default_name]))?
+    .or_else(|| run_dialog_command("kdialog", &["--getsavefilename", "--", default_name]))?
     .into_iter()
     .next()
 }

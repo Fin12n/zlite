@@ -113,7 +113,7 @@ impl LoginFailure {
         });
         Self {
             kind: LoginFailureKind::from_parts(session_code, network, &err.to_string()),
-            detail: truncate_chars(&format_transport_error(err), DETAIL_MAX_CHARS),
+            detail: truncate_chars(&scrub_secrets(&format_transport_error(err)), DETAIL_MAX_CHARS),
         }
     }
 
@@ -138,9 +138,20 @@ impl LoginFailure {
 }
 
 /// Keys whose values never reach a log line; longer keys first so `password` wins over `passw`.
-const SECRET_KEYS: [&str; 11] = [
-    "zpw_sek", "zpw_enk", "zcid_ext", "zcid", "password", "passw", "cookie", "signkey", "token",
-    "imei", "secret_key",
+const SECRET_KEYS: [&str; 13] = [
+    "proxy-authorization",
+    "authorization",
+    "zpw_sek",
+    "zpw_enk",
+    "zcid_ext",
+    "zcid",
+    "password",
+    "passw",
+    "cookie",
+    "signkey",
+    "token",
+    "imei",
+    "secret_key",
 ];
 
 /// Replace the value after any [`SECRET_KEYS`] entry followed by `=` or `:` with `<redacted>`.
@@ -175,13 +186,32 @@ fn scrub_secrets(text: &str) -> String {
     out
 }
 
-/// After a key ending at `at`: the byte span of its value when a `=` or `:` follows.
+/// After a key ending at `at`: the byte span of its value when a `=` or `:` follows
+/// (handles optional JSON quote around the key, quoted values, and `Basic`/`Bearer` schemes).
 fn secret_value_span(text: &str, at: usize) -> Option<(usize, usize)> {
-    let rest = &text[at..];
-    let after_key = rest.trim_start();
+    let mut after_key = text[at..].trim_start();
+    if let Some(stripped) = after_key.strip_prefix('"').or_else(|| after_key.strip_prefix('\'')) {
+        after_key = stripped.trim_start();
+    }
     let sep = after_key.chars().next().filter(|c| *c == '=' || *c == ':')?;
     let value = after_key[sep.len_utf8()..].trim_start();
     let start = text.len() - value.len();
+    if let Some(quote) = value.chars().next().filter(|c| *c == '"' || *c == '\'') {
+        let inner = &value[quote.len_utf8()..];
+        let inner_end = inner.find(quote).map(|i| i + quote.len_utf8()).unwrap_or(inner.len());
+        return Some((start, start + quote.len_utf8() + inner_end));
+    }
+    let lower_val = value.to_ascii_lowercase();
+    for scheme in ["bearer ", "basic "] {
+        if lower_val.starts_with(scheme) {
+            let tok = value[scheme.len()..].trim_start();
+            let tok_len = tok
+                .find(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | ',' | '"' | '\'' | ')'))
+                .unwrap_or(tok.len());
+            let tok_end = (text.len() - tok.len()) + tok_len;
+            return Some((start, tok_end));
+        }
+    }
     let len = value
         .find(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | ',' | '"' | '\'' | ')'))
         .unwrap_or(value.len());

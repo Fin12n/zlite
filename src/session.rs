@@ -1547,7 +1547,20 @@ impl Session {
                 .iter()
                 .filter_map(|x| x.as_str())
                 .map(|s| s.trim_end_matches('/').to_string())
-                .filter(|s| s.starts_with("wss://") || s.starts_with("ws://"))
+                .filter(|s| {
+                    s.starts_with("wss://")
+                        && reqwest::Url::parse(s).ok().is_some_and(|u| {
+                            u.host_str().is_some_and(|h| {
+                                let h = h.to_ascii_lowercase();
+                                h == "zalo.me"
+                                    || h.ends_with(".zalo.me")
+                                    || h == "zaloapp.com"
+                                    || h.ends_with(".zaloapp.com")
+                                    || h == "zdn.vn"
+                                    || h.ends_with(".zdn.vn")
+                            })
+                        })
+                })
                 .collect();
             if !list.is_empty() {
                 self.domains.ws = list;
@@ -1649,12 +1662,13 @@ impl Session {
     }
 
     /// Client for attachment downloads: the session's cookies and proxy, a connect timeout,
-    /// and no total deadline, so a large file on a slow line is not cut off after 35 s.
+    /// redirect-safe Zalo host policy, and no total deadline, so a large file on a slow line
+    /// is not cut off after 35 s.
     pub fn download_client(&self) -> Result<Client> {
         build_http_client_inner(
             &self.jar,
             self.proxy_url.as_deref(),
-            reqwest::redirect::Policy::default(),
+            crate::endpoints::trusted_zalo_redirect_policy(),
             None,
         )
     }
@@ -2052,8 +2066,25 @@ pub fn redact_url(url: &str) -> String {
         "imei",
         "computer_name",
     ];
-    let Some((base, query)) = url.split_once('?') else {
-        return url.to_string();
+    let masked = if let Some(scheme_pos) = url.find("://") {
+        let auth_start = scheme_pos + 3;
+        let rest = &url[auth_start..];
+        let path_sep = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let authority = &rest[..path_sep];
+        if let Some(at_pos) = authority.rfind('@') {
+            format!(
+                "{}***:***{}",
+                &url[..auth_start],
+                &rest[at_pos..]
+            )
+        } else {
+            url.to_string()
+        }
+    } else {
+        url.to_string()
+    };
+    let Some((base, query)) = masked.split_once('?') else {
+        return masked;
     };
     let cleaned: Vec<String> = query
         .split('&')
@@ -2115,11 +2146,19 @@ fn format_reqwest_error_chain(err: &reqwest::Error) -> String {
     parts.join(": ")
 }
 
-/// Redact any `http://` or `https://` URLs inside free-form error text using [`redact_url`].
+/// Redact any `http(s)://`, `socks5(h)://`, or `ws(s)://` URLs inside free-form error text.
 pub fn redact_urls_in_text(text: &str) -> String {
+    const SCHEMES: &[&str] = &[
+        "https://",
+        "http://",
+        "socks5h://",
+        "socks5://",
+        "wss://",
+        "ws://",
+    ];
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(pos) = rest.find("https://").or_else(|| rest.find("http://")) {
+    while let Some(pos) = SCHEMES.iter().filter_map(|s| rest.find(s)).min() {
         out.push_str(&rest[..pos]);
         let after = &rest[pos..];
         let end = after

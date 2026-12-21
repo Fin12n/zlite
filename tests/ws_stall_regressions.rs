@@ -506,3 +506,16 @@ fn refused_credentials_wait_out_a_doubling_cooldown() {
     let shown = format!("{second:?}");
     assert!(!shown.contains("100") && !shown.contains("sek-a"), "{shown}");
 }
+
+/// The GUI worker reads no clock itself (invariant R7): it asks `socket.rs` through the
+/// `_now` helpers, which keep the same cooldown.
+#[tokio::test]
+async fn the_worker_uses_the_clock_reading_refusal_helpers() {
+    let refused = zalo_rust::socket::RefusedCredentials::after_refusal_now(None, "100", "sek-a");
+    assert!(refused.holds_now("100", "sek-a"));
+    assert!(!refused.holds_now("100", "sek-b"));
+    let worker = std::fs::read_to_string("src/gui/worker.rs").expect("worker").replace("\r\n", "\n");
+    assert!(worker.contains(".is_some_and(|r| r.holds_now(&cur_uin, &cur_sek))"));
+    assert!(worker.contains("RefusedCredentials::after_refusal_now("));
+    assert!(!worker.contains("tokio::time::Instant::now()"));
+}

@@ -508,6 +508,16 @@ impl RefusedCredentials {
         now < self.until && self.uin == uin && self.sek_fingerprint == sek_fingerprint(zpw_sek)
     }
 
+    /// [`Self::after_refusal`] at the current tokio time (the GUI worker must not read clocks).
+    pub fn after_refusal_now(previous: Option<&Self>, uin: &str, zpw_sek: &str) -> Self {
+        Self::after_refusal(previous, uin, zpw_sek, tokio::time::Instant::now())
+    }
+
+    /// [`Self::holds`] at the current tokio time.
+    pub fn holds_now(&self, uin: &str, zpw_sek: &str) -> bool {
+        self.holds(uin, zpw_sek, tokio::time::Instant::now())
+    }
+
     /// Consecutive refusals of these credentials.
     pub fn strikes(&self) -> u32 {
         self.strikes

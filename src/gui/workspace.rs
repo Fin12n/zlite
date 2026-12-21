@@ -5736,6 +5736,7 @@ impl ZaloGuiApp {
                                                     ));
                                                     if let Some(tx) = WORKER_TX.get() {
                                                         let _ = tx.send(WorkerCmd::DownloadFile {
+                                                            origin: self.download_origin(),
                                                             url: furl.clone(),
                                                             file_name: fname.clone(),
                                                             download_dir: self
@@ -6471,6 +6472,46 @@ impl ZaloGuiApp {
                 ui.set_max_width(central_rect.width());
                 let header_narrow = central_rect.width() < 460.0;
                 let header_compact = central_rect.width() < 560.0;
+                let mut cancel_download = None;
+                let shown_origin = self.download_origin();
+                let shown_downloads: Vec<(u64, String)> = self
+                    .active_downloads
+                    .iter()
+                    .filter(|(_, d)| d.origin == shown_origin)
+                    .map(|(id, d)| {
+                        (
+                            *id,
+                            crate::download::progress_text(&d.file_name, d.received, d.total),
+                        )
+                    })
+                    .collect();
+                if !shown_downloads.is_empty() {
+                    egui::ScrollArea::vertical()
+                        .id_salt("download_notices")
+                        .max_height(DOWNLOAD_NOTICES_MAX_HEIGHT)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for (id, text) in &shown_downloads {
+                                ui.push_id(("download_notice", *id), |ui| {
+                                    let row = Vec2::new(ui.available_width(), DOWNLOAD_NOTICE_ROW_HEIGHT);
+                                    let clicked = ui
+                                        .allocate_ui_with_layout(row, Layout::top_down(Align::Min), |ui| {
+                                            ui.set_max_height(DOWNLOAD_NOTICE_ROW_HEIGHT);
+                                            download_notice(ui, pal, text)
+                                        })
+                                        .inner;
+                                    if clicked {
+                                        cancel_download = Some(*id);
+                                    }
+                                });
+                            }
+                        });
+                }
+                if let Some(id) = cancel_download {
+                    if let Some(tx) = WORKER_TX.get() {
+                        let _ = tx.send(WorkerCmd::CancelDownload { id });
+                    }
+                }
                 if let Some((thread_id, thread_name, thread_avatar, is_group, _msg_count, thread_vanish)) =
                     thread_meta
                 {
@@ -9469,6 +9510,7 @@ impl ZaloGuiApp {
                                     ));
                                     if let Some(tx) = WORKER_TX.get() {
                                         let _ = tx.send(WorkerCmd::DownloadFile {
+                                            origin: self.download_origin(),
                                             url,
                                             file_name,
                                             download_dir: self.settings.download_dir.clone(),
@@ -9485,6 +9527,7 @@ impl ZaloGuiApp {
                                     is_media,
                                 } => {
                                     let scope = backup_media_scope();
+                                    let origin = self.download_origin();
                                     std::thread::spawn(move || {
                                         let Some(dest_path) =
                                             super::attachments::pick_save_file_path(&file_name)
@@ -9511,6 +9554,7 @@ impl ZaloGuiApp {
                                                 });
                                             } else {
                                                 let _ = tx.send(WorkerCmd::DownloadFile {
+                                                    origin,
                                                     url,
                                                     file_name: chosen_name,
                                                     download_dir: dir_str,
@@ -13277,6 +13321,39 @@ impl ZaloGuiApp {
         }
     }
 
+}
+
+/// Tallest the stack of download notices may grow (about three rows); more downloads scroll.
+const DOWNLOAD_NOTICES_MAX_HEIGHT: f32 = 132.0;
+
+/// Height of one download notice row, so a single notice never fills the whole stack.
+const DOWNLOAD_NOTICE_ROW_HEIGHT: f32 = 44.0;
+
+/// One download progress row: the progress text and a "Hủy" button. Returns true when the
+/// button was clicked.
+fn download_notice(ui: &mut egui::Ui, pal: &ThemePalette, text: &str) -> bool {
+    let mut clicked = false;
+    egui::Frame::NONE
+        .fill(pal.bg_elevated)
+        .stroke(Stroke::new(1.0_f32, pal.border))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(12, 6))
+        .outer_margin(Margin::symmetric(12, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                clicked = ui.small_button("Hủy").clicked();
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                    draw_lucide_icon(ui.painter(), icon_rect.center(), lucide::DOWNLOAD, 14.0, pal.primary);
+                    ui.add(
+                        egui::Label::new(RichText::new(text).size(12.5).color(pal.text_primary))
+                            .truncate(),
+                    );
+                });
+            });
+        });
+    clicked
 }
 
 /// Highlight the exact resolved row and optionally center it in the message viewport.

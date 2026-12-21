@@ -21,22 +21,11 @@ Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối 
 
 ![Giao diện ctdozlite v0.1.9 Native trên Windows 11](ctdozlite_landing/assets/app-real.png)
 
-<details>
-<summary><strong>Xem thêm ảnh chụp giao diện v0.1.9 (Dark/Light, :emoji, Nhãn dán, In ảnh, Gọi Video)</strong></summary>
-
-| Cài đặt (Dark Mode) | Cài đặt (Light Mode) |
-| :---: | :---: |
-| ![Cài đặt Dark Mode](ctdozlite_landing/assets/shot-settings-dark.webp) | ![Cài đặt Light Mode](ctdozlite_landing/assets/shot-settings-light.webp) |
-
-| Gợi ý `:emoji` shortcode (`#318`) | Nhãn dán & Emoji nổi |
-| :---: | :---: |
-| ![Gợi ý emoji shortcode](ctdozlite_landing/assets/shot-emoji.webp) | ![Popover Nhãn dán và Emoji](ctdozlite_landing/assets/shot-stickers.webp) |
-
-| In ảnh trực tiếp (`#277`) | Gọi Video ZRTP thuần Rust |
-| :---: | :---: |
-| ![Cửa sổ in ảnh trực tiếp](ctdozlite_landing/assets/shot-print.webp) | ![Cửa sổ gọi video ZRTP](ctdozlite_landing/assets/shot-call.webp) |
-
-</details>
+| Cài đặt (Dark Mode) | Cài đặt (Light Mode) | Gợi ý `:emoji` (`#318`) |
+| :---: | :---: | :---: |
+| ![Cài đặt Dark Mode](ctdozlite_landing/assets/shot-settings-dark.webp) | ![Cài đặt Light Mode](ctdozlite_landing/assets/shot-settings-light.webp) | ![Gợi ý emoji shortcode](ctdozlite_landing/assets/shot-emoji.webp) |
+| **Nhãn dán & Emoji nổi** | **In ảnh trực tiếp (`#277`)** | **Gọi Video ZRTP thuần Rust** |
+| ![Popover Nhãn dán và Emoji](ctdozlite_landing/assets/shot-stickers.webp) | ![Cửa sổ in ảnh trực tiếp](ctdozlite_landing/assets/shot-print.webp) | ![Cửa sổ gọi video ZRTP](ctdozlite_landing/assets/shot-call.webp) |
 
 ---
 

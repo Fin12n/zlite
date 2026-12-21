@@ -1468,11 +1468,11 @@ window.CTD_CONTRIBUTORS = [
     "name": "@bangpham9706",
     "avatar": "BP",
     "type": "platform",
-    "tag": "GitHub PR (#311, #312)",
+    "tag": "GitHub PR (#311, #312, #313, #316)",
     "role": "PR #311 & #312: Giao diện Hệ thống Sáng/Tối & Thông báo D-Bus GNOME trên Linux",
     "detail": "Đóng góp theo dõi chế độ Sáng/Tối theo hệ điều hành trên Linux (#311) và gửi thông báo trực tiếp qua D-Bus giúp GNOME gom nhóm kèm biểu tượng ứng dụng (#312).",
     "status": "active",
-    "statusText": "Đã ghi nhận",
+    "statusText": "Đã đưa vào v0.1.9",
     "source": "GitHub ctdozlite"
   },
   {
@@ -1484,7 +1484,67 @@ window.CTD_CONTRIBUTORS = [
     "role": "PR #293: Cải tiến Win32 DWM & Windows 11 Snap Layouts",
     "detail": "Đóng góp nghiên cứu & hiện thực hóa hỗ trợ Windows 11 Snap Layouts, hiệu ứng cửa sổ DWM và xử lý nháy khung đen khi chuyển tiêu điểm (#293).",
     "status": "active",
-    "statusText": "Đã ghi nhận",
+    "statusText": "Đã đưa vào v0.1.9",
+    "source": "GitHub ctdozlite"
+  },
+  {
+    "id": 125,
+    "name": "@thetommylong",
+    "avatar": "TL",
+    "type": "feat",
+    "tag": "GitHub PR (#318)",
+    "role": "PR #318: Gợi ý :emoji shortcode trong khung soạn tin & đồng bộ nháp/trả lời",
+    "detail": "Đóng góp popover gợi ý mã ngắn :emoji lọc theo bộ Twemoji hiển thị được, điều hướng bàn phím mượt và sửa đồng bộ vòng đời bản nháp/trả lời trích dẫn khi gửi tin (#318).",
+    "status": "active",
+    "statusText": "Đã đưa vào v0.1.9",
+    "source": "GitHub ctdozlite"
+  },
+  {
+    "id": 126,
+    "name": "@hotamago",
+    "avatar": "HT",
+    "type": "platform",
+    "tag": "GitHub PR (#317, #323)",
+    "role": "PR #317 & #323: Wayland app_id & thoát sạch khi mất kết nối X11 trên Linux",
+    "detail": "Đóng góp bật feature wayland/x11 gửi app_id khớp ctdozlite.desktop kèm quy tắc bất biến R13 (#317) và XSetIOErrorHandler gọi _exit(1) tránh treo khi mất máy chủ X11 (#323).",
+    "status": "active",
+    "statusText": "Đã đưa vào v0.1.9",
+    "source": "GitHub ctdozlite"
+  },
+  {
+    "id": 127,
+    "name": "@thanhlouis",
+    "avatar": "TL",
+    "type": "feat",
+    "tag": "GitHub Issue (#306)",
+    "role": "Issue #306: Sao chép dữ liệu hình ảnh bitmap/PNG ra clipboard",
+    "detail": "Đề xuất và kiểm thử tính năng sao chép trực tiếp ảnh (PNG + 32-bit DIB trên Windows, PNG trên macOS/Linux) từ menu chuột phải và phím tắt Ctrl+C trong ImageViewer (#306).",
+    "status": "active",
+    "statusText": "Đã đưa vào v0.1.9",
+    "source": "GitHub ctdozlite"
+  },
+  {
+    "id": 128,
+    "name": "@tunkyothedev",
+    "avatar": "TK",
+    "type": "bug",
+    "tag": "GitHub Issue (#309, #310)",
+    "role": "Issue #309 & #310: Báo lỗi căn lề thẻ OA & mở cửa sổ từ tray Linux Wayland",
+    "detail": "Báo lỗi thẻ OA/tin nhắn bị cắt mép trái trên khung chat hẹp (#309) và lỗi thu gọn/mở lại từ system tray trên Linux Wayland (#310).",
+    "status": "active",
+    "statusText": "Đã đưa vào v0.1.9",
+    "source": "GitHub ctdozlite"
+  },
+  {
+    "id": 129,
+    "name": "@atoneusmax",
+    "avatar": "AM",
+    "type": "bug",
+    "tag": "GitHub Issue (#314)",
+    "role": "Issue #314: Báo lỗi thiếu OpenGL 2.0+ khi chạy bản portable trên Windows 10",
+    "detail": "Báo lỗi thiếu OpenGL khi khởi chạy trên Windows 10 giúp bổ sung hộp thoại chẩn đoán tiếng Việt, ghi nhận mã Win32 SEH và nâng stack Windows lên 8 MB (#314).",
+    "status": "active",
+    "statusText": "Đã đưa vào v0.1.9",
     "source": "GitHub ctdozlite"
   }
 ];

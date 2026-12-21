@@ -2958,6 +2958,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         let mut ws_rx: Option<
                             tokio::sync::mpsc::UnboundedReceiver<crate::socket::WsEvent>,
                         > = None;
+                        let mut ws_status: Option<
+                            tokio::sync::watch::Receiver<crate::socket::LinkStatus>,
+                        > = None;
+                        // Credentials the server refused over AUTHEN wait out a cooldown
+                        // before a new socket; the HTTP path still decides about expiry.
+                        let mut ws_refused: Option<crate::socket::RefusedCredentials> = None;
                         let mut ws_sek = String::new();
                         let mut ws_uin = String::new();
                         loop {
@@ -2970,12 +2976,19 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .map(|l| l.uin.as_str())
                                     .unwrap_or_default()
                                     .to_string();
+                                let refused = ws_refused.as_ref().is_some_and(|r| {
+                                    r.holds(&cur_uin, &cur_sek, tokio::time::Instant::now())
+                                });
                                 if !cur_sek.is_empty()
+                                    && !refused
                                     && (ws_rx.is_none() || ws_sek != cur_sek || ws_uin != cur_uin)
                                 {
                                     ws_sek = cur_sek;
                                     ws_uin = cur_uin;
-                                    ws_rx = Some(crate::socket::spawn(s_snap.clone()));
+                                    let (rx, status) =
+                                        crate::socket::spawn_with_status(s_snap.clone());
+                                    ws_rx = Some(rx);
+                                    ws_status = Some(status);
                                 }
                                 if let Some(rx) = ws_rx.as_mut() {
                                     let ws_gen = crate::account_manager::account_epoch();
@@ -3204,7 +3217,28 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             }
                                         }
                                         Ok(None) => {
+                                            let rejected = ws_status.as_ref().is_some_and(|st| {
+                                                matches!(
+                                                    *st.borrow(),
+                                                    crate::socket::LinkStatus::AuthRejected { .. }
+                                                )
+                                            });
+                                            if rejected {
+                                                let next = crate::socket::RefusedCredentials::after_refusal(
+                                                    ws_refused.as_ref(),
+                                                    &ws_uin,
+                                                    &ws_sek,
+                                                    tokio::time::Instant::now(),
+                                                );
+                                                crate::logger::log_sync(&format!(
+                                                    "WS session refused by the server (strike {}), waiting {}s before reconnecting",
+                                                    next.strikes(),
+                                                    crate::socket::auth_rejection_cooldown(next.strikes()).as_secs()
+                                                ));
+                                                ws_refused = Some(next);
+                                            }
                                             ws_rx = None;
+                                            ws_status = None;
                                             tokio::time::sleep(Duration::from_secs(2)).await;
                                         }
                                         Err(_) => {}
@@ -3214,6 +3248,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             } else {
                                 ws_rx = None;
+                                ws_status = None;
                                 ws_sek.clear();
                                 ws_uin.clear();
                                 tokio::time::sleep(Duration::from_secs(3)).await;

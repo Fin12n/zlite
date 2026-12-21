@@ -3,581 +3,444 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Tổng hợp lỗi cần sửa - ctdozlite</title>
-<meta name="description" content="Tổng hợp toàn bộ lỗi do cộng đồng báo cáo, phân loại theo mức độ ưu tiên và đối chiếu với mã nguồn ctdozlite.">
+<title>Issues &amp; Pull Requests — ctdozlite v0.1.9</title>
+<meta name="description" content="Theo dõi minh bạch toàn bộ GitHub Issues, Pull Requests và lịch sử xử lý lỗi của ctdozlite.">
 <meta name="robots" content="index, follow">
+<link rel="canonical" href="https://ctdozlite.ctdo.net/issues.html">
 <link rel="icon" href="assets/app_icon.png">
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
 <style>
-  :root {
-    --radius-card: 12px;
-    --radius-btn: 8px;
-    --radius-chip: 999px;
-    --max: 1080px;
-    --sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
-    --mono: 'JetBrains Mono', ui-monospace, monospace;
-    --ease: cubic-bezier(0.16, 1, 0.3, 1);
-  }
+:root {
+  --bg: #070A10;
+  --bg-2: #0E131E;
+  --bg-3: #161E2E;
+  --surface: #111826;
+  --surface-hover: #1A2438;
+  --border: rgba(203, 213, 225, 0.14);
+  --border-strong: rgba(203, 213, 225, 0.26);
+  --text: #F8FAFC;
+  --text-2: #CBD5E1;
+  --text-3: #94A3B8;
+  --accent: #38BDF8;
+  --accent-ink: #04111D;
+  --accent-soft: rgba(56, 189, 248, 0.14);
+  --rust: #FB923C;
+  --rust-soft: rgba(251, 146, 60, 0.14);
+  --ok: #4ADE80;
+  --ok-soft: rgba(74, 222, 128, 0.14);
+  --purple: #C084FC;
+  --purple-soft: rgba(192, 132, 252, 0.14);
+  --radius-card: 16px;
+  --radius-pill: 999px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
 
-  html[data-theme="dark"] {
-    --bg: #282c34;
-    --surface: #2c313a;
-    --surface-2: #353b45;
-    --text: #e5e5e6;
-    --text-2: #abb2bf;
-    --text-muted: #5c6370;
-    --border: #181a1f;
-    --accent: #61afef;
-    --accent-contrast: #21252b;
-    --accent-soft: rgba(97, 175, 239, 0.15);
-  }
+[data-theme="light"] {
+  --bg: #F8FAFC;
+  --bg-2: #F1F5F9;
+  --bg-3: #E2E8F0;
+  --surface: #FFFFFF;
+  --surface-hover: #F1F5F9;
+  --border: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(15, 23, 42, 0.24);
+  --text: #0F172A;
+  --text-2: #334155;
+  --text-3: #475569;
+  --accent: #0369A1;
+  --accent-ink: #FFFFFF;
+  --accent-soft: rgba(3, 105, 161, 0.1);
+  --rust: #C2410C;
+  --rust-soft: rgba(194, 65, 12, 0.1);
+  --ok: #15803D;
+  --ok-soft: rgba(21, 128, 61, 0.1);
+  --purple: #7E22CE;
+  --purple-soft: rgba(126, 34, 206, 0.1);
+}
 
-  html[data-theme="light"] {
-    --bg: #fafafa;
-    --surface: #ffffff;
-    --surface-2: #f0f0f1;
-    --text: #202227;
-    --text-2: #383a42;
-    --text-muted: #a0a1a7;
-    --border: #e5e5e6;
-    --accent: #4078f2;
-    --accent-contrast: #ffffff;
-    --accent-soft: rgba(64, 120, 242, 0.12);
-  }
+*, *::before, *::after { box-sizing: border-box; }
+html { color-scheme: dark; scroll-behavior: smooth; }
+[data-theme="light"] { color-scheme: light; }
 
-  * { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
 
-  body {
-    background: var(--bg);
-    color: var(--text-2);
-    font-family: var(--sans);
-    font-size: 15.5px;
-    line-height: 1.65;
-    -webkit-font-smoothing: antialiased;
-    overflow-x: hidden;
-    transition: background-color 0.28s var(--ease), color 0.28s var(--ease);
-  }
+::selection { background: var(--accent); color: var(--accent-ink); }
+a { color: inherit; text-decoration: none; text-underline-offset: 4px; }
+button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; }
+code, .mono { font-family: var(--font-mono); }
+.num { font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+.wrap { width: min(1160px, calc(100% - 40px)); margin-inline: auto; }
 
-  a { color: var(--accent); text-decoration: none; }
-  a:hover { text-decoration: underline; }
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--border);
+}
+.nav-row {
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+.brand img { width: 26px; height: 26px; border-radius: 7px; }
+.ver-pill {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.nav-links a:hover, .nav-links a[aria-current="page"] { color: var(--text); }
+.nav-right { display: flex; align-items: center; gap: 10px; }
 
-  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
+.theme-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
+}
+.theme-btn:hover { background: var(--surface-hover); color: var(--text); }
+.theme-btn svg { width: 16px; height: 16px; }
+[data-theme="dark"] .icon-moon { display: none; }
+[data-theme="light"] .icon-sun { display: none; }
 
-  header.nav {
-    position: sticky;
-    top: 0;
-    z-index: 50;
-    border-bottom: 1px solid var(--border);
-    background: color-mix(in srgb, var(--bg) 85%, transparent);
-    backdrop-filter: blur(14px);
-  }
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.btn-primary { background: var(--accent); color: var(--accent-ink); }
+.btn-primary:hover { filter: brightness(1.08); }
 
-  .nav-in { height: 70px; display: flex; align-items: center; justify-content: space-between; }
+/* Hero */
+.hero {
+  padding: clamp(52px, 7vh, 80px) 0 44px;
+  border-bottom: 1px solid var(--border);
+}
+.hero h1 {
+  margin: 0;
+  font-size: clamp(2.1rem, 4.4vw, 3.4rem);
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.032em;
+}
+.hero p { margin: 14px 0 0; max-width: 62ch; color: var(--text-2); font-size: 15.5px; }
 
-  .logo { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; }
-  .logo img { width: 24px; height: 24px; border-radius: 6px; }
-  .logo span { font-family: var(--mono); font-size: 14px; font-weight: 600; }
+.stats-bar {
+  margin-top: 32px;
+  padding-top: 22px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 20px;
+}
+.stat-item strong {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: clamp(1.5rem, 2.8vw, 2.2rem);
+  font-weight: 600;
+  color: var(--text);
+}
+.stat-item strong.ok { color: var(--ok); }
+.stat-item strong.accent { color: var(--accent); }
+.stat-item span { display: block; margin-top: 4px; font-size: 13.5px; color: var(--text-3); }
 
-  .nav-right { display: flex; align-items: center; gap: 10px; }
+/* Main GitHub Feed */
+.section { padding: 56px 0; border-bottom: 1px solid var(--border); }
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 24px;
+}
+.search-input {
+  flex: 1 1 260px;
+  max-width: 380px;
+  height: 42px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.search-input::placeholder { color: var(--text-3); }
+.search-input:focus { border-color: var(--accent); outline: none; }
 
-  .theme-toggle {
-    display: inline-flex;
-    align-items: center;
-    height: 34px;
-    padding: 0 4px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-chip);
-    background: var(--surface);
-    cursor: pointer;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--text-2);
-  }
+.filter-bar { display: flex; flex-wrap: wrap; gap: 8px; }
+.f-btn {
+  padding: 7px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.f-btn.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
 
-  .theme-toggle b {
-    display: inline-flex;
-    align-items: center;
-    height: 26px;
-    padding: 0 9px;
-    border-radius: var(--radius-chip);
-    font-weight: 500;
-  }
+.gh-list { border-top: 1px solid var(--border); }
+.gh-row {
+  display: grid;
+  grid-template-columns: 78px 1fr auto;
+  gap: 18px;
+  align-items: start;
+  padding: 18px 10px;
+  border-bottom: 1px solid var(--border);
+  transition: background 160ms var(--ease-out);
+}
+.gh-row:hover { background: var(--bg-2); }
+.gh-num { font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--text-3); padding-top: 2px; }
+.gh-title {
+  display: block;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+}
+.gh-title:hover { color: var(--accent); text-decoration: underline; }
+.gh-meta {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+.gh-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-weight: 500;
+}
+.gh-author:hover { color: var(--accent); }
+.gh-author img { width: 18px; height: 18px; border-radius: 50%; }
+.gh-badges { display: flex; gap: 8px; align-items: center; }
+.badge {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+}
+.badge.pr { background: var(--purple-soft); color: var(--purple); }
+.badge.open { background: var(--ok-soft); color: var(--ok); }
+.badge.closed { background: var(--bg-3); color: var(--text-3); }
+.badge.merged { background: var(--purple-soft); color: var(--purple); }
 
-  html[data-theme="dark"] .theme-toggle .t-dark,
-  html[data-theme="light"] .theme-toggle .t-light {
-    background: var(--accent);
-    color: var(--accent-contrast);
-  }
+.pager {
+  margin-top: 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.pager[hidden] { display: none; }
+.pager-info { font-size: 13.5px; color: var(--text-3); }
+.pager-btns { display: flex; gap: 6px; }
+.page-btn {
+  min-width: 36px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-2);
+}
+.page-btn[aria-current="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+.page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    height: 38px;
-    padding: 0 16px;
-    border-radius: var(--radius-btn);
-    font-size: 13.5px;
-    font-weight: 500;
-    white-space: nowrap;
-    border: 1px solid transparent;
-    cursor: pointer;
-    transition: background-color 0.18s var(--ease);
-  }
+/* Collapsible Legacy Archive */
+.archive-box {
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  padding: 20px 24px;
+}
+.archive-box summary {
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.archive-box summary::-webkit-details-marker { display: none; }
+.archive-note { margin: 12px 0 20px; font-size: 14px; color: var(--text-2); }
+.legacy-row {
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
+}
+.legacy-row strong { display: block; font-size: 15px; color: var(--text); }
+.legacy-row p { margin: 6px 0 0; font-size: 13.5px; color: var(--text-2); }
 
-  .btn-sm { height: 32px; padding: 0 12px; font-size: 12.5px; }
-  .btn-primary { background: var(--accent); color: var(--accent-contrast); font-weight: 600; text-decoration: none; }
-  .btn-primary:hover { background: color-mix(in srgb, var(--accent) 85%, #000000); text-decoration: none; }
-  .btn-ghost { background: var(--surface); color: var(--text); border-color: var(--border); text-decoration: none; }
-  .btn-ghost:hover { background: var(--surface-2); text-decoration: none; }
+footer {
+  border-top: 1px solid var(--border);
+  padding: 36px 0 48px;
+  background: var(--bg-2);
+}
+.foot-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 20px;
+  font-size: 14px;
+  color: var(--text-3);
+}
+.foot-links { display: flex; flex-wrap: wrap; gap: 18px 24px; color: var(--text-2); }
+.foot-links a:hover { color: var(--text); }
 
-  main { padding: 50px 0 90px; }
-
-  .eyebrow {
-    font-family: var(--mono);
-    font-size: 11px;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--accent);
-    margin-bottom: 12px;
-  }
-
-  h1 {
-    font-size: clamp(30px, 4vw, 44px);
-    color: var(--text);
-    letter-spacing: -0.03em;
-    line-height: 1.15;
-    margin-bottom: 14px;
-    font-weight: 700;
-  }
-
-  .lead { font-size: 16.5px; max-width: 70ch; color: var(--text-2); line-height: 1.6; }
-
-  .stat-row {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px;
-    margin: 30px 0 44px;
-  }
-
-  .stat {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    padding: 16px 18px;
-    border-top-width: 3px;
-  }
-
-  .stat.p0 { border-top-color: #e06c75; }
-  .stat.p1 { border-top-color: #e5c07b; }
-  .stat.p2 { border-top-color: #61afef; }
-  .stat.all { border-top-color: var(--text-muted); }
-
-  .stat-num {
-    font-family: var(--mono);
-    font-size: 26px;
-    font-weight: 600;
-    color: var(--text);
-    line-height: 1.2;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .stat-label { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
-
-  .section-title {
-    font-size: 20px;
-    font-weight: 600;
-    color: var(--text);
-    margin: 40px 0 18px;
-    letter-spacing: -0.02em;
-  }
-
-  .issue {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-left-width: 4px;
-    border-radius: var(--radius-card);
-    padding: 24px 26px;
-    margin-bottom: 16px;
-  }
-
-  .issue.p0 { border-left-color: #e06c75; }
-  .issue.p1 { border-left-color: #e5c07b; }
-  .issue.p2 { border-left-color: #61afef; }
-
-  .issue-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-    margin-bottom: 12px;
-  }
-
-  .issue-title {
-    font-size: 17px;
-    font-weight: 600;
-    color: var(--text);
-    line-height: 1.4;
-    letter-spacing: -0.01em;
-  }
-
-  .badges { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
-
-  .badge {
-    font-family: var(--mono);
-    font-size: 10px;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    padding: 3px 8px;
-    border-radius: 4px;
-    border: 1px solid;
-    white-space: nowrap;
-  }
-
-  .badge.p0 { color: #e06c75; border-color: rgba(224,108,117,0.4); background: rgba(224,108,117,0.1); }
-  .badge.p1 { color: #e5c07b; border-color: rgba(229,192,123,0.4); background: rgba(229,192,123,0.1); }
-  .badge.p2 { color: #61afef; border-color: rgba(97,175,239,0.4); background: rgba(97,175,239,0.1); }
-  .badge.area { color: var(--text-2); border-color: var(--border); background: var(--surface-2); }
-  .badge.dup { color: #98c379; border-color: rgba(152,195,121,0.4); background: rgba(152,195,121,0.1); }
-
-  .field { margin-top: 14px; }
-
-  .field-label {
-    font-family: var(--mono);
-    font-size: 10.5px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--text-muted);
-    margin-bottom: 5px;
-  }
-
-  .field-body { font-size: 14px; color: var(--text-2); line-height: 1.6; }
-
-  .field-body code {
-    font-family: var(--mono);
-    font-size: 12.5px;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 1px 5px;
-    color: var(--text);
-  }
-
-  .files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-
-  .file-chip {
-    font-family: var(--mono);
-    font-size: 11.5px;
-    color: var(--accent);
-    background: var(--accent-soft);
-    border-radius: 4px;
-    padding: 2px 7px;
-  }
-
-  .reporters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-
-  .reporter {
-    font-size: 12.5px;
-    color: var(--text);
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-chip);
-    padding: 2px 10px;
-  }
-
-  .fix-box {
-    margin-top: 16px;
-    padding: 14px 16px;
-    background: var(--accent-soft);
-    border-radius: var(--radius-btn);
-    border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border));
-  }
-
-  .fix-box .field-label { color: var(--accent); }
-
-  .notice {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-left: 4px solid #e5c07b;
-    border-radius: var(--radius-card);
-    padding: 22px 26px;
-    margin-bottom: 32px;
-  }
-
-  .notice h3 { font-size: 16px; color: var(--text); margin-bottom: 8px; }
-  .notice p { font-size: 14px; }
-
-  footer {
-    border-top: 1px solid var(--border);
-    padding: 40px 0;
-    font-size: 13px;
-    font-family: var(--mono);
-    color: var(--text-2);
-  }
-
-  .foot-in { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
-
-  @media (max-width: 860px) {
-    .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .issue-head { flex-direction: column; }
-    .badges { justify-content: flex-start; }
-    .nav-right .btn-ghost { display: none; }
-  }
-
-  @media (max-width: 560px) {
-    .nav-right .btn-primary { display: none; }
-  }
-
-    .section-divider {
-      margin: 48px 0 24px;
-      padding-top: 32px;
-      border-top: 1px solid var(--border);
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-end;
-      flex-wrap: wrap;
-      gap: 16px;
-    }
-    .gh-filter-bar {
-      display: flex;
-      gap: 8px;
-      margin-bottom: 20px;
-      flex-wrap: wrap;
-    }
-    .gh-btn {
-      padding: 6px 14px;
-      font-size: 0.82rem;
-      font-weight: 600;
-      border-radius: 6px;
-      border: 1px solid var(--border);
-      background: var(--card-bg);
-      color: var(--text-2);
-      cursor: pointer;
-      transition: all 0.15s ease;
-      text-decoration: none;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .gh-btn:hover {
-      border-color: var(--accent);
-      color: var(--text);
-    }
-    .gh-btn.active {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #fff;
-    }
-    .gh-card {
-      background: var(--card-bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 16px 20px;
-      margin-bottom: 12px;
-      transition: border-color 0.15s ease;
-    }
-    .gh-card:hover {
-      border-color: var(--accent);
-    }
-    .gh-card-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 12px;
-      margin-bottom: 8px;
-      flex-wrap: wrap;
-    }
-    .gh-card-title {
-      font-size: 1.02rem;
-      font-weight: 600;
-      color: var(--text);
-      text-decoration: none;
-    }
-    .gh-card-title:hover {
-      color: var(--accent);
-    }
-    .gh-meta {
-      font-size: 0.8rem;
-      color: var(--text-3);
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .gh-badge {
-      display: inline-flex;
-      align-items: center;
-      padding: 2px 8px;
-      border-radius: 12px;
-      font-size: 0.75rem;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.3px;
-    }
-    .gh-badge.open {
-      background: rgba(46, 160, 67, 0.15);
-      color: #3fb950;
-      border: 1px solid rgba(46, 160, 67, 0.3);
-    }
-    .gh-badge.closed {
-      background: rgba(163, 113, 247, 0.15);
-      color: #a371f7;
-      border: 1px solid rgba(163, 113, 247, 0.3);
-    }
-    .gh-badge.pr {
-      background: rgba(97, 175, 239, 0.15);
-      color: #61afef;
-      border: 1px solid rgba(97, 175, 239, 0.3);
-    }
-    .gh-body-preview {
-      font-size: 0.85rem;
-      color: var(--text-2);
-      line-height: 1.5;
-      margin-top: 8px;
-      white-space: pre-line;
-      background: var(--bg);
-      padding: 10px 14px;
-      border-radius: 6px;
-      border-left: 3px solid var(--accent);
-      max-height: none;
-      overflow: visible;
-    }
-    .gh-labels {
-      display: flex;
-      gap: 6px;
-      margin-top: 8px;
-      flex-wrap: wrap;
-    }
-    .gh-label-tag {
-      font-size: 0.72rem;
-      padding: 1px 6px;
-      border-radius: 4px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      color: var(--text-3);
-    }
-
-  </style>
+@media (max-width: 920px) {
+  .nav-links { display: none; }
+  .stats-bar { grid-template-columns: repeat(2, 1fr); }
+  .gh-row { grid-template-columns: 1fr; gap: 8px; }
+}
+</style>
 </head>
 <body>
 
-<header class="nav">
-  <div class="wrap nav-in">
-    <a href="index.html" class="logo">
-      <img src="assets/app_icon.png" alt="ctdozlite">
+<header class="site-header">
+  <div class="wrap nav-row">
+    <a class="brand" href="index.html">
+      <img src="assets/app_icon.png" width="26" height="26" alt="ctdozlite">
       <span>ctdozlite</span>
+      <span class="ver-pill">v0.1.9</span>
     </a>
+    <nav class="nav-links" aria-label="Điều hướng chính">
+      <a href="index.html">Trang chủ</a>
+      <a href="issues.html" aria-current="page">Issues &amp; PRs</a>
+      <a href="contributors.html">Đóng góp</a>
+    </nav>
     <div class="nav-right">
-      <button class="theme-toggle" id="themeToggle" type="button" aria-label="Chuyển giao diện sáng tối">
-        <b class="t-light">Sáng</b><b class="t-dark">Tối</b>
+      <button class="theme-btn" id="themeToggle" type="button" aria-label="Đổi giao diện Sáng/Tối">
+        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
       </button>
-      <a href="contributors.html" class="btn btn-ghost btn-sm">Người đóng góp</a>
-      <a href="https://github.com/ctdoteam1110/ctdozlite/issues" target="_blank" rel="noreferrer" class="btn btn-primary btn-sm">Mở Issue</a>
+      <a class="btn btn-primary" href="https://github.com/ctdoteam1110/ctdozlite/issues/new" target="_blank" rel="noreferrer">+ Mở Issue</a>
     </div>
   </div>
 </header>
 
 <main>
-  <div class="wrap">
-    <div class="eyebrow">Tổng hợp từ cộng đồng</div>
-    <h1>Lỗi cần sửa</h1>
-    <p class="lead">
-      Tổng hợp toàn bộ báo cáo lỗi do người dùng gửi trên Facebook, đã đối chiếu trực tiếp với mã nguồn để xác định lỗi nào còn thật, lỗi nào đã được xử lý, và lỗi nào chỉ là hiểu nhầm.
-    </p>
-
-    <div class="stat-row">
-      <div class="stat all">
-        <div class="stat-num" id="sTotal">0</div>
-        <div class="stat-label">Tổng vấn đề</div>
-      </div>
-      <div class="stat p0">
-        <div class="stat-num" id="sP0">0</div>
-        <div class="stat-label">Cần sửa gấp</div>
-      </div>
-      <div class="stat p1">
-        <div class="stat-num" id="sP1">0</div>
-        <div class="stat-label">Nên sửa sớm</div>
-      </div>
-      <div class="stat p2">
-        <div class="stat-num" id="sP2">0</div>
-        <div class="stat-label">Theo dõi thêm</div>
-      </div>
-    </div>
-
-    <div class="notice">
-      <h3>Cập nhật v0.1.9 (Ổn định): các lỗi P0 nền tảng dưới đây đã được xử lý</h3>
+  <section class="hero">
+    <div class="wrap">
+      <h1>Issues &amp; Pull Requests</h1>
       <p>
-        Từ <code>v0.1.3</code> đến <code>v0.1.9</code>, dự án đã hoàn thiện bản dựng <code>macOS</code> đầy đủ (Apple Silicon, Intel <code>x86_64</code> &amp; Universal <code>.dmg</code>),
-        Pure-Rust Phone Sync V2 (<code>#274</code>), gọi thoại/video OpenH264 native &amp; RTCP SR/NACK/TWCC, in ảnh trực tiếp (<code>#277</code>), tin nhắn thoại native (<code>#285</code>), sao chép ảnh clipboard (<code>#306</code>), album ảnh mosaic (<code>#280</code>), gợi ý <code>:emoji</code> (<code>#318</code>), cửa sổ Win32 DWM Windows 11 (<code>#293</code>), loạt bản vá desktop Linux Wayland/X11/GNOME (<code>#311</code>–<code>#324</code>), cô lập đa tài khoản SQLite v8 và mã hoá <code>session_vault</code>.
-        Danh sách lưu trữ phía dưới giữ lại lịch sử đối chiếu ban đầu; theo dõi trạng thái mới nhất trong mục <strong>GitHub Issues &amp; Pull Requests</strong> hoặc tại <a href="https://github.com/ctdoteam1110/ctdozlite/blob/main/docs/DA_BIET.md" target="_blank" rel="noreferrer">docs/DA_BIET.md</a>.
+        Theo dõi công khai toàn bộ báo lỗi, đề xuất tính năng và Pull Requests từ cộng đồng cho <code>ctdozlite v0.1.9</code>.
+        Xem thêm danh sách lỗi đã biết tại <a href="https://github.com/ctdoteam1110/ctdozlite/blob/main/docs/DA_BIET.md" target="_blank" rel="noreferrer" style="color:var(--accent);text-decoration:underline;">docs/DA_BIET.md</a>.
       </p>
+      <div class="stats-bar">
+        <div class="stat-item"><strong class="num accent" id="ghTotalIssues">0</strong><span>Tổng Issues</span></div>
+        <div class="stat-item"><strong class="num ok" id="ghOpenIssues">0</strong><span>Issues đang mở</span></div>
+        <div class="stat-item"><strong class="num" id="ghTotalPrs">0</strong><span>Pull Requests</span></div>
+        <div class="stat-item"><strong class="num" id="ghContributors">0</strong><span>Tác giả GitHub</span></div>
+      </div>
     </div>
+  </section>
 
-    <div class="section-title">Lưu trữ đối chiếu ban đầu</div>
-    <div id="issueList"></div>
-
-    <!-- PHẦN RIÊNG: ĐÓNG GÓP TỪ GITHUB ISSUES & PULL REQUESTS -->
-    <div class="section-divider" id="github-section">
-      <div>
-        <div class="section-title" style="margin-top: 0;">
-          <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" style="vertical-align: middle; margin-right: 8px;">
-            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>
-          </svg>
-          Đóng góp từ GitHub Issues &amp; Pull Requests
+  <section class="section">
+    <div class="wrap">
+      <div class="toolbar">
+        <input class="search-input" id="ghSearch" type="search" placeholder="Tìm theo số #, tiêu đề hoặc @tác_giả..." autocomplete="off" aria-label="Tìm Issues và Pull Requests">
+        <div class="filter-bar" role="tablist" aria-label="Bộ lọc GitHub">
+          <button class="f-btn active" type="button" data-f="all">Tất cả</button>
+          <button class="f-btn" type="button" data-f="prs">Pull Requests</button>
+          <button class="f-btn" type="button" data-f="open">Đang mở</button>
+          <button class="f-btn" type="button" data-f="issues">Chỉ Issues</button>
         </div>
-        <p style="font-size: 0.9rem; color: var(--text-2); margin-top: 4px; line-height: 1.5;">
-          Dữ liệu tổng hợp công khai từ repository
-          <a href="https://github.com/ctdoteam1110/ctdozlite" target="_blank" rel="noreferrer" style="color:var(--accent); text-decoration: underline;">ctdoteam1110/ctdozlite</a> (cập nhật v0.1.9). Yêu cầu chỉnh sửa/ẩn tên xem tại <a href="privacy.html#contributors-rights" style="color:var(--accent); text-decoration: underline;">Quyền riêng tư</a>.
+      </div>
+
+      <div class="gh-list" id="ghList"></div>
+
+      <div class="pager" id="pager" hidden>
+        <div class="pager-info" id="pagerInfo"></div>
+        <div class="pager-btns" id="pagerBtns"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <details class="archive-box">
+        <summary>
+          <span>Lưu trữ đối chiếu ban đầu từ Facebook (v0.1.3 – v0.1.7)</span>
+          <span class="mono" style="font-size:12.5px;color:var(--accent);">Bấm để mở rộng</span>
+        </summary>
+        <p class="archive-note">
+          Các lỗi P0 nền tảng trong đợt phản hồi đầu tiên đã được xử lý qua các bản phát hành tới <code>v0.1.9</code> (macOS arm64/x64/Universal, Pure-Rust Sync V2, OpenH264, Voice native, Win11 DWM, Linux Wayland/X11, SQLite v8, <code>session_vault</code>).
         </p>
-      </div>
-      <div>
-        <a href="https://github.com/ctdoteam1110/ctdozlite/issues/new" target="_blank" rel="noreferrer" class="btn btn-primary btn-sm">
-          + Tạo Issue trên GitHub
-        </a>
-      </div>
+        <div id="legacyList"></div>
+      </details>
     </div>
-
-    <!-- Stat boxes for GitHub -->
-    <div class="stat-row" style="margin: 20px 0 28px;">
-      <div class="stat" style="border-top-color: var(--accent);"><div class="stat-num" id="ghTotalIssues">0</div>
-        <div class="stat-label">Tổng Issues</div>
-      </div>
-      <div class="stat" style="border-top-color: #3fb950;"><div class="stat-num" id="ghOpenIssues">0</div>
-        <div class="stat-label">Issues Đang Mở</div>
-      </div>
-      <div class="stat" style="border-top-color: #61afef;"><div class="stat-num" id="ghTotalPrs">0</div>
-        <div class="stat-label">Pull Requests</div>
-      </div>
-      <div class="stat" style="border-top-color: #e5c07b;"><div class="stat-num" id="ghContributors">0</div>
-        <div class="stat-label">Contributors GitHub</div>
-      </div>
-    </div>
-
-    <!-- Filter tabs for GitHub -->
-    <div class="gh-filter-bar">
-      <button class="gh-btn active" id="ghTabAll" type="button" onclick="filterGh('all')">Tất cả</button>
-      <button class="gh-btn" id="ghTabIssues" type="button" onclick="filterGh('issues')">Chỉ Issues</button>
-      <button class="gh-btn" id="ghTabPrs" type="button" onclick="filterGh('prs')">Chỉ Pull Requests</button>
-      <button class="gh-btn" id="ghTabBug" type="button" onclick="filterGh('bugs')">Báo lỗi</button>
-      <button class="gh-btn" id="ghTabFeat" type="button" onclick="filterGh('feats')">Tính năng &amp; Kiến trúc</button>
-    </div>
-
-    <div id="ghList"></div>
-
-  </div>
+  </section>
 </main>
 
 <footer>
-  <div class="wrap foot-in">
-    <div>CTDOTEAM · ctdozlite · Tổng hợp lỗi cộng đồng</div>
-    <div style="display: flex; gap: 18px; flex-wrap: wrap;">
-      <a href="index.html" style="color: var(--text-2);">Trang chủ</a>
-      <a href="contributors.html" style="color: var(--text-2);">Người đóng góp</a>
-      <a href="privacy.html" style="color: var(--text-2);">Quyền riêng tư</a>
-      <a href="disclaimer.html" style="color: var(--text-2);">Miễn trừ trách nhiệm</a>
+  <div class="wrap foot-row">
+    <div>CTDOTEAM · ctdozlite v0.1.9 · Mã nguồn mở</div>
+    <div class="foot-links">
+      <a href="index.html">Trang chủ</a>
+      <a href="contributors.html">Đóng góp</a>
+      <a href="https://ctdozlite.ctdo.net/docs/">Tài liệu</a>
+      <a href="privacy.html">Quyền riêng tư</a>
+      <a href="disclaimer.html">Miễn trừ</a>
+      <a href="https://github.com/ctdoteam1110/ctdozlite" target="_blank" rel="noreferrer">GitHub</a>
     </div>
   </div>
 </footer>
@@ -587,225 +450,162 @@
 <script>
 (function () {
   const root = document.documentElement;
-  const toggle = document.getElementById('themeToggle');
-  const stored = localStorage.getItem('ctdozlite-theme');
-  root.setAttribute('data-theme', stored || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
+  const safeGet = (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } };
+  const safeSet = (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} };
+  const stored = safeGet('ctdozlite-theme');
+  if (stored === 'light' || stored === 'dark') root.setAttribute('data-theme', stored);
 
-  toggle.addEventListener('click', function () {
+  document.getElementById('themeToggle').addEventListener('click', () => {
     const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     root.setAttribute('data-theme', next);
-    localStorage.setItem('ctdozlite-theme', next);
+    safeSet('ctdozlite-theme', next);
   });
 
-  const DATA = window.CTD_ISSUES || [];
-  const SEV_LABEL = { p0: 'Cần sửa gấp', p1: 'Nên sửa sớm', p2: 'Theo dõi' };
+  const GH = window.CTD_GITHUB_ISSUES || { issues: [], prs: [] };
+  const issues = (GH.issues || []).map((i) => Object.assign({}, i, { kind: 'issue' }));
+  const prs = (GH.prs || []).map((p) => Object.assign({}, p, { kind: 'pr' }));
+  const all = issues.concat(prs).sort((a, b) => b.number - a.number);
 
-  document.getElementById('sTotal').textContent = DATA.length;
-  document.getElementById('sP0').textContent = DATA.filter(function (i) { return i.severity === 'p0'; }).length;
-  document.getElementById('sP1').textContent = DATA.filter(function (i) { return i.severity === 'p1'; }).length;
-  document.getElementById('sP2').textContent = DATA.filter(function (i) { return i.severity === 'p2'; }).length;
+  const logins = new Set();
+  all.forEach((x) => { if (x.author && x.author.login) logins.add(x.author.login); });
+  document.getElementById('ghTotalIssues').textContent = String(issues.length);
+  document.getElementById('ghOpenIssues').textContent = String(issues.filter((i) => i.state === 'OPEN').length);
+  document.getElementById('ghTotalPrs').textContent = String(prs.length);
+  document.getElementById('ghContributors').textContent = String(logins.size);
 
-  function el(tag, cls, text) {
-    const n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  }
-
-  function field(label, body) {
-    const wrap = el('div', 'field');
-    wrap.appendChild(el('div', 'field-label', label));
-    const b = el('div', 'field-body');
-    b.textContent = body;
-    wrap.appendChild(b);
-    return wrap;
-  }
-
-  const order = { p0: 0, p1: 1, p2: 2 };
-  const sorted = DATA.slice().sort(function (a, b) {
-    if (order[a.severity] !== order[b.severity]) return order[a.severity] - order[b.severity];
-    return b.confirmations - a.confirmations;
-  });
-
-  const list = document.getElementById('issueList');
-
-  sorted.forEach(function (issue) {
-    const card = el('div', 'issue ' + issue.severity);
-
-    const head = el('div', 'issue-head');
-    head.appendChild(el('div', 'issue-title', issue.title));
-
-    const badges = el('div', 'badges');
-    badges.appendChild(el('span', 'badge ' + issue.severity, SEV_LABEL[issue.severity]));
-    badges.appendChild(el('span', 'badge area', issue.area));
-    if (issue.confirmations > 1) {
-      badges.appendChild(el('span', 'badge dup', issue.confirmations + ' người báo'));
-    }
-    head.appendChild(badges);
-    card.appendChild(head);
-
-    const rep = el('div', 'field');
-    rep.appendChild(el('div', 'field-label', 'Người báo cáo'));
-    const repList = el('div', 'reporters');
-    issue.reporters.forEach(function (r) {
-      repList.appendChild(el('span', 'reporter', r));
-    });
-    rep.appendChild(repList);
-    card.appendChild(rep);
-
-    card.appendChild(field('Triệu chứng', issue.symptom));
-    card.appendChild(field('Đối chiếu mã nguồn', issue.evidence));
-
-    const filesField = el('div', 'field');
-    filesField.appendChild(el('div', 'field-label', 'File liên quan'));
-    const files = el('div', 'files');
-    issue.files.forEach(function (f) {
-      files.appendChild(el('span', 'file-chip', f));
-    });
-    filesField.appendChild(files);
-    card.appendChild(filesField);
-
-    const fix = el('div', 'fix-box');
-    fix.appendChild(el('div', 'field-label', 'Hướng khắc phục'));
-    const fb = el('div', 'field-body');
-    fb.textContent = issue.fix;
-    fix.appendChild(fb);
-    card.appendChild(fix);
-
-    list.appendChild(card);
-  });
-
-  // GITHUB ISSUES & PRS RENDERER
-  const GH_DATA = window.CTD_GITHUB_ISSUES || window.CTD_GITHUB || { issues: [], prs: [] };
+  const PAGE_SIZE = 20;
+  const st = { filter: 'all', q: '', page: 1 };
   const ghList = document.getElementById('ghList');
-  let currentGhFilter = 'all';
+  const pager = document.getElementById('pager');
+  const pagerInfo = document.getElementById('pagerInfo');
+  const pagerBtns = document.getElementById('pagerBtns');
 
-  (function populateGhStats() {
-    const ghIssues = Array.isArray(GH_DATA.issues) ? GH_DATA.issues : [];
-    const ghPrs = Array.isArray(GH_DATA.prs) ? GH_DATA.prs : [];
-    const openCount = ghIssues.filter(function (i) { return i.state === 'OPEN'; }).length;
-    const logins = new Set();
-    ghIssues.concat(ghPrs).forEach(function (item) {
-      if (item.author && item.author.login) logins.add(item.author.login);
+  function render() {
+    const q = st.q.trim().toLowerCase();
+    const filtered = all.filter((item) => {
+      if (st.filter === 'prs' && item.kind !== 'pr') return false;
+      if (st.filter === 'issues' && item.kind !== 'issue') return false;
+      if (st.filter === 'open' && item.state !== 'OPEN') return false;
+      if (!q) return true;
+      const login = (item.author && item.author.login) || '';
+      return ('#' + item.number + ' ' + item.title + ' ' + login).toLowerCase().includes(q);
     });
-    const setTxt = function (id, val) {
-      const node = document.getElementById(id);
-      if (node) node.textContent = String(val);
-    };
-    setTxt('ghTotalIssues', ghIssues.length);
-    setTxt('ghOpenIssues', openCount);
-    setTxt('ghTotalPrs', ghPrs.length);
-    setTxt('ghContributors', logins.size);
-    setTxt('ghTabAll', 'Tất cả (' + (ghIssues.length + ghPrs.length) + ')');
-    setTxt('ghTabIssues', 'Chỉ Issues (' + ghIssues.length + ')');
-    setTxt('ghTabPrs', 'Chỉ Pull Requests (' + ghPrs.length + ')');
-  })();
 
-  window.filterGh = function(type) {
-    currentGhFilter = type;
-    document.querySelectorAll('.gh-filter-bar .gh-btn').forEach(function(b) { b.classList.remove('active'); });
-    if (type === 'all') document.getElementById('ghTabAll').classList.add('active');
-    else if (type === 'issues') document.getElementById('ghTabIssues').classList.add('active');
-    else if (type === 'prs') document.getElementById('ghTabPrs').classList.add('active');
-    else if (type === 'bugs') document.getElementById('ghTabBug').classList.add('active');
-    else if (type === 'feats') document.getElementById('ghTabFeat').classList.add('active');
-    renderGhList();
-  };
+    const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+    if (st.page > totalPages) st.page = totalPages;
+    const slice = filtered.slice((st.page - 1) * PAGE_SIZE, st.page * PAGE_SIZE);
 
-  function renderGhList() {
-    if (!ghList) return;
     ghList.innerHTML = '';
+    const frag = document.createDocumentFragment();
+    slice.forEach((item) => {
+      const row = document.createElement('div');
+      row.className = 'gh-row';
 
-    var items = [];
-    if (currentGhFilter === 'all' || currentGhFilter === 'issues') {
-      items = items.concat(GH_DATA.issues.map(function(i) { return Object.assign({}, i, { kind: 'issue' }); }));
-    }
-    if (currentGhFilter === 'all' || currentGhFilter === 'prs') {
-      items = items.concat(GH_DATA.prs.map(function(p) { return Object.assign({}, p, { kind: 'pr' }); }));
-    }
-    if (currentGhFilter === 'bugs') {
-      items = items.concat(
-        GH_DATA.issues.filter(function(i) {
-          return /lỗi|bug|fix/i.test(i.title) || (i.labels && i.labels.some(function(l) { return /bug/i.test(l); }));
-        }).map(function(i) { return Object.assign({}, i, { kind: 'issue' }); })
-      );
-      items = items.concat(
-        GH_DATA.prs.filter(function(p) { return /fix/i.test(p.title); })
-          .map(function(p) { return Object.assign({}, p, { kind: 'pr' }); })
-      );
-    }
-    if (currentGhFilter === 'feats') {
-      items = items.concat(
-        GH_DATA.issues.filter(function(i) {
-          return /feat|task|docs|build|rủi ro|đề xuất|hỗ trợ/i.test(i.title);
-        }).map(function(i) { return Object.assign({}, i, { kind: 'issue' }); })
-      );
-      items = items.concat(
-        GH_DATA.prs.filter(function(p) { return !/fix/i.test(p.title); })
-          .map(function(p) { return Object.assign({}, p, { kind: 'pr' }); })
-      );
-    }
+      const num = document.createElement('div');
+      num.className = 'gh-num';
+      num.textContent = (item.kind === 'pr' ? 'PR #' : '#') + item.number;
 
-    items.sort(function(a, b) { return b.number - a.number; });
+      const body = document.createElement('div');
+      const a = document.createElement('a');
+      a.className = 'gh-title';
+      a.href = 'https://github.com/ctdoteam1110/ctdozlite/' + (item.kind === 'pr' ? 'pull/' : 'issues/') + item.number;
+      a.target = '_blank';
+      a.rel = 'noreferrer';
+      a.textContent = item.title;
+      body.appendChild(a);
 
-    items.forEach(function(item) {
-      var card = el('div', 'gh-card');
+      const meta = document.createElement('div');
+      meta.className = 'gh-meta';
+      const login = (item.author && item.author.login) || 'unknown';
+      const authorA = document.createElement('a');
+      authorA.className = 'gh-author';
+      authorA.href = 'https://github.com/' + encodeURIComponent(login);
+      authorA.target = '_blank';
+      authorA.rel = 'noreferrer';
+      const img = document.createElement('img');
+      img.src = 'https://github.com/' + encodeURIComponent(login) + '.png?size=40';
+      img.alt = '@' + login;
+      img.loading = 'lazy';
+      authorA.appendChild(img);
+      authorA.appendChild(document.createTextNode('@' + login));
+      meta.appendChild(authorA);
 
-      var head = el('div', 'gh-card-head');
-      var titleLink = el('a', 'gh-card-title', (item.kind === 'pr' ? 'PR #' : 'Issue #') + item.number + ': ' + item.title);
-      titleLink.href = 'https://github.com/ctdoteam1110/ctdozlite/' + (item.kind === 'pr' ? 'pull/' : 'issues/') + item.number;
-      titleLink.target = '_blank';
-      titleLink.rel = 'noreferrer';
-      head.appendChild(titleLink);
+      const dt = document.createElement('span');
+      dt.textContent = new Date(item.createdAt).toLocaleDateString('vi-VN');
+      meta.appendChild(dt);
+      body.appendChild(meta);
 
-      var badges = el('div', 'badges');
+      const badges = document.createElement('div');
+      badges.className = 'gh-badges';
       if (item.kind === 'pr') {
-        badges.appendChild(el('span', 'gh-badge pr', 'Pull Request'));
+        const b = document.createElement('span');
+        b.className = 'badge pr';
+        b.textContent = 'PR';
+        badges.appendChild(b);
       }
-      badges.appendChild(el('span', 'gh-badge ' + (item.state === 'OPEN' ? 'open' : 'closed'), item.state));
-      head.appendChild(badges);
-      card.appendChild(head);
+      const stB = document.createElement('span');
+      const stKey = item.state === 'MERGED' ? 'merged' : (item.state === 'OPEN' ? 'open' : 'closed');
+      stB.className = 'badge ' + stKey;
+      stB.textContent = item.state;
+      badges.appendChild(stB);
 
-      var meta = el('div', 'gh-meta');
-      var authorSpan = el('span', null, 'Tác giả: ');
-      var login = item.author && item.author.login ? item.author.login : 'unknown';
-      authorSpan.appendChild(el('strong', null, '@' + login));
-      if (item.author && item.author.name && item.author.name !== login) {
-        authorSpan.appendChild(document.createTextNode(' (' + item.author.name + ')'));
-      }
-      meta.appendChild(authorSpan);
-      meta.appendChild(el('span', null, '•'));
-      meta.appendChild(el('span', null, 'Ngày tạo: ' + new Date(item.createdAt).toLocaleDateString('vi-VN')));
-      card.appendChild(meta);
-
-      if (item.body && item.body.trim().length > 0) {
-        var preview = el('div', 'gh-body-preview');
-        var cleanBody = item.body
-    .replace(/<img[^>]*>/gi, '')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-  preview.textContent = cleanBody.length > 280 ? cleanBody.slice(0, 280) + '...' : cleanBody;
-        card.appendChild(preview);
-      }
-
-      if (item.labels && item.labels.length > 0) {
-        var lblWrap = el('div', 'gh-labels');
-        item.labels.forEach(function(lbl) {
-          lblWrap.appendChild(el('span', 'gh-label-tag', lbl));
-        });
-        card.appendChild(lblWrap);
-      }
-
-      ghList.appendChild(card);
+      row.appendChild(num);
+      row.appendChild(body);
+      row.appendChild(badges);
+      frag.appendChild(row);
     });
+    ghList.appendChild(frag);
+
+    if (totalPages <= 1) { pager.hidden = true; return; }
+    pager.hidden = false;
+    const from = (st.page - 1) * PAGE_SIZE + 1;
+    const to = Math.min(st.page * PAGE_SIZE, filtered.length);
+    pagerInfo.textContent = 'Hiển thị ' + from + '–' + to + ' / ' + filtered.length;
+    pagerBtns.innerHTML = '';
+    const mk = (txt, p, dis, cur) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'page-btn';
+      b.textContent = txt;
+      if (dis) b.disabled = true;
+      if (cur) b.setAttribute('aria-current', 'true');
+      b.addEventListener('click', () => { st.page = p; render(); ghList.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+      pagerBtns.appendChild(b);
+    };
+    mk('Trước', st.page - 1, st.page === 1, false);
+    mk(st.page + ' / ' + totalPages, st.page, false, true);
+    mk('Sau', st.page + 1, st.page === totalPages, false);
   }
 
-  // Initial call
-  renderGhList();
+  document.querySelectorAll('[data-f]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      st.filter = btn.dataset.f;
+      st.page = 1;
+      document.querySelectorAll('[data-f]').forEach((b) => b.classList.toggle('active', b === btn));
+      render();
+    });
+  });
+  let t = null;
+  document.getElementById('ghSearch').addEventListener('input', (e) => {
+    clearTimeout(t);
+    t = setTimeout(() => { st.q = e.target.value; st.page = 1; render(); }, 100);
+  });
+  render();
 
+  // Render legacy archive inside collapsible details
+  const legacyList = document.getElementById('legacyList');
+  (window.CTD_ISSUES || []).forEach((item) => {
+    const div = document.createElement('div');
+    div.className = 'legacy-row';
+    const h = document.createElement('strong');
+    h.textContent = item.title + ' (' + item.area + ')';
+    const p = document.createElement('p');
+    p.textContent = item.fix || item.symptom;
+    div.appendChild(h);
+    div.appendChild(p);
+    legacyList.appendChild(div);
+  });
 })();
 </script>
-
 </body>
 </html>

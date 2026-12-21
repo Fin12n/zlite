@@ -3,35 +3,28 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ctdozlite v0.1.9 - Ứng dụng desktop nhẹ (~97 MB RAM), tối ưu cho công việc</title>
-<meta name="description" content="ctdozlite v0.1.9 là ứng dụng desktop client mã nguồn mở viết bằng Rust (~97 MB RAM): tin nhắn thoại native, gợi ý :emoji, sao chép ảnh clipboard, lưới album mosaic, cửa sổ Win32 DWM Windows 11, tối ưu Linux Wayland/X11/GNOME và gọi video OpenH264 native.">
-<meta name="keywords" content="ctdozlite, rust native client, desktop chat client, multi-account, terminal tui, local sqlite, pure-rust sync v2, session_vault, openh264, direct print, open source rust">
+<title>ctdozlite v0.1.9 — Client Zalo Desktop thuần Rust (~97 MB RAM)</title>
+<meta name="description" content="ctdozlite v0.1.9: client Zalo Desktop mã nguồn mở viết bằng Rust (~97 MB RAM, 1 tiến trình). Voice native, gợi ý :emoji, copy ảnh clipboard, album mosaic, Win11 DWM và tối ưu Linux Wayland/X11.">
+<meta name="keywords" content="ctdozlite, rust native client, desktop chat client, multi-account, terminal tui, local sqlite, pure-rust sync v2, session_vault, openh264, open source rust">
 <meta name="author" content="CTDOTEAM">
 <meta name="robots" content="index, follow">
 <link rel="canonical" href="https://ctdozlite.ctdo.net/">
 
-<!-- Open Graph / Facebook -->
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://ctdozlite.ctdo.net/">
-<meta property="og:title" content="ctdozlite v0.1.9 - Ứng dụng desktop nhẹ (~97 MB RAM), tối ưu cho công việc">
-<meta property="og:description" content="Client desktop mã nguồn mở viết bằng Rust v0.1.9: RAM ~97 MB, Voice native, :emoji autocomplete, copy ảnh clipboard, album mosaic, Win11 DWM & tối ưu Linux Wayland/X11/GNOME.">
+<meta property="og:title" content="ctdozlite v0.1.9 — Client Zalo Desktop thuần Rust (~97 MB RAM)">
+<meta property="og:description" content="Từ 1.950 MB xuống ~97 MB RAM. 1 tiến trình Rust duy nhất: Voice native, :emoji, album mosaic, Win11 DWM và tối ưu Linux.">
 <meta property="og:image" content="https://ctdozlite.ctdo.net/assets/og-banner.png">
-<meta property="og:image:secure_url" content="https://ctdozlite.ctdo.net/assets/og-banner.png">
-<meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="ctdozlite - Client Desktop mã nguồn mở viết bằng Rust">
 <meta property="og:locale" content="vi_VN">
 <meta property="og:site_name" content="ctdozlite">
 
-<!-- Twitter Card -->
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:url" content="https://ctdozlite.ctdo.net/">
-<meta name="twitter:title" content="ctdozlite v0.1.9 - Ứng dụng desktop nhẹ (~97 MB RAM), tối ưu cho công việc">
-<meta name="twitter:description" content="Client desktop mã nguồn mở viết bằng Rust v0.1.9: RAM ~97 MB, Voice native, :emoji autocomplete, copy ảnh clipboard, album mosaic, Win11 DWM & tối ưu Linux Wayland/X11/GNOME.">
+<meta name="twitter:title" content="ctdozlite v0.1.9 — Client Zalo Desktop thuần Rust (~97 MB RAM)">
+<meta name="twitter:description" content="Từ 1.950 MB xuống ~97 MB RAM. 1 tiến trình Rust duy nhất cho Windows, macOS và Linux.">
 <meta name="twitter:image" content="https://ctdozlite.ctdo.net/assets/og-banner.png">
 
-<!-- Schema.org JSON-LD Structured Data -->
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -40,18 +33,10 @@
   "url": "https://ctdozlite.ctdo.net/",
   "operatingSystem": "Windows, Linux, macOS",
   "applicationCategory": "CommunicationApplication",
-  "offers": {
-    "@type": "Offer",
-    "price": "0",
-    "priceCurrency": "USD"
-  },
-  "description": "Client desktop mã nguồn mở viết bằng Rust gọn nhẹ (~97 MB RAM), tin nhắn thoại native, gợi ý :emoji, copy ảnh clipboard, album mosaic, cửa sổ Win32 DWM Windows 11, tối ưu Linux Wayland/X11/GNOME và gọi video OpenH264.",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "description": "Client desktop mã nguồn mở viết bằng Rust (~97 MB RAM, 1 tiến trình): tin nhắn thoại native, gợi ý :emoji, copy ảnh clipboard, album mosaic, Win11 DWM và tối ưu Linux.",
   "softwareVersion": "0.1.9",
-  "author": {
-    "@type": "Organization",
-    "name": "CTDOTEAM",
-    "url": "https://github.com/ctdoteam1110"
-  },
+  "author": { "@type": "Organization", "name": "CTDOTEAM", "url": "https://github.com/ctdoteam1110" },
   "downloadUrl": "https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.9",
   "image": "https://ctdozlite.ctdo.net/assets/og-banner.png",
   "screenshot": "https://ctdozlite.ctdo.net/assets/app-real.png"
@@ -62,1798 +47,949 @@
 <link rel="apple-touch-icon" href="assets/app_icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
 <style>
-  :root {
-    --radius-card: 12px;
-    --radius-btn: 8px;
-    --radius-chip: 999px;
-    --max: 1160px;
-    --sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
-    --mono: 'JetBrains Mono', ui-monospace, monospace;
-    --ease: cubic-bezier(0.16, 1, 0.3, 1);
-  }
-
-  html[data-theme="dark"] {
-    --bg: #282c34;
-    --bg-sunken: #21252b;
-    --surface: #2c313a;
-    --surface-2: #353b45;
-    --text: #e5e5e6;
-    --text-2: #abb2bf;
-    --text-muted: #5c6370;
-    --border: #181a1f;
-    --border-soft: rgba(171, 178, 191, 0.14);
-    --accent: #61afef;
-    --accent-contrast: #21252b;
-    --accent-soft: rgba(97, 175, 239, 0.15);
-    --highlight: #56b6c2;
-    --success: #98c379;
-    --shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
-    --grid-line: rgba(171, 178, 191, 0.08);
-  }
-
-  html[data-theme="light"] {
-    --bg: #fafafa;
-    --bg-sunken: #eaeaeb;
-    --surface: #ffffff;
-    --surface-2: #f0f0f1;
-    --text: #202227;
-    --text-2: #383a42;
-    --text-muted: #a0a1a7;
-    --border: #e5e5e6;
-    --border-soft: rgba(56, 58, 66, 0.12);
-    --accent: #4078f2;
-    --accent-contrast: #ffffff;
-    --accent-soft: rgba(64, 120, 242, 0.12);
-    --highlight: #0184bc;
-    --success: #50a14f;
-    --shadow: 0 20px 48px rgba(32, 34, 39, 0.08);
-    --grid-line: rgba(32, 34, 39, 0.05);
-  }
-
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-
-  html { scroll-behavior: smooth; }
-
-  body {
-    background: var(--bg);
-    color: var(--text-2);
-    font-family: var(--sans);
-    font-size: 16px;
-    line-height: 1.6;
-    -webkit-font-smoothing: antialiased;
-    overflow-x: hidden;
-    transition: background-color 0.28s var(--ease), color 0.28s var(--ease);
-  }
-
-  a { color: inherit; text-decoration: none; }
-  code { font-family: var(--mono); }
-
-  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
-
-  /* ---------- nav ---------- */
-  .nav {
-    position: sticky;
-    top: 0;
-    z-index: 50;
-    border-bottom: 1px solid var(--border);
-    background: color-mix(in srgb, var(--bg) 82%, transparent);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-  }
-
-  .nav-in {
-    height: 72px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 24px;
-  }
-
-  .logo { display: flex; align-items: center; gap: 10px; }
-  .logo img { width: 26px; height: 26px; border-radius: 7px; display: block; }
-  .logo span {
-    font-family: var(--mono);
-    font-size: 15px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    color: var(--text);
-  }
-
-  .nav-links { display: flex; align-items: center; gap: 28px; font-size: 14px; }
-  .nav-links a { transition: color 0.18s var(--ease); }
-  .nav-links a:hover { color: var(--text); }
-
-  .nav-toggle {
-    display: none;
-    align-items: center;
-    justify-content: center;
-    width: 38px;
-    height: 38px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-btn);
-    background: var(--surface);
-    cursor: pointer;
-    padding: 0;
-  }
-
-  .nav-toggle i {
-    display: block;
-    width: 15px;
-    height: 1.5px;
-    background: var(--text);
-    border-radius: 1px;
-    position: relative;
-  }
-
-  .nav-toggle i::before,
-  .nav-toggle i::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    width: 15px;
-    height: 1.5px;
-    background: var(--text);
-    border-radius: 1px;
-    transition: transform 0.2s var(--ease), opacity 0.2s var(--ease);
-  }
-
-  .nav-toggle i::before { top: -5px; }
-  .nav-toggle i::after { top: 5px; }
-
-  .nav-toggle[aria-expanded="true"] i { background: transparent; }
-  .nav-toggle[aria-expanded="true"] i::before { transform: translateY(5px) rotate(45deg); }
-  .nav-toggle[aria-expanded="true"] i::after { transform: translateY(-5px) rotate(-45deg); }
-
-  .mobile-menu {
-    display: none;
-    border-top: 1px solid var(--border);
-    background: var(--bg);
-    padding: 8px 0 16px;
-  }
-
-  .mobile-menu.open { display: block; }
-
-  .mobile-menu a {
-    display: block;
-    padding: 12px 24px;
-    font-size: 15px;
-    color: var(--text-2);
-    border-bottom: 1px solid var(--border);
-  }
-
-  .mobile-menu a:last-child { border-bottom: none; }
-  .mobile-menu a:active { color: var(--text); background: var(--surface); }
-
-  .nav-right { display: flex; align-items: center; gap: 10px; }
-
-  .theme-toggle {
-    display: inline-flex;
-    align-items: center;
-    height: 36px;
-    padding: 0 4px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-chip);
-    background: var(--surface);
-    cursor: pointer;
-    font-family: var(--mono);
-    font-size: 11px;
-    letter-spacing: 0.04em;
-    color: var(--text-2);
-  }
-
-  .theme-toggle b {
-    display: inline-flex;
-    align-items: center;
-    height: 28px;
-    padding: 0 10px;
-    border-radius: var(--radius-chip);
-    font-weight: 500;
-    transition: background-color 0.22s var(--ease), color 0.22s var(--ease);
-  }
-
-  html[data-theme="dark"] .theme-toggle .t-dark,
-  html[data-theme="light"] .theme-toggle .t-light {
-    background: var(--accent);
-    color: #ffffff;
-  }
-
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    height: 44px;
-    padding: 0 20px;
-    border-radius: var(--radius-btn);
-    font-family: var(--sans);
-    font-size: 14px;
-    font-weight: 500;
-    white-space: nowrap;
-    border: 1px solid transparent;
-    cursor: pointer;
-    transition: background-color 0.18s var(--ease), border-color 0.18s var(--ease), transform 0.1s var(--ease);
-  }
-
-  .btn:active { transform: translateY(1px); }
-
-  .btn-primary { background: var(--accent); color: var(--accent-contrast); font-weight: 600; }
-  .btn-primary:hover { background: color-mix(in srgb, var(--accent) 86%, #000000); }
-
-  .btn-ghost {
-    background: var(--surface);
-    color: var(--text);
-    border-color: var(--border);
-  }
-  .btn-ghost:hover { background: var(--surface-2); }
-
-  .btn-sm { height: 36px; padding: 0 14px; font-size: 13px; }
-
-  /* ---------- shared section bits ---------- */
-  .section { padding: clamp(64px, 9vw, 112px) 0; border-top: 1px solid var(--border); }
-  .section.tight { padding-top: clamp(48px, 6vw, 72px); }
-
-  .eyebrow {
-    font-family: var(--mono);
-    font-size: 11px;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--accent);
-    margin-bottom: 14px;
-  }
-
-  h1, h2, h3 { color: var(--text); letter-spacing: -0.028em; font-weight: 600; }
-
-  h2 { font-size: clamp(26px, 3.4vw, 40px); line-height: 1.14; margin-bottom: 14px; }
-
-  .lead { font-size: 16px; max-width: 62ch; }
-
-  /* ---------- hero ---------- */
-  .hero {
-    padding: clamp(40px, 5vw, 64px) 0 clamp(48px, 6vw, 76px);
-    position: relative;
-    overflow: hidden;
-  }
-
-  .hero::before {
-    content: "";
-    position: absolute;
-    top: -180px;
-    right: -120px;
-    width: 780px;
-    height: 620px;
-    background: radial-gradient(closest-side, var(--accent-soft), transparent 72%);
-    pointer-events: none;
-    z-index: 0;
-  }
-
-  .hero-grid {
-    position: relative;
-    z-index: 1;
-    display: grid;
-    grid-template-columns: 0.82fr 1.18fr;
-    gap: clamp(26px, 3vw, 40px);
-    align-items: center;
-  }
-
-  .hero h1 {
-    font-size: clamp(26px, 2.55vw, 36px);
-    line-height: 1.16;
-    letter-spacing: -0.03em;
-    margin-bottom: 16px;
-  }
-
-  .hero p.lead { font-size: 15.5px; margin-bottom: 26px; max-width: 40ch; }
-
-  .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-
-  /* ---------- real screenshot frame ---------- */
-  .stage { position: relative; }
-
-  @media (min-width: 1100px) {
-    .stage { margin-right: -56px; }
-  }
-
-  .shot-frame {
-    position: relative;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    background: var(--surface);
-    overflow: hidden;
-    box-shadow: 0 40px 90px -28px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(56, 189, 248, 0.10);
-  }
-
-  html[data-theme="light"] .shot-frame {
-    box-shadow: 0 28px 60px -28px rgba(15, 23, 42, 0.28);
-  }
-
-  .shot-bar {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 9px 13px;
-    border-bottom: 1px solid var(--border);
-    background: var(--surface-2);
-  }
-
-  .shot-bar .dots { display: flex; gap: 5px; flex-shrink: 0; }
-  .shot-bar .dots i {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--border);
-    display: block;
-  }
-
-  .shot-bar .title {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--text-2);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .shot-bar .badge {
-    margin-left: auto;
-    font-family: var(--mono);
-    font-size: 9.5px;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--accent);
-    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-    border-radius: 3px;
-    padding: 1px 5px;
-    flex-shrink: 0;
-  }
-
-  .shot-frame img {
-    display: block;
-    width: 100%;
-    height: auto;
-  }
-
-  .stage-caption { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-
-  .stage-note {
-    margin-top: 10px;
-    font-family: var(--mono);
-    font-size: 10.5px;
-    color: var(--text-2);
-    opacity: 0.8;
-  }
-
-  .shot-stack { position: relative; }
-
-  .shot-stack img {
-    display: block;
-    width: 100%;
-    height: auto;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    box-shadow: 0 32px 70px -28px rgba(0, 0, 0, 0.6);
-  }
-
-  .shot-stack figcaption {
-    margin-top: 12px;
-    font-family: var(--mono);
-    font-size: 10.5px;
-    color: var(--text-2);
-    opacity: 0.8;
-  }
-
-  html[data-theme="light"] .shot-stack img {
-    box-shadow: 0 26px 56px -26px rgba(15, 23, 42, 0.25);
-  }
-
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
-  .chip {
-    font-family: var(--mono);
-    font-size: 10.5px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--text-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-chip);
-    padding: 4px 10px;
-    background: var(--surface);
-  }
-
-  /* ---------- performance ---------- */
-  .perf-grid {
-    display: grid;
-    grid-template-columns: 1.35fr 0.65fr;
-    gap: 32px;
-    align-items: end;
-    margin-top: 44px;
-  }
-
-  .bars { display: flex; flex-direction: column; gap: 26px; }
-
-  .bar-row .bar-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 12px;
-    margin-bottom: 10px;
-  }
-
-  .bar-name { font-size: 14px; color: var(--text); }
-  .bar-name small {
-    display: block;
-    font-family: var(--mono);
-    font-size: 10.5px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--text-2);
-    margin-top: 3px;
-  }
-
-  .bar-value {
-    font-family: var(--mono);
-    font-size: 22px;
-    font-weight: 500;
-    color: var(--text);
-    white-space: nowrap;
-  }
-
-  .bar-value.accent { color: var(--highlight); }
-
-  .bar-track {
-    height: 14px;
-    border-radius: 3px;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    overflow: hidden;
-  }
-
-  .bar-fill {
-    height: 100%;
-    width: 0;
-    border-radius: 2px;
-    background: var(--text-2);
-    transition: width 900ms var(--ease);
-  }
-
-  .bar-fill.accent { background: var(--accent); }
-
-  .perf-notes {
-    border-left: 1px solid var(--border);
-    padding-left: 28px;
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-  }
-
-  .perf-note strong {
-    display: block;
-    font-family: var(--mono);
-    font-size: 19px;
-    font-weight: 500;
-    color: var(--text);
-    margin-bottom: 2px;
-  }
-
-  .perf-note span { font-size: 13px; }
-
-  .bench {
-    margin-top: 44px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    background: var(--surface);
-    overflow: hidden;
-  }
-
-  .bench-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 20px 24px 16px;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .bench-head h3 { font-size: 15px; }
-
-  .bench-tag {
-    font-family: var(--mono);
-    font-size: 10.5px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--text-2);
-  }
-
-  .bench-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-
-  .bench-table th {
-    text-align: left;
-    font-family: var(--mono);
-    font-size: 10.5px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    font-weight: 500;
-    color: var(--text-2);
-    padding: 12px 24px;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .bench-table td {
-    padding: 13px 24px;
-    border-bottom: 1px solid var(--border);
-    color: var(--text-2);
-  }
-
-  .bench-table tbody tr:last-child td { border-bottom: none; }
-
-  .bench-table td:first-child { color: var(--text); }
-  .bench-table td:last-child { font-family: var(--mono); color: var(--text); }
-
-  .bench-notes {
-    padding: 20px 24px 24px;
-    border-top: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    font-size: 12.5px;
-    line-height: 1.65;
-    color: var(--text-2);
-  }
-
-  .bench-notes b { color: var(--text); font-weight: 500; }
-
-  .bench-notes code {
-    font-size: 11.5px;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-radius: 3px;
-    padding: 1px 5px;
-  }
-
-  /* ---------- multi account ---------- */
-  .split {
-    display: grid;
-    grid-template-columns: 0.9fr 1.1fr;
-    gap: clamp(32px, 5vw, 64px);
-    align-items: center;
-  }
-
-  .split.rev { grid-template-columns: 0.82fr 1.18fr; }
-
-  .stack { position: relative; }
-
-  /* ---------- terminal ---------- */
-  .term {
-    background: #21252b;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    overflow: hidden;
-    box-shadow: var(--shadow);
-  }
-
-  html[data-theme="light"] .term { background: #21252b; }
-
-  .term-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 10px 14px;
-    border-bottom: 1px solid var(--border);
-    background: #1e2227;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: #5c6370;
-  }
-
-  .term-body {
-    padding: 20px;
-    font-family: var(--mono);
-    font-size: 12.5px;
-    line-height: 1.85;
-    color: #abb2bf;
-    min-height: 300px;
-  }
-
-  .term-body .cmd { color: #abb2bf; }
-  .term-body .cmd b { color: #61afef; font-weight: 500; }
-  .term-body .ok { color: #98c379; }
-  .term-body .dim { color: #5c6370; }
-
-  .caret {
-    display: inline-block;
-    width: 7px;
-    height: 14px;
-    background: #56b6c2;
-    vertical-align: -2px;
-    animation: blink 1.1s steps(1) infinite;
-  }
-
-  @keyframes blink { 0%, 50% { opacity: 1; } 50.01%, 100% { opacity: 0; } }
-
-  .tag-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 18px;
-  }
-
-  .tag {
-    font-family: var(--mono);
-    font-size: 10.5px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--text-2);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 3px 8px;
-  }
-
-  /* ---------- sqlite ---------- */
-  .db {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    overflow: hidden;
-    box-shadow: var(--shadow);
-  }
-
-  .db-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 11px 14px;
-    border-bottom: 1px solid var(--border);
-    background: var(--surface-2);
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--text-2);
-  }
-
-  .db-table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
-
-  .db-table th {
-    text-align: left;
-    font-family: var(--mono);
-    font-size: 10.5px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--text-2);
-    font-weight: 500;
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .db-table td {
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--border);
-    color: var(--text-2);
-    font-family: var(--mono);
-    font-size: 11.5px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .db-table col.c-id { width: 15%; }
-  .db-table col.c-thread { width: 30%; }
-  .db-table col.c-msg { width: 40%; }
-  .db-table col.c-ts { width: 15%; }
-
-  .db-table tr:last-child td { border-bottom: none; }
-  .db-table td.k { color: var(--text); }
-
-  /* ---------- bento ---------- */
-  .bento {
-    display: grid;
-    grid-template-columns: 1.25fr 0.75fr;
-    gap: 18px;
-    margin-top: 44px;
-  }
-
-  .cell {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    padding: 26px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    transition: transform 0.25s var(--ease), border-color 0.25s var(--ease);
-  }
-
-  .cell:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
-
-  .cell.wide { grid-column: 1 / -1; }
-
-  .cell-kicker {
-    font-family: var(--mono);
-    font-size: 10.5px;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--text-2);
-  }
-
-  .cell h3 { font-size: 19px; }
-  .cell p { font-size: 14px; max-width: 54ch; }
-
-  .cell-figure {
-    margin-top: auto;
-    padding-top: 18px;
-    font-family: var(--mono);
-    font-size: 34px;
-    font-weight: 500;
-    letter-spacing: -0.03em;
-    color: var(--accent);
-    line-height: 1;
-  }
-
-  .cell-figure small {
-    display: block;
-    font-size: 10.5px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--text-2);
-    margin-top: 8px;
-    font-weight: 400;
-  }
-
-  /* ---------- repo ---------- */
-  .repo {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    padding: 22px;
-    font-family: var(--mono);
-    font-size: 12.5px;
-    line-height: 1.9;
-    color: var(--text-2);
-    overflow-x: auto;
-  }
-
-  .repo .dir { color: var(--accent); }
-  .repo .file { color: var(--text); }
-  .repo .cm { color: var(--text-2); opacity: 0.65; }
-
-  .fact-list { display: flex; flex-direction: column; gap: 14px; margin: 26px 0 30px; }
-
-  .fact {
-    display: flex;
-    gap: 12px;
-    align-items: baseline;
-    font-size: 14px;
-  }
-
-  .fact i {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--accent);
-    flex-shrink: 0;
-    transform: translateY(-3px);
-  }
-
-  /* ---------- contributors & feedback ---------- */
-  .contrib-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 16px;
-    margin-top: 36px;
-  }
-
-  .contrib-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    padding: 20px 22px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    transition: transform 0.2s var(--ease), border-color 0.2s var(--ease);
-  }
-
-  .contrib-card:hover {
-    transform: translateY(-2px);
-    border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
-  }
-
-  .contrib-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-  }
-
-  .contrib-user {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
-  .contrib-avatar {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-family: var(--mono);
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--accent);
-    flex-shrink: 0;
-  }
-
-  .contrib-name {
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--text);
-  }
-
-  .contrib-badge {
-    font-family: var(--mono);
-    font-size: 10px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    padding: 2px 7px;
-    border-radius: 4px;
-    border: 1px solid;
-    white-space: nowrap;
-  }
-
-  .contrib-badge.bug {
-    color: #e06c75;
-    border-color: rgba(224, 108, 117, 0.3);
-    background: rgba(224, 108, 117, 0.08);
-  }
-
-  .contrib-badge.sync {
-    color: #e5c07b;
-    border-color: rgba(229, 192, 123, 0.3);
-    background: rgba(229, 192, 123, 0.08);
-  }
-
-  .contrib-badge.feat {
-    color: #56b6c2;
-    border-color: rgba(86, 182, 194, 0.3);
-    background: rgba(86, 182, 194, 0.08);
-  }
-
-  .contrib-badge.privacy {
-    color: #c678dd;
-    border-color: rgba(198, 120, 221, 0.3);
-    background: rgba(198, 120, 221, 0.08);
-  }
-
-  .contrib-desc {
-    font-size: 13.5px;
-    color: var(--text-2);
-    line-height: 1.55;
-  }
-
-  .contrib-status {
-    margin-top: auto;
-    padding-top: 8px;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--text-muted);
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .contrib-status i {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #98c379;
-    display: inline-block;
-  }
-
-  .contrib-status.fixing i { background: #e5c07b; }
-
-  .contrib-cta {
-    margin-top: 28px;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    padding: 18px 24px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 16px;
-    font-size: 14px;
-  }
-
-  /* ---------- what's new (v0.1.7) ---------- */
-  .whats-new-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px;
-    margin-top: 36px;
-  }
-
-  .pr-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: auto;
-    padding-top: 10px;
-  }
-
-  .pr-pill {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--highlight);
-    background: var(--bg-sunken);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    padding: 2px 8px;
-  }
-
-  .pr-pill:hover {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-
-  .whats-new-foot {
-    margin-top: 22px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 12px;
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--text-2);
-  }
-
-  .whats-new-foot a {
-    color: var(--accent);
-  }
-
-  .whats-new-foot a:hover {
-    text-decoration: underline;
-  }
-
-  .channel-switch {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    padding: 4px;
-    margin-top: 22px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-btn);
-  }
-
-  .channel-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 14px;
-    border: none;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--text-2);
-    font-family: var(--sans);
-    font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background-color 0.18s var(--ease), color 0.18s var(--ease);
-  }
-
-  .channel-btn:hover { color: var(--text); background: var(--surface-2); }
-
-  .channel-btn.active {
-    background: var(--accent);
-    color: var(--accent-contrast);
-    font-weight: 600;
-  }
-
-  .beta-badge {
-    font-family: var(--mono);
-    font-size: 10px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: var(--accent-soft);
-    color: var(--accent);
-    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-  }
-
-  .channel-btn.active .beta-badge {
-    background: color-mix(in srgb, var(--accent-contrast) 18%, transparent);
-    color: var(--accent-contrast);
-    border-color: color-mix(in srgb, var(--accent-contrast) 35%, transparent);
-  }
-
-  .whats-new-panel[hidden] { display: none; }
-
-  .dl-beta-note {
-    margin-top: 16px;
-    padding: 12px 16px;
-    background: var(--accent-soft);
-    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
-    border-radius: var(--radius-btn);
-    font-size: 13px;
-    color: var(--text);
-  }
-
-  .dl-beta-note[hidden] { display: none; }
-
-  /* ---------- download section ---------- */
-  .dl-grid {
-    margin-top: 36px;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 18px;
-  }
-
-  .dl-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    padding: 26px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    transition: border-color 0.2s var(--ease), transform 0.2s var(--ease);
-  }
-
-  .dl-card:hover {
-    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-    transform: translateY(-2px);
-  }
-
-  .dl-card.recommended {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent), var(--shadow);
-  }
-
-  .dl-rec-badge {
-    display: none;
-    align-self: flex-start;
-    font-family: var(--mono);
-    font-size: 10px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    padding: 3px 8px;
-    border-radius: var(--radius-chip);
-    background: var(--accent-soft);
-    color: var(--accent);
-    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-  }
-
-  .dl-card.recommended .dl-rec-badge {
-    display: inline-flex;
-  }
-
-  .dl-verify-bar {
-    margin-top: 20px;
-    padding: 16px 20px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 12px;
-    font-size: 13px;
-    color: var(--text-2);
-  }
-
-  .dl-verify-links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 14px;
-    font-family: var(--mono);
-    font-size: 12px;
-  }
-
-  .dl-verify-links a {
-    color: var(--accent);
-  }
-
-  .dl-verify-links a:hover {
-    text-decoration: underline;
-  }
-
-  .dl-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .dl-head h3 { font-size: 19px; font-weight: 600; color: var(--text); }
-  .dl-arch {
-    font-family: var(--mono);
-    font-size: 10.5px;
-    padding: 2px 8px;
-    border-radius: var(--radius-chip);
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-
-  .dl-desc { font-size: 13.5px; color: var(--text-2); line-height: 1.5; }
-  .dl-main-btn { width: 100%; justify-content: center; }
-
-  .dl-alts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
-  }
-
-  .dl-alt {
-    font-family: var(--mono);
-    font-size: 11.5px;
-    color: var(--text-2);
-    padding: 4px 10px;
-    border-radius: 6px;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    transition: color 0.16s var(--ease), border-color 0.16s var(--ease);
-  }
-
-  .dl-alt:hover {
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-    text-decoration: none;
-  }
-
-  /* ---------- final cta ---------- */
-  .cta { padding: clamp(64px, 8vw, 104px) 0; border-top: 1px solid var(--border); }
-
-  .cta-box {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    padding: clamp(36px, 5vw, 64px);
-    text-align: center;
-    position: relative;
-    overflow: hidden;
-  }
-
-  .cta-box::before {
-    content: "";
-    position: absolute;
-    inset: -40% 30% auto 30%;
-    height: 200px;
-    background: radial-gradient(closest-side, var(--accent-soft), transparent);
-    pointer-events: none;
-  }
-
-  .cta-box h2 { font-size: clamp(26px, 3.6vw, 42px); margin-bottom: 12px; }
-  .cta-box p { max-width: 52ch; margin: 0 auto 30px; }
-  .cta-actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
-
-  .cta-meta {
-    margin-top: 26px;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--text-2);
-    opacity: 0.9;
-  }
-
-  /* ---------- footer ---------- */
-  footer { border-top: 1px solid var(--border); padding: 52px 0 32px; font-size: 13px; }
-
-  .foot-grid {
-    display: grid;
-    grid-template-columns: 1.5fr 1fr 1fr 1.1fr;
-    gap: 28px;
-    padding-bottom: 32px;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .foot-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-  .foot-brand img { width: 22px; height: 22px; border-radius: 6px; }
-  .foot-brand span { font-family: var(--mono); font-size: 14px; font-weight: 600; color: var(--text); }
-
-  .foot-col h4 {
-    font-family: var(--mono);
-    font-size: 10.5px;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--text-2);
-    font-weight: 500;
-    margin-bottom: 14px;
-  }
-
-  .foot-col a { display: block; margin-bottom: 9px; transition: color 0.18s var(--ease); }
-  .foot-col a:hover { color: var(--text); }
-
-  .foot-bottom {
-    padding-top: 24px;
-    display: flex;
-    justify-content: space-between;
-    gap: 16px;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--text-2);
-  }
-
-  /* ---------- reveal ---------- */
-  .reveal {
-    opacity: 0;
-    transform: translateY(18px);
-    transition: opacity 700ms var(--ease), transform 700ms var(--ease);
-  }
-  .reveal.in { opacity: 1; transform: none; }
-
-  /* ---------- responsive ---------- */
-  @media (max-width: 980px) {
-    .hero-grid, .split, .split.rev, .perf-grid, .bento, .foot-grid, .dl-grid, .whats-new-grid {
-      grid-template-columns: 1fr;
-    }
-    .bento .wide { grid-column: 1; }
-    .contrib-grid { grid-template-columns: 1fr; }
-    .perf-notes { border-left: none; border-top: 1px solid var(--border); padding-left: 0; padding-top: 24px; flex-direction: row; flex-wrap: wrap; gap: 24px; }
-    .nav-links { display: none; }
-    .nav-toggle { display: inline-flex; }
-    .nav-cta-desktop { display: none; }
-    .shot-frame { max-width: 100%; }
-  }
-
-  @media (max-width: 640px) {
-    .nav-in { height: 64px; }
-    .hero { padding-top: 28px; }
-    .hero-grid { gap: 26px; }
-    .foot-bottom { flex-direction: column; }
-    .db-table td { font-size: 11px; }
-    .shot-bar .title { font-size: 10px; }
-    .shot-bar .badge { display: none; }
-    .stage-note { font-size: 10px; }
-    .perf-notes { flex-direction: column; gap: 16px; }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    * { transition: none !important; animation: none !important; }
-    .reveal { opacity: 1; transform: none; }
-  }
+:root {
+  --bg: #070A10;
+  --bg-2: #0E131E;
+  --bg-3: #161E2E;
+  --surface: #111826;
+  --surface-hover: #1A2438;
+  --border: rgba(203, 213, 225, 0.14);
+  --border-strong: rgba(203, 213, 225, 0.25);
+  --text: #F8FAFC;
+  --text-2: #CBD5E1;
+  --text-3: #94A3B8;
+  --accent: #38BDF8;
+  --accent-ink: #04111D;
+  --accent-soft: rgba(56, 189, 248, 0.14);
+  --rust: #FB923C;
+  --rust-soft: rgba(251, 146, 60, 0.15);
+  --ok: #4ADE80;
+  --shadow-stage: 0 32px 80px -24px rgba(0, 0, 0, 0.85);
+  --radius-card: 16px;
+  --radius-pill: 999px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+[data-theme="light"] {
+  --bg: #F8FAFC;
+  --bg-2: #F1F5F9;
+  --bg-3: #E2E8F0;
+  --surface: #FFFFFF;
+  --surface-hover: #F1F5F9;
+  --border: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(15, 23, 42, 0.22);
+  --text: #0F172A;
+  --text-2: #334155;
+  --text-3: #475569;
+  --accent: #0369A1;
+  --accent-ink: #FFFFFF;
+  --accent-soft: rgba(3, 105, 161, 0.1);
+  --rust: #C2410C;
+  --rust-soft: rgba(194, 65, 12, 0.1);
+  --ok: #15803D;
+  --shadow-stage: 0 28px 64px -22px rgba(15, 23, 42, 0.22);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html {
+  color-scheme: dark;
+  scrollbar-color: var(--border-strong) var(--bg);
+}
+[data-theme="light"] { color-scheme: light; }
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.58;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+  caret-color: var(--accent);
+}
+
+::selection { background: var(--accent); color: var(--accent-ink); }
+a { color: inherit; text-decoration: none; text-underline-offset: 4px; }
+button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; }
+img { display: block; max-width: 100%; height: auto; }
+code, .mono { font-family: var(--font-mono); }
+.num { font-variant-numeric: tabular-nums; }
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+/* Ambient Kinetic Canvas Field */
+#kineticCanvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.92;
+}
+[data-theme="light"] #kineticCanvas { opacity: 0.55; }
+
+/* Interactive Cursor Spotlight */
+.cursor-glow {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(520px circle at var(--mx, 50%) var(--my, 28%), rgba(56, 189, 248, 0.14), transparent 65%);
+  transition: opacity 300ms ease;
+}
+[data-theme="light"] .cursor-glow {
+  background: radial-gradient(520px circle at var(--mx, 50%) var(--my, 28%), rgba(3, 105, 161, 0.09), transparent 65%);
+}
+
+/* Status dot + subtle hero stage float */
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  display: inline-block;
+}
+.stage-float {
+  animation: heroFloat 6.5s ease-in-out infinite;
+}
+@keyframes heroFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-10px); }
+}
+
+/* Scroll progress rail */
+.scroll-rail {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 80;
+  background: transparent;
+  pointer-events: none;
+}
+.scroll-rail-fill {
+  height: 100%;
+  width: 100%;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+
+.site-header, main, footer { position: relative; z-index: 1; }
+.wrap { width: min(1160px, calc(100% - 40px)); margin-inline: auto; }
+
+/* Minimal 3-Link Header */
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--border);
+}
+.nav-row {
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+.brand img { width: 26px; height: 26px; border-radius: 7px; }
+.ver-pill {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.nav-links a { transition: color 180ms var(--ease-out); }
+.nav-links a:hover { color: var(--text); }
+.nav-right { display: flex; align-items: center; gap: 10px; }
+
+.theme-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
+  transition: background 180ms var(--ease-out), color 180ms var(--ease-out);
+}
+.theme-btn:hover { background: var(--surface-hover); color: var(--text); }
+.theme-btn svg { width: 16px; height: 16px; }
+[data-theme="dark"] .icon-moon { display: none; }
+[data-theme="light"] .icon-sun { display: none; }
+
+.motion-btn {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  transition: background 180ms var(--ease-out), color 180ms var(--ease-out), border-color 180ms var(--ease-out);
+}
+.motion-btn:hover { background: var(--surface-hover); color: var(--text); }
+.motion-btn .m-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+[data-motion="full"] .motion-btn { border-color: var(--accent); color: var(--accent); }
+[data-motion="full"] .motion-btn .m-dot { background: var(--ok); }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 22px;
+  border-radius: var(--radius-pill);
+  font-size: 14px;
+  font-weight: 600;
+  transition: background 180ms var(--ease-out), border-color 180ms var(--ease-out), filter 180ms var(--ease-out);
+  will-change: transform;
+}
+.btn-sm { height: 36px; padding: 0 16px; font-size: 13px; }
+.btn-primary { background: var(--accent); color: var(--accent-ink); }
+.btn-primary:hover { filter: brightness(1.08); }
+.btn-ghost { background: var(--surface); border: 1px solid var(--border); color: var(--text); }
+.btn-ghost:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+
+.nav-toggle {
+  display: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  align-items: center;
+  justify-content: center;
+}
+.mobile-menu {
+  display: none;
+  padding: 12px 20px 18px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+.mobile-menu.open { display: grid; gap: 8px; }
+.mobile-menu a { padding: 8px 0; font-size: 15px; color: var(--text-2); }
+
+/* Chapter 1: Kinetic Hero */
+.hero {
+  padding: clamp(56px, 8vh, 96px) 0 0;
+}
+.hero-top {
+  max-width: 840px;
+  margin-inline: auto;
+  text-align: center;
+}
+.hero h1 {
+  margin: 0;
+  font-size: clamp(2.4rem, 5.4vw, 4.25rem);
+  font-weight: 800;
+  line-height: 1.06;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.hero-line {
+  display: block;
+  overflow: hidden;
+  padding-bottom: 4px;
+}
+.hero-line-inner { display: inline-block; }
+.accent-word { color: var(--accent); }
+.hero-sub {
+  margin: 18px auto 0;
+  max-width: 52ch;
+  font-size: clamp(1rem, 1.4vw, 1.15rem);
+  color: var(--text-2);
+}
+.hero-cta {
+  margin-top: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.stage-wrap {
+  margin-top: 48px;
+  perspective: 1600px;
+}
+.stage-window {
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  background: var(--bg-2);
+  box-shadow: var(--shadow-stage);
+  transform-origin: center top;
+}
+.stage-bar {
+  height: 38px;
+  padding: 0 16px;
+  background: var(--bg-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-3);
+}
+.stage-dots { display: flex; gap: 7px; }
+.stage-dots i { width: 10px; height: 10px; border-radius: 50%; display: block; }
+.stage-dots i:first-child { background: #F87171; }
+.stage-dots i:nth-child(2) { background: #FBBF24; }
+.stage-dots i:nth-child(3) { background: #4ADE80; }
+.stage-window img { width: 100%; display: block; }
+
+/* Scroll-Driven Kinetic Telemetry Ribbon */
+.kinetic-ribbon {
+  margin-top: 56px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-2) 78%, transparent);
+  overflow: hidden;
+}
+.ribbon-track {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+  will-change: transform;
+}
+.ribbon-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); display: inline-block; flex-shrink: 0; }
+
+/* Section base */
+.section { padding: clamp(72px, 10vh, 112px) 0; }
+.sec-head { max-width: 660px; margin-bottom: 36px; }
+.sec-head h2 {
+  margin: 0;
+  font-size: clamp(1.9rem, 3.8vw, 3rem);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.sec-head p {
+  margin: 12px 0 0;
+  color: var(--text-2);
+  font-size: 16px;
+  max-width: 54ch;
+}
+
+/* Chapter 2: Full-Bleed Typographic RAM Compression (zero nested boxes) */
+.pin-ram-section {
+  padding: clamp(72px, 10vh, 120px) 0;
+  min-height: 92svh;
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--border);
+}
+.ram-cinema { width: 100%; }
+.ram-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 44px;
+}
+.ram-top h2 {
+  margin: 0;
+  font-size: clamp(1.9rem, 3.8vw, 3rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+}
+.ram-hint { font-family: var(--font-mono); font-size: 12.5px; color: var(--text-3); }
+.ram-grid {
+  display: grid;
+  grid-template-columns: 0.9fr 1.1fr;
+  gap: clamp(32px, 5vw, 72px);
+  align-items: end;
+}
+.ram-readout { display: flex; align-items: baseline; gap: 14px; }
+.ram-big {
+  font-family: var(--font-mono);
+  font-size: clamp(4.2rem, 9.5vw, 7.2rem);
+  font-weight: 600;
+  line-height: 0.9;
+  letter-spacing: -0.04em;
+  color: var(--accent);
+}
+.ram-unit { font-family: var(--font-mono); font-size: 20px; color: var(--text-3); }
+.ram-label { margin-top: 14px; font-size: 16px; color: var(--text-2); max-width: 36ch; }
+
+.ram-bars { display: grid; gap: 22px; }
+.ram-bar-row { display: grid; gap: 8px; }
+.ram-bar-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.ram-bar-meta strong { font-family: var(--font-mono); color: var(--text); }
+.ram-track {
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-3);
+  overflow: hidden;
+}
+.ram-fill { height: 100%; border-radius: var(--radius-pill); transform-origin: left center; }
+.ram-fill-electron { width: 100%; background: var(--text-3); }
+.ram-fill-rust { width: 100%; background: var(--rust); transform: scaleX(0.05); }
+
+.ram-specs {
+  margin-top: 36px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 20px;
+}
+.ram-spec strong {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: clamp(1.25rem, 2.2vw, 1.65rem);
+  font-weight: 600;
+  color: var(--text);
+}
+.ram-spec span { display: block; margin-top: 4px; font-size: 13px; color: var(--text-3); }
+
+/* Chapter 3: Editorial Kinetic Feature Ledger (zero fake UI boxes) */
+.ledger-section {
+  border-top: 1px solid var(--border);
+  padding: clamp(72px, 10vh, 112px) 0;
+}
+.ledger-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 40px;
+}
+.ledger-head h2 {
+  margin: 0;
+  font-size: clamp(1.9rem, 3.8vw, 3rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+}
+.ledger-head a {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--accent);
+}
+.ledger-head a:hover { text-decoration: underline; }
+
+.ledger-list { border-top: 1px solid var(--border); }
+.ledger-row {
+  display: grid;
+  grid-template-columns: 1.1fr 1.4fr auto;
+  gap: 24px;
+  align-items: center;
+  padding: 28px 12px;
+  border-bottom: 1px solid var(--border);
+  transition: background 220ms var(--ease-out), padding-left 260ms var(--ease-out);
+}
+.ledger-row:hover {
+  background: color-mix(in srgb, var(--bg-2) 72%, transparent);
+  padding-left: 24px;
+}
+.ledger-row h3 {
+  margin: 0;
+  font-size: clamp(1.25rem, 2vw, 1.65rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--text);
+}
+.ledger-row p {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text-2);
+  max-width: 52ch;
+}
+.ledger-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.pill-link {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-2);
+  color: var(--text-2);
+  border: 1px solid var(--border);
+}
+.pill-link:hover { border-color: var(--accent); color: var(--accent); }
+
+/* Chapter 4: Workspace & TUI */
+.duo-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: 24px;
+}
+.duo-card {
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-2) 94%, transparent);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  transition: border-color 220ms var(--ease-out), transform 220ms var(--ease-out);
+}
+.duo-card:hover { border-color: var(--border-strong); transform: translateY(-4px); }
+.duo-card h3 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+.duo-card p { margin: 6px 0 0; color: var(--text-2); font-size: 14.5px; }
+.duo-shot { border-radius: 12px; overflow: hidden; border: 1px solid var(--border); }
+.term-box {
+  flex: 1;
+  border-radius: 12px;
+  background: #06090F;
+  border: 1px solid var(--border);
+  padding: 20px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.75;
+  color: #CBD5E1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.term-line { will-change: transform, opacity; }
+.term-cursor {
+  display: inline-block;
+  width: 8px;
+  height: 14px;
+  background: var(--accent);
+  vertical-align: -2px;
+  margin-left: 4px;
+  animation: termBlink 1s steps(2, start) infinite;
+}
+@keyframes termBlink { to { visibility: hidden; } }
+.term-cmd { color: #38BDF8; }
+.term-ok { color: #4ADE80; font-weight: 600; }
+.term-dim { color: #94A3B8; }
+
+/* Chapter 5: Download Deck */
+.dl-section { border-top: 1px solid var(--border); }
+.dl-head-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 20px;
+  margin-bottom: 32px;
+}
+.dl-head-row .sec-head { margin-bottom: 0; }
+.ch-switch {
+  display: inline-flex;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+}
+.ch-btn {
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.ch-btn.active { background: var(--accent); color: var(--accent-ink); }
+.dl-note {
+  margin-bottom: 20px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--rust-soft);
+  border: 1px solid var(--rust);
+  font-size: 14px;
+}
+.dl-note[hidden] { display: none; }
+
+.dl-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.dl-card {
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  transition: border-color 180ms var(--ease-out);
+}
+.dl-card.recommended { border-color: var(--accent); background: var(--bg-2); }
+.dl-rec {
+  display: none;
+  align-self: flex-start;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.dl-card.recommended .dl-rec { display: inline-block; }
+.dl-os-row { display: flex; justify-content: space-between; align-items: baseline; }
+.dl-os-row h3 { margin: 0; font-size: 20px; font-weight: 700; }
+.dl-arch { font-family: var(--font-mono); font-size: 12px; color: var(--text-3); }
+.dl-card p { margin: 0; font-size: 14px; color: var(--text-2); }
+.dl-alts { display: flex; flex-wrap: wrap; gap: 8px; }
+.dl-alt {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-3);
+  color: var(--text-2);
+  border: 1px solid var(--border);
+}
+.dl-alt:hover { border-color: var(--accent); color: var(--accent); }
+.dl-foot {
+  margin-top: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13.5px;
+  color: var(--text-3);
+}
+.dl-foot-links { display: flex; flex-wrap: wrap; gap: 16px; }
+.dl-foot-links a { color: var(--accent); font-weight: 500; }
+.dl-foot-links a:hover { text-decoration: underline; }
+
+/* Footer (carries secondary links moved out of header) */
+footer {
+  border-top: 1px solid var(--border);
+  padding: 44px 0 56px;
+  background: var(--bg-2);
+}
+.foot-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 28px;
+}
+.foot-left { max-width: 440px; }
+.foot-left p { margin: 10px 0 0; font-size: 13px; color: var(--text-3); }
+.foot-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.foot-links a:hover { color: var(--text); }
+
+@media (max-width: 920px) {
+  .nav-links, .nav-cta-desktop { display: none; }
+  .nav-toggle { display: inline-flex; }
+  .pin-ram-section { min-height: auto; }
+  .ram-grid, .duo-grid, .dl-grid, .ledger-row { grid-template-columns: 1fr; }
+  .ram-specs { grid-template-columns: repeat(2, 1fr); }
+  .ledger-tags { justify-content: flex-start; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion="full"]) .ribbon-track { transform: none !important; }
+}
 </style>
 </head>
 <body>
 
-<header class="nav">
-  <div class="wrap nav-in">
-    <a href="#top" class="logo">
-      <img src="assets/app_icon.png" alt="ctdozlite">
+<canvas id="kineticCanvas" aria-hidden="true"></canvas>
+<div class="cursor-glow" aria-hidden="true"></div>
+<div class="scroll-rail" aria-hidden="true"><div class="scroll-rail-fill" id="scrollRail"></div></div>
+
+<header class="site-header">
+  <div class="wrap nav-row">
+    <a class="brand" href="#top">
+      <img src="assets/app_icon.png" width="26" height="26" alt="ctdozlite">
       <span>ctdozlite</span>
+      <span class="ver-pill">v0.1.9</span>
     </a>
+
     <nav class="nav-links" aria-label="Điều hướng chính">
-      <a href="#whats-new">Có gì mới</a>
-      <a href="#performance">Hiệu năng</a>
-      <a href="#accounts">Đa tài khoản</a>
-      <a href="#terminal">Terminal</a>
-      <a href="#data">Dữ liệu</a>
+      <a href="#ram">Hiệu năng</a>
+      <a href="#whats-new">v0.1.9</a>
       <a href="#download">Tải về</a>
-      <a href="issues.html">Lỗi cần sửa</a>
-      <a href="contributors.html">Đóng góp</a>
     </nav>
+
     <div class="nav-right">
-      <button class="theme-toggle" id="themeToggle" type="button" aria-label="Chuyển giao diện sáng tối">
-        <b class="t-light">Sáng</b><b class="t-dark">Tối</b>
+      <button class="motion-btn" id="motionToggle" type="button" aria-label="Chuyển mức hiệu ứng chuyển động">
+        <i class="m-dot" aria-hidden="true"></i>
+        <span id="motionLabel">Motion</span>
       </button>
-      <a class="btn btn-primary btn-sm nav-cta-desktop" href="#download">Tải về v0.1.9</a>
+      <button class="theme-btn" id="themeToggle" type="button" aria-label="Đổi giao diện Sáng/Tối">
+        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      </button>
+      <a class="btn btn-primary btn-sm nav-cta-desktop magnetic" href="#download">Tải v0.1.9</a>
       <button class="nav-toggle" id="navToggle" type="button" aria-label="Mở menu" aria-expanded="false" aria-controls="mobileMenu">
-        <i aria-hidden="true"></i>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
     </div>
   </div>
   <div class="mobile-menu" id="mobileMenu">
-    <a href="#whats-new">Có gì mới</a>
-    <a href="#performance">Hiệu năng</a>
-    <a href="#accounts">Đa tài khoản</a>
-    <a href="#terminal">Terminal</a>
-    <a href="#data">Dữ liệu</a>
+    <a href="#ram">Hiệu năng</a>
+    <a href="#whats-new">v0.1.9</a>
     <a href="#download">Tải về v0.1.9</a>
-    <a href="issues.html">Lỗi cần sửa</a>
-    <a href="contributors.html">Đóng góp</a>
-    <a href="https://github.com/ctdoteam1110/ctdozlite" target="_blank" rel="noreferrer">GitHub</a>
   </div>
 </header>
 
 <main id="top">
-
   <section class="hero">
-    <div class="wrap hero-grid">
-      <div class="reveal">
-        <div class="eyebrow">v0.1.9 Ổn định · 21/12/2026 (Voice, :emoji, Win11 DWM &amp; Linux)</div>
-        <h1>Giao tiếp trên máy tính.<br>Nhẹ hơn cho công việc.</h1>
-        <p class="lead">
-          ctdozlite là client desktop mã nguồn mở viết bằng Rust (~97 MB RAM) với tin nhắn thoại native, gợi ý <code>:emoji</code>, sao chép ảnh clipboard, lưới album mosaic, cửa sổ Win32 DWM chuẩn Windows 11, tối ưu sâu cho Linux Wayland/X11/GNOME và gọi video OpenH264 native.
+    <div class="wrap">
+      <div class="hero-top">
+        <h1>
+          <span class="hero-line"><span class="hero-line-inner">Nhắn tin máy tính.</span></span>
+          <span class="hero-line"><span class="hero-line-inner"><span class="accent-word">~97 MB RAM.</span> Không Electron.</span></span>
+        </h1>
+        <p class="hero-sub">
+          Client Zalo Desktop thuần Rust cho Windows, macOS và Linux. Một tiến trình duy nhất, mở dưới 0,15 giây, mã nguồn mở.
         </p>
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="#download">Tải về v0.1.9</a>
-          <a class="btn btn-ghost" href="#whats-new">Có gì mới v0.1.9</a>
-          <a class="btn btn-ghost" href="https://github.com/ctdoteam1110/ctdozlite" target="_blank" rel="noreferrer">GitHub</a>
+        <div class="hero-cta">
+          <a class="btn btn-primary magnetic" href="#download">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+            Tải về v0.1.9
+          </a>
+          <a class="btn btn-ghost magnetic" href="#ram">Xem nén 1.950 → 97 MB</a>
+          <a class="btn btn-ghost magnetic" href="https://github.com/ctdoteam1110/ctdozlite" target="_blank" rel="noreferrer">GitHub</a>
         </div>
       </div>
 
-      <div class="stage">
-        <div class="shot-frame">
-          <div class="shot-bar">
-            <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
-            <span class="title">ctdozlite - Native Rust Client</span>
-            <span class="badge">Native</span>
+      <div class="stage-wrap stage-float">
+        <div class="stage-window" id="heroStage">
+          <div class="stage-bar">
+            <div class="stage-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+            <span style="display:inline-flex;align-items:center;gap:8px;"><i class="live-dot" aria-hidden="true"></i>ctdozlite v0.1.9 — Native Rust</span>
+            <span id="heroRamBadge" class="num">~97 MB · 1 process</span>
           </div>
-          <img src="assets/app-real.png" width="2038" height="1398" decoding="async" alt="Cửa sổ ctdozlite đang mở hội thoại Cloud của tôi với danh sách trò chuyện bên trái">
+          <img src="assets/app-real.png" width="2038" height="1398" decoding="async" alt="Giao diện thật của ctdozlite trên máy tính">
         </div>
-        <div class="stage-caption">
-          <span class="chip">~97 MB RAM</span>
-          <span class="chip">Voice &amp; :emoji</span>
-          <span class="chip">Win11 DWM &amp; Linux</span>
-          <span class="chip">Album &amp; In ảnh</span>
-        </div>
-        <p class="stage-note">Ảnh chụp giao diện thật, thông tin cá nhân đã được làm mờ.</p>
+      </div>
+    </div>
+
+    <div class="kinetic-ribbon" aria-label="Điểm nổi bật v0.1.9">
+      <div class="ribbon-track" id="ribbonTrack">
+        <span>~97 MB RAM</span><i class="ribbon-dot"></i>
+        <span>1 TIẾN TRÌNH RUST</span><i class="ribbon-dot"></i>
+        <span>VOICE NATIVE 2X</span><i class="ribbon-dot"></i>
+        <span>GỢI Ý :EMOJI</span><i class="ribbon-dot"></i>
+        <span>COPY ẢNH &amp; ALBUM MOSAIC</span><i class="ribbon-dot"></i>
+        <span>WIN11 DWM SNAP</span><i class="ribbon-dot"></i>
+        <span>LINUX WAYLAND / X11</span><i class="ribbon-dot"></i>
+        <span>GỌI VIDEO OPENH264</span><i class="ribbon-dot"></i>
+        <span>PURE-RUST SYNC V2</span>
       </div>
     </div>
   </section>
 
-  <section class="section" id="whats-new">
+  <!-- Chapter 2: Full-Bleed Typographic RAM Compression -->
+  <section class="pin-ram-section" id="ram">
     <div class="wrap">
-      <div class="reveal">
-        <div class="eyebrow">Phát hành v0.1.9 (Ổn định) · 21/12/2026</div>
-        <h2>Có gì mới trong v0.1.9 &amp; v0.1.8.</h2>
-        <p class="lead">
-          Bản ổn định <code>v0.1.9</code> hợp nhất toàn bộ nâng cấp từ 4 đợt thử nghiệm beta: tin nhắn thoại native, Cài đặt mới &amp; gợi ý <code>:emoji</code>, sao chép ảnh clipboard, lưới album mosaic, cửa sổ Win32 DWM Windows 11 và loạt cải tiến desktop Linux.
-        </p>
-        <div class="channel-switch" role="tablist" aria-label="Chọn phiên bản xem thay đổi">
-          <button class="channel-btn active" type="button" role="tab" aria-selected="true" data-wn-tab="stable">
-            <span>v0.1.9</span>
-            <span class="beta-badge">Mới · Ổn định</span>
-          </button>
-          <button class="channel-btn" type="button" role="tab" aria-selected="false" data-wn-tab="beta">
-            <span>v0.1.8</span>
-            <span class="beta-badge">Trước đó</span>
-          </button>
-        </div>
-      </div>
-
-      <div class="whats-new-panel" id="wnPanelStable" role="tabpanel">
-        <div class="whats-new-grid">
-          <div class="cell reveal">
-            <div class="cell-kicker">Nhắn tin &amp; Giao diện</div>
-            <h3>Tin nhắn thoại native, Cài đặt mới &amp; gợi ý <code>:emoji</code></h3>
-            <p>Ghi âm, gửi và phát lại tin nhắn thoại native (<code>1x</code>/<code>1.5x</code>/<code>2x</code>, nhận chuẩn <code>f2-voice-aac-dl</code>), làm mới Cài đặt dạng thẻ nhóm, popover Nhãn dán/Emoji nổi và gợi ý <code>:emoji</code> shortcode kèm đồng bộ nháp/trả lời.</p>
-            <div class="pr-pills">
-              <a class="pr-pill" href="https://github.com/ctdoteam1110/ctdozlite/pull/318" target="_blank" rel="noreferrer">#318 · @thetommylong</a>
-              <span class="pr-pill">#285 · Voice native</span>
-            </div>
-          </div>
-
-          <div class="cell reveal">
-            <div class="cell-kicker">Hình ảnh &amp; Ngôn ngữ</div>
-            <h3>Copy ảnh clipboard, Album mosaic &amp; VI/EN</h3>
-            <p>Sao chép ảnh bitmap/PNG ra clipboard bằng <code>Ctrl+C</code> hoặc menu chuột phải, gom lưới album ảnh kèm nút Lưu toàn bộ album, zoom chuẩn <code>&plusmn;25%</code> mỗi nấc cuộn và chuyển ngôn ngữ Tiếng Việt / English bền vững qua restart.</p>
-            <div class="pr-pills">
-              <a class="pr-pill" href="https://github.com/ctdoteam1110/ctdozlite/pull/282" target="_blank" rel="noreferrer">#282 · @teexiii</a>
-              <span class="pr-pill">#280 · #306 · #261</span>
-            </div>
-          </div>
-
-          <div class="cell reveal">
-            <div class="cell-kicker">Windows 11 &amp; Ổn định</div>
-            <h3>Cửa sổ Win32 DWM &amp; loạt vá Windows</h3>
-            <p>Bật bo góc hệ thống, hiệu ứng, Snap Layouts và hit-test mượt trên Windows 11; giữ đủ tên/nội dung/avatar trên thông báo tray, khử nháy khung đen, đồng bộ đã đọc <code>seenv2</code> thời gian thực và chẩn đoán OpenGL/Win32 SEH.</p>
-            <div class="pr-pills">
-              <a class="pr-pill" href="https://github.com/ctdoteam1110/ctdozlite/pull/293" target="_blank" rel="noreferrer">#293 · @khonloi</a>
-              <span class="pr-pill">#301–#304 · #309 · #314</span>
-            </div>
-          </div>
-
-          <div class="cell reveal">
-            <div class="cell-kicker">Linux &amp; Video Native</div>
-            <h3>Tương thích Wayland/X11/GNOME &amp; Crate Video</h3>
-            <p>Theme &ldquo;Hệ thống&rdquo; theo OS, gom nhóm thông báo D-Bus + avatar cache, mở lại cửa sổ từ tray (<code>xdg_activation_v1</code>), Wayland <code>app_id</code>, tắt EGL swap-wait tránh treo khi thoát, thoát sạch khi mất X11 và tách crate thu/giải mã video native.</p>
-            <div class="pr-pills">
-              <a class="pr-pill" href="https://github.com/ctdoteam1110/ctdozlite/pull/312" target="_blank" rel="noreferrer">#311–#316 · @bangpham9706</a>
-              <a class="pr-pill" href="https://github.com/ctdoteam1110/ctdozlite/pull/317" target="_blank" rel="noreferrer">#317 · #323 · @hotamago</a>
-              <a class="pr-pill" href="https://github.com/ctdoteam1110/ctdozlite/pull/324" target="_blank" rel="noreferrer">#324 · @ziq3</a>
-              <a class="pr-pill" href="https://github.com/ctdoteam1110/ctdozlite/pull/322" target="_blank" rel="noreferrer">#320–#322 · @Leoaxo098</a>
-            </div>
-          </div>
+      <div class="ram-cinema" id="ramCinema">
+        <div class="ram-top">
+          <h2>Từ 1.950 MB xuống 97 MB.</h2>
+          <span class="ram-hint">Windows 11 · Working Set sau 15s ổn định</span>
         </div>
 
-        <div class="whats-new-foot reveal">
-          <span>Bản ổn định mới nhất cho toàn bộ người dùng Windows, macOS và Linux.</span>
-          <a href="https://github.com/ctdoteam1110/ctdozlite/blob/main/CHANGELOG.md#019---2026-12-21" target="_blank" rel="noreferrer">Xem chi tiết Changelog v0.1.9 &rarr;</a>
-        </div>
-      </div>
-
-      <div class="whats-new-panel" id="wnPanelBeta" role="tabpanel" hidden>
-        <div class="whats-new-grid">
-          <div class="cell reveal">
-            <div class="cell-kicker">Gọi video mượt mà</div>
-            <h3>OpenH264 Native &amp; PC &rarr; Điện thoại 24fps</h3>
-            <p>Giải mã video nhận và local preview bằng OpenH264 native (hỗ trợ video dọc 1080p, bỏ <code>ffmpeg</code> chiều nhận). Chiều gửi nâng lên <code>640&times;480 @ 24fps</code> với hàng đợi <code>OutboundVideoQueue</code> strict FIFO theo GOP và <code>REMB 2.5 Mbps</code>.</p>
-            <div class="pr-pills">
-              <span class="pr-pill">v0.1.8 · Ổn định</span>
+        <div class="ram-grid">
+          <div>
+            <div class="ram-readout">
+              <span class="ram-big num" id="ramValue">97</span>
+              <span class="ram-unit">MB</span>
             </div>
+            <div class="ram-label">Một tiến trình Rust duy nhất thay cho 7 tiến trình Chromium/Electron.</div>
           </div>
 
-          <div class="cell reveal">
-            <div class="cell-kicker">Âm thanh &amp; Đường truyền</div>
-            <h3>Hết trễ tiếng &amp; cảnh báo đường truyền</h3>
-            <p>Bổ sung Audio RTCP <code>SR + SDES</code> mỗi 1 giây, jitter RFC 3550, RTP TWCC extension (ID 5) &amp; feedback 200ms, Opus in-band FEC và bộ đệm phát lại NACK cho cả Audio (128 gói) lẫn Video (256 gói).</p>
-            <div class="pr-pills">
-              <span class="pr-pill">RTCP SR · NACK · TWCC</span>
-            </div>
-          </div>
-
-          <div class="cell reveal">
-            <div class="cell-kicker">Tiện ích công việc</div>
-            <h3>In ảnh trực tiếp ngay trong ứng dụng</h3>
-            <p>Cửa sổ in ảnh native riêng (<code>Ctrl+P</code> / nút In / chuột phải): xem trước WYSIWYG, xoay/lật, ước tính DPI, 8 khổ giấy (A4&ndash;13&times;18), 3 chế độ màu, xếp 1/2/4/9 ảnh/trang, xuất PNG và in qua Win32 GDI / CUPS.</p>
-            <div class="pr-pills">
-              <a class="pr-pill" href="https://github.com/ctdoteam1110/ctdozlite/issues/277" target="_blank" rel="noreferrer">#277 · @amm119</a>
-            </div>
-          </div>
-
-          <div class="cell reveal">
-            <div class="cell-kicker">Đồng bộ &amp; Bảo mật</div>
-            <h3>Chuẩn hóa nhóm, Sync V2 &amp; Lịch sử nhóm</h3>
-            <p>Hợp nhất chuẩn mã nhóm <code>group_wire_id</code>, phục hồi WebSocket Sync V2 &amp; chống lặp lỗi <code>502</code>, khôi phục lịch sử nhóm sau khởi động lại, giữ yên vị trí cuộn, giữ ngắt dòng và chọn thư mục Cài đặt trên luồng nền.</p>
-            <div class="pr-pills">
-              <a class="pr-pill" href="https://github.com/ctdoteam1110/ctdozlite/pull/296" target="_blank" rel="noreferrer">#296 · @cypherdo37</a>
-              <a class="pr-pill" href="https://github.com/ctdoteam1110/ctdozlite/pull/295" target="_blank" rel="noreferrer">#295 · @cuongdm75</a>
-              <a class="pr-pill" href="https://github.com/ctdoteam1110/ctdozlite/pull/264" target="_blank" rel="noreferrer">#264 · #270 · @ziq3</a>
-            </div>
-          </div>
-        </div>
-
-        <div class="whats-new-foot reveal">
-          <span>Cộng thêm từ v0.1.7 / v0.1.6: Pure-Rust Sync V2 (#274), session_vault, SQLite v8, xem trước 40+ định dạng, System Tray (#247).</span>
-          <a href="https://github.com/ctdoteam1110/ctdozlite/blob/main/CHANGELOG.md#018---2026-12-15" target="_blank" rel="noreferrer">Xem chi tiết Changelog v0.1.8 &rarr;</a>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="performance">
-    <div class="wrap">
-      <div class="reveal">
-        <div class="eyebrow">Hiệu năng</div>
-        <h2>Ít bộ nhớ hơn. Nhiều không gian làm việc hơn.</h2>
-        <p class="lead">
-          Thiết kế native bằng Rust kết hợp nén Working Set định kỳ (<code>mem_compact.rs</code>), ctdozlite v0.1.9 duy trì mức tiêu thụ RAM ~97 MB so với các ứng dụng đóng gói web runtime nặng nề.
-        </p>
-      </div>
-
-      <div class="perf-grid reveal" id="perfChart">
-        <div class="bars">
-          <div class="bar-row">
-            <div class="bar-head">
-              <div class="bar-name">
-                Zalo PC (Electron)
-                <small>Đo tại máy, 7 tiến trình</small>
+          <div class="ram-bars">
+            <div class="ram-bar-row">
+              <div class="ram-bar-meta">
+                <span>Zalo PC (Electron · 7 tiến trình)</span>
+                <strong class="num">1.950 MB</strong>
               </div>
-              <div class="bar-value">1.950 MB</div>
+              <div class="ram-track"><div class="ram-fill ram-fill-electron"></div></div>
             </div>
-            <div class="bar-track"><div class="bar-fill" data-w="100"></div></div>
-          </div>
-
-          <div class="bar-row">
-            <div class="bar-head">
-              <div class="bar-name">
-                ctdozlite v0.1.9
-                <small>Đo tại máy, 1 tiến trình (Private: ~45 – 65 MB)</small>
+            <div class="ram-bar-row">
+              <div class="ram-bar-meta">
+                <span>ctdozlite (Rust Native · <span id="procCount" class="num">1</span> tiến trình)</span>
+                <strong class="num" id="ramBarText">~97 MB</strong>
               </div>
-              <div class="bar-value accent">~97 MB</div>
+              <div class="ram-track"><div class="ram-fill ram-fill-rust" id="ramFillRust"></div></div>
             </div>
-            <div class="bar-track"><div class="bar-fill accent" data-w="5"></div></div>
           </div>
         </div>
 
-        <div class="perf-notes">
-          <div class="perf-note">
-            <strong>~97 MB</strong>
-            <span>Working Set khi chờ (Private: ~45 – 65 MB, tiết kiệm &gt;94%)</span>
-          </div>
-          <div class="perf-note">
-            <strong>7 &rarr; 1</strong>
-            <span>Tiến trình trên máy</span>
-          </div>
-          <div class="perf-note">
-            <strong>&lt; 0,15 giây</strong>
-            <span>Từ lúc chạy đến khi có cửa sổ</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="bench reveal">
-        <div class="bench-head">
-          <h3>Cách đo</h3>
-          <span class="bench-tag">Cập nhật 12/12/2026 (v0.1.7)</span>
-        </div>
-        <table class="bench-table">
-          <thead>
-            <tr>
-              <th>Chỉ số</th>
-              <th>Zalo PC (Electron)</th>
-              <th>ctdozlite v0.1.7</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>RAM khi chờ (Working Set)</td>
-              <td>1.800 – 1.975 MB</td>
-              <td>~97 MB (Private: ~45 – 65 MB, tiết kiệm &gt;94%)</td>
-            </tr>
-            <tr>
-              <td>Số tiến trình</td>
-              <td>7</td>
-              <td>1</td>
-            </tr>
-            <tr>
-              <td>Thời gian có cửa sổ</td>
-              <td>2,5 – 4,0 giây</td>
-              <td>0,04 – 0,15 giây (&lt; 160ms)</td>
-            </tr>
-            <tr>
-              <td>Kích thước tệp chạy</td>
-              <td>~136 MB</td>
-              <td>~47,6 MB (thuần Rust Sync V2 &amp; Preview 40+ định dạng; ~17,2 MB strip)</td>
-            </tr>
-          </tbody>
-        </table>
-        <div class="bench-notes">
-          <p><b>Cách đo:</b> Windows 11, PowerShell <code>Get-Process</code> đọc <code>WorkingSet64</code> &amp; <code>PrivateMemorySize64</code> trên bản dựng <code>--release</code> v0.1.7 sau 15 giây chạy ổn định.</p>
-          <p><b>Điều kiện:</b> cả hai đều đã đăng nhập đầy đủ DB &amp; hội thoại, cùng một tài khoản, không mở cuộc gọi. Máy chạy Windows 11, CPU Intel Core i7-12700H, 20 luồng.</p>
-          <p><b>Lưu ý:</b> RAM phụ thuộc vào số hội thoại đã tải, bộ nhớ đệm ảnh và theme. Số liệu phản ánh bản v0.1.7 đã bỏ Wasmtime mặc định (Pure-Rust Sync V2), tích hợp <code>mem_compact.rs</code>, Rhai Scripting &amp; Document Preview 40+ định dạng.</p>
+        <div class="ram-specs">
+          <div class="ram-spec"><strong class="num">&gt;94%</strong><span>RAM được giải phóng</span></div>
+          <div class="ram-spec"><strong class="num">&lt; 0,15s</strong><span>Thời gian mở cửa sổ</span></div>
+          <div class="ram-spec"><strong class="num">45–65 MB</strong><span>Private Memory khi chờ</span></div>
+          <div class="ram-spec"><strong class="num">~17,2 MB</strong><span>Binary sau khi strip</span></div>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="section" id="accounts">
-    <div class="wrap split rev">
-      <div class="reveal">
-        <div class="eyebrow">Đa tài khoản</div>
-        <h2>Một desktop. Cô lập hoàn toàn từng tài khoản.</h2>
-        <p class="lead">
-          Chuyển đổi nhiều tài khoản ngay trong một cửa sổ GUI hoặc mở song song nhiều cửa sổ bằng <code>--profile</code> / <code>--data-dir</code>, cô lập chặt chẽ cả SQLite lẫn cấu hình.
-        </p>
-        <div class="fact-list">
-          <div class="fact"><i></i><span>Mỗi UIN có <code>accounts/&lt;uin&gt;_history.db</code> (SQLite v8 khóa <code>storage_meta</code>).</span></div>
-          <div class="fact"><i></i><span>Snapshot danh sách summary-only, guard <code>(account, epoch)</code> &amp; ghim/nhãn riêng.</span></div>
-          <div class="fact"><i></i><span>Mở nhiều cửa sổ song song bằng <code>--profile</code> hoặc chuyển nhanh trong GUI.</span></div>
-        </div>
-        <a class="btn btn-ghost" href="#terminal">Xem cách chạy song song</a>
-      </div>
-
-      <figure class="shot-stack reveal">
-        <img src="assets/multi-account.png" width="1280" height="658" loading="lazy" decoding="async" alt="Ba cửa sổ ctdozlite chạy song song, mỗi cửa sổ một tài khoản riêng">
-        <figcaption>Ba phiên chạy cùng lúc, mỗi phiên một thư mục dữ liệu độc lập.</figcaption>
-      </figure>
-    </div>
-  </section>
-
-  <section class="section" id="terminal">
-    <div class="wrap split">
-      <div class="reveal">
-        <div class="eyebrow">Terminal &amp; Tự động hóa</div>
-        <h2>Vượt ra ngoài cửa sổ desktop.</h2>
-        <p class="lead">
-          Chế độ giao diện dòng lệnh hiển thị mã QR ngay trên console, hỗ trợ SSH/VPS không màn hình và tích hợp máy chủ MCP / Local REST API.
-        </p>
-        <div class="tag-row">
-          <span class="tag">Terminal</span>
-          <span class="tag">TUI</span>
-          <span class="tag">SSH</span>
-          <span class="tag">MCP / REST</span>
-        </div>
-      </div>
-
-      <div class="term reveal">
-        <div class="term-head">
-          <span>ctdozlite - zsh</span>
-          <span>80 x 24</span>
-        </div>
-        <div class="term-body">
-          <div class="cmd"><b>$</b> cargo run --release -- --tui --qr</div>
-          <div class="dim">Compiling ctdozlite v0.1.9</div>
-          <div class="dim">Finished release profile cleanly</div>
-          <div><span class="ok">OK</span> session_vault initialized (DPAPI / machine AEAD)</div>
-          <div><span class="ok">OK</span> server map loaded from getserverinfo</div>
-          <div class="dim">Scan the QR below with the Zalo mobile app</div>
-          <div class="dim">&nbsp;</div>
-          <div class="dim">&nbsp;&nbsp;████████&nbsp;&nbsp;████&nbsp;&nbsp;████████</div>
-          <div class="dim">&nbsp;&nbsp;█&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;█&nbsp;&nbsp;██&nbsp;&nbsp;█&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;█</div>
-          <div class="dim">&nbsp;&nbsp;█&nbsp;████&nbsp;█&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;█&nbsp;████&nbsp;█</div>
-          <div class="dim">&nbsp;&nbsp;█&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;█&nbsp;&nbsp;████&nbsp;█&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;█</div>
-          <div class="dim">&nbsp;&nbsp;████████&nbsp;&nbsp;██&nbsp;&nbsp;████████</div>
-          <div class="dim">&nbsp;</div>
-          <div><b>$</b> <span class="caret"></span></div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="data">
-    <div class="wrap split rev">
-      <div class="reveal">
-        <div class="eyebrow">Dữ liệu cục bộ &amp; Bảo mật</div>
-        <h2>Dữ liệu của bạn. Mã hoá cục bộ, toàn quyền kiểm soát.</h2>
-        <p class="lead">
-          Phiên đăng nhập được mã hoá trên đĩa bởi <code>session_vault</code>; lịch sử tin nhắn lưu bằng SQLite WAL v8 theo UIN với trình quản lý bộ nhớ 3 tầng.
-        </p>
-        <div class="fact-list">
-          <div class="fact"><i></i><span>Khóa DB theo UIN trong <code>storage_meta</code>, khử trùng theo <code>cli_msg_id</code>.</span></div>
-          <div class="fact"><i></i><span><code>accounts/&lt;uin&gt;_threads.json</code> chỉ lưu metadata tóm tắt, ghi tuần tự FIFO.</span></div>
-          <div class="fact"><i></i><span>Quản lý dung lượng 3 tầng (Media / Cache / System) và di chuyển thư mục an toàn.</span></div>
-        </div>
-      </div>
-
-      <div class="db reveal">
-        <div class="db-head">
-          <span>accounts/&lt;uin&gt;_history.db</span>
-          <span>SQLite WAL v8</span>
-        </div>
-        <table class="db-table">
-          <colgroup>
-            <col class="c-id">
-            <col class="c-thread">
-            <col class="c-msg">
-            <col class="c-ts">
-          </colgroup>
-          <thead>
-            <tr>
-              <th>msg_id</th>
-              <th>thread</th>
-              <th>noi_dung</th>
-              <th>ts</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td class="k">4821</td>
-              <td>nhom_ky_thuat</td>
-              <td>Bản build v0.1.9 đã xong chưa?</td>
-              <td>09:14</td>
-            </tr>
-            <tr>
-              <td class="k">4822</td>
-              <td>nhom_ky_thuat</td>
-              <td>Xong rồi, đang kiểm thử cuối.</td>
-              <td>09:15</td>
-            </tr>
-            <tr>
-              <td class="k">4823</td>
-              <td>ban_hang</td>
-              <td>Đơn hàng đã được xác nhận.</td>
-              <td>09:31</td>
-            </tr>
-            <tr>
-              <td class="k">4824</td>
-              <td>ca_nhan</td>
-              <td>Để mình xem lịch đã.</td>
-              <td>10:02</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-
-  <section class="section tight">
+  <!-- Chapter 3: Editorial Kinetic Feature Ledger -->
+  <section class="ledger-section" id="whats-new">
     <div class="wrap">
-      <div class="reveal">
-        <div class="eyebrow">Tính năng</div>
-        <h2>Nhỏ gọn. Nhưng không thiếu.</h2>
+      <div class="ledger-head">
+        <h2>Có gì mới ở v0.1.9.</h2>
+        <a href="https://github.com/ctdoteam1110/ctdozlite/blob/main/CHANGELOG.md#019---2026-12-21" target="_blank" rel="noreferrer">Xem đầy đủ Changelog &rarr;</a>
       </div>
 
-      <div class="bento">
-        <div class="cell wide reveal">
-          <div class="cell-kicker">Security &amp; Multi-Account</div>
-          <h3>session_vault &amp; Cô lập đa tài khoản SQLite v8.</h3>
-          <p>Khóa phiên <code>session.json</code> mã hoá bằng Windows DPAPI / AEAD theo máy trên macOS &amp; Linux; dữ liệu hội thoại tách riêng theo UIN kèm App Lock PIN 4 số.</p>
-          <div class="cell-figure">v8<small>Cô lập từng UIN · Không lẫn dữ liệu</small></div>
+      <div class="ledger-list">
+        <div class="ledger-row">
+          <h3>Voice native &amp; Gợi ý :emoji</h3>
+          <p>Ghi âm/phát tin nhắn thoại tốc độ 1x–2x, Cài đặt thẻ nhóm mới, Nhãn dán/Emoji nổi và gợi ý <code>:shortcode</code> không làm mất nháp.</p>
+          <div class="ledger-tags">
+            <a class="pill-link" href="https://github.com/ctdoteam1110/ctdozlite/pull/318" target="_blank" rel="noreferrer">#318</a>
+            <span class="pill-link">#285</span>
+          </div>
         </div>
 
-        <div class="cell reveal">
-          <div class="cell-kicker">History Sync</div>
-          <h3>Pure-Rust Dual Sync</h3>
-          <p>Đồng bộ lịch sử iOS V2 thuần Rust (#274) kèm Android V1 fallback &amp; nhập bản sao lưu Zalo Desktop V2.</p>
-          <div class="cell-figure">Rust<small>Edition 2021 · 0 Node.js</small></div>
+        <div class="ledger-row">
+          <h3>Copy ảnh &amp; Album mosaic</h3>
+          <p>Sao chép ảnh bitmap/PNG bằng <code>Ctrl+C</code>, lưu toàn bộ album một bấm, zoom chuẩn ±25%, in ảnh trực tiếp và chuyển ngôn ngữ VI/EN.</p>
+          <div class="ledger-tags">
+            <a class="pill-link" href="https://github.com/ctdoteam1110/ctdozlite/pull/282" target="_blank" rel="noreferrer">#282</a>
+            <span class="pill-link">#306 · #280 · #261</span>
+          </div>
         </div>
 
-        <div class="cell reveal">
-          <div class="cell-kicker">Preview Engine</div>
-          <h3>Xem trước 40+ định dạng</h3>
-          <p>Mở trực tiếp PDF (<code>hayro</code>), SVG (<code>resvg</code>), Office, tệp nén &amp; mã nguồn ngay trong app không cần cài thêm app ngoài.</p>
-          <div class="cell-figure">40+<small>Định dạng tài liệu &amp; code</small></div>
+        <div class="ledger-row">
+          <h3>Win32 DWM Windows 11</h3>
+          <p>Bo góc hệ thống, Snap Layouts, hit-test sát viền mượt, thông báo tray giữ đủ tên/avatar, đồng bộ đã đọc <code>seenv2</code> thời gian thực.</p>
+          <div class="ledger-tags">
+            <a class="pill-link" href="https://github.com/ctdoteam1110/ctdozlite/pull/293" target="_blank" rel="noreferrer">#293</a>
+            <span class="pill-link">#301–#304 · #314</span>
+          </div>
         </div>
 
-        <div class="cell wide reveal">
-          <div class="cell-kicker">Ecosystem</div>
-          <h3>Từ desktop đến terminal &amp; tự động hóa.</h3>
-          <p>Hai giao diện song song cùng Local REST/MCP Server, kịch bản Rhai, cầu nối Telegram hai chiều và gọi thoại/video ZRTP thuần Rust.</p>
-          <div class="tag-row">
-            <span class="tag">GUI</span>
-            <span class="tag">TUI</span>
-            <span class="tag">MCP / REST</span>
-            <span class="tag">Rhai</span>
-            <span class="tag">Telegram Bridge</span>
-            <span class="tag">VoIP ZRTP</span>
+        <div class="ledger-row">
+          <h3>Linux Wayland/X11 &amp; Video Native</h3>
+          <p>Theme hệ thống theo OS, gom nhóm thông báo D-Bus kèm avatar, mở cửa sổ từ tray, Wayland <code>app_id</code>, hết treo khi thoát và crate video native.</p>
+          <div class="ledger-tags">
+            <a class="pill-link" href="https://github.com/ctdoteam1110/ctdozlite/pull/312" target="_blank" rel="noreferrer">#311–#316</a>
+            <a class="pill-link" href="https://github.com/ctdoteam1110/ctdozlite/pull/317" target="_blank" rel="noreferrer">#317 · #323</a>
+            <a class="pill-link" href="https://github.com/ctdoteam1110/ctdozlite/pull/324" target="_blank" rel="noreferrer">#324</a>
+            <a class="pill-link" href="https://github.com/ctdoteam1110/ctdozlite/pull/322" target="_blank" rel="noreferrer">#320–#322</a>
           </div>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="section" id="opensource">
-    <div class="wrap split">
-      <div class="reveal">
-        <div class="eyebrow">Mã nguồn mở</div>
-        <h2>Xây dựng minh bạch.</h2>
-        <p class="lead">
-          ctdozlite được phát triển bằng Rust 2021 và công khai trên GitHub. Bạn có thể đọc toàn bộ phần xử lý giao thức, mã hoá <code>session_vault</code>, đồng bộ Pure-Rust và lưu trữ SQLite.
-        </p>
-        <div class="fact-list">
-          <div class="fact"><i></i><span>81 tệp Rust (~138.600+ dòng mã) kèm 2 crate native-video và 40 bộ integration &amp; regression test.</span></div>
-          <div class="fact"><i></i><span>Không có lớp runtime web đóng gói bên trong.</span></div>
-          <div class="fact"><i></i><span>Phân phối kép MIT / Apache-2.0, kiểm chứng tự động qua CI.</span></div>
-        </div>
-        <a class="btn btn-primary" href="https://github.com/ctdoteam1110/ctdozlite" target="_blank" rel="noreferrer">Mở trên GitHub</a>
+  <!-- Chapter 4: Multi-Account & Terminal -->
+  <section class="section" id="workspace">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Đa tài khoản cô lập. Chạy cả trên Terminal.</h2>
+        <p>Mỗi tài khoản một DB SQLite WAL v8 mã hóa bởi <code>session_vault</code>; chạy TUI qua SSH và máy chủ MCP/REST.</p>
       </div>
 
-      <div class="repo reveal">
-        <div><span class="dir">ctdozlite/</span></div>
-        <div>&nbsp;&nbsp;<span class="dir">crates/</span> <span class="cm">native-video-codec (OpenH264) &amp; native-video-ingress</span></div>
-        <div>&nbsp;&nbsp;<span class="dir">src/</span> <span class="cm">138,600+ lines across 81 Rust files</span></div>
-        <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="file">chat.rs</span> <span class="cm">threads, messages, mute sync, albums</span></div>
-        <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="file">media.rs</span> <span class="cm">OpenH264 RX, RTCP SR/NACK/TWCC, low-latency TX</span></div>
-        <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="file">image_print.rs</span> <span class="cm">native direct image print (GDI / CUPS)</span></div>
-        <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="file">sync_v2_crypto.rs</span> <span class="cm">Pure-Rust Sync V2 X25519 / AES-GCM</span></div>
-        <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="file">sync_proto.rs</span> <span class="cm">Protobuf &amp; sync state machine</span></div>
-        <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="file">session_vault.rs</span> <span class="cm">DPAPI / AEAD local session vault</span></div>
-        <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="file">store.rs</span> <span class="cm">SQLite WAL v8 per-UIN history</span></div>
-        <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="file">mem_compact.rs</span> <span class="cm">Working set compaction (~97 MB RAM)</span></div>
-        <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="file">call.rs</span> <span class="cm">VoIP signaling &amp; ZRTP relay</span></div>
-        <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="file">api_mcp.rs</span> <span class="cm">REST API &amp; MCP Server</span></div>
-        <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="file">gui.rs</span> <span class="cm">native egui shell + 13 modules</span></div>
-        <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="file">tui.rs</span> <span class="cm">ratatui terminal UI + LLM Agent</span></div>
-        <div>&nbsp;&nbsp;<span class="dir">tests/</span> <span class="cm">40 integration &amp; regression test suites</span></div>
-        <div>&nbsp;&nbsp;<span class="dir">docs/</span> <span class="cm">architecture, guides &amp; engineering standards</span></div>
-        <div>&nbsp;&nbsp;<span class="file">Cargo.toml</span></div>
+      <div class="duo-grid">
+        <div class="duo-card">
+          <div>
+            <h3>Mở song song nhiều tài khoản</h3>
+            <p>Chuyển ngay trong GUI hoặc chạy tách biệt bằng <code>--profile</code> / <code>--data-dir</code>.</p>
+          </div>
+          <div class="duo-shot">
+            <img src="assets/multi-account.png" width="1280" height="658" loading="lazy" decoding="async" alt="Ba cửa sổ ctdozlite chạy song song ba tài khoản riêng biệt">
+          </div>
+        </div>
+
+        <div class="duo-card">
+          <div>
+            <h3>Chế độ Terminal (TUI) &amp; Tự động hóa</h3>
+            <p>Quét QR ngay trên VPS/SSH, tích hợp Rhai scripting, Telegram bridge và Local MCP/REST.</p>
+          </div>
+          <div class="term-box" id="termBox">
+            <div class="term-line term-cmd">$ <span id="termCmd">ctdozlite --tui --qr</span></div>
+            <div class="term-line term-dim">ctdozlite v0.1.9 · Pure-Rust Sync V2</div>
+            <div class="term-line"><span class="term-ok">OK</span> session_vault (DPAPI / machine AEAD)</div>
+            <div class="term-line"><span class="term-ok">OK</span> accounts/&lt;uin&gt;_history.db (SQLite WAL v8)</div>
+            <div class="term-line"><span class="term-ok">OK</span> Local REST / MCP ready · Telegram bridge idle</div>
+            <div class="term-line"><span class="term-ok">OK</span> WebSocket connected · 1 process · ~97 MB RAM<span class="term-cursor" aria-hidden="true"></span></div>
+          </div>
+        </div>
       </div>
     </div>
   </section>
 
-  <section class="section" id="download">
+  <!-- Chapter 5: Download Deck -->
+  <section class="section dl-section" id="download">
     <div class="wrap">
-      <div class="reveal">
-        <div class="eyebrow" id="dlEyebrow">Tải xuống · v0.1.9 (Ổn định)</div>
-        <h2>Cài đặt trực tiếp cho máy của bạn.</h2>
-        <p class="lead">
-          Chọn đúng gói dựng sẵn cho Windows, macOS hoặc Linux của bản ổn định <code>v0.1.9</code>, hoặc chuyển sang kênh Beta khi cần bản thử nghiệm trước phát hành. Tất cả bản dựng đều được biên dịch qua GitHub Actions kèm SHA-256.
-        </p>
-        <div class="channel-switch" role="tablist" aria-label="Chọn kênh phát hành tải về">
-          <button class="channel-btn active" type="button" role="tab" aria-selected="true" data-dl-channel="stable">
-            <span>Ổn định · v0.1.9</span>
-          </button>
-          <button class="channel-btn" type="button" role="tab" aria-selected="false" data-dl-channel="beta">
-            <span>Thử nghiệm · v0.1.9-beta.4</span>
-            <span class="beta-badge">Beta</span>
-          </button>
+      <div class="dl-head-row">
+        <div class="sec-head">
+          <h2 id="dlTitle">Tải xuống v0.1.9 (Ổn định)</h2>
+          <p>Biên dịch tự động qua GitHub Actions kèm <code>SHA256SUMS.txt</code>.</p>
         </div>
-        <div class="dl-beta-note" id="dlBetaNote" hidden>
-          <strong>Đang chọn bản thử nghiệm v0.1.9-beta.4 (Pre-release):</strong> bản beta cuối trước khi phát hành chính thức. Khuyến nghị tải bản ổn định <strong>v0.1.9</strong> cho sử dụng hàng ngày.
+        <div class="ch-switch" role="tablist" aria-label="Chọn kênh phát hành">
+          <button class="ch-btn active" type="button" role="tab" aria-selected="true" data-dl-channel="stable">Ổn định · v0.1.9</button>
+          <button class="ch-btn" type="button" role="tab" aria-selected="false" data-dl-channel="beta">Beta · v0.1.9-beta.4</button>
         </div>
       </div>
 
-      <div class="dl-grid reveal">
+      <div class="dl-note" id="dlBetaNote" hidden>
+        Đang chọn <strong>v0.1.9-beta.4</strong> (Pre-release). Khuyến nghị tải bản ổn định <strong>v0.1.9</strong> cho sử dụng hàng ngày.
+      </div>
+
+      <div class="dl-grid">
         <div class="dl-card" data-os="windows">
-          <span class="dl-rec-badge">Phù hợp máy của bạn</span>
-          <div class="dl-head">
+          <span class="dl-rec">Phù hợp máy bạn</span>
+          <div class="dl-os-row">
             <h3>Windows</h3>
             <span class="dl-arch">x86_64</span>
           </div>
-          <p class="dl-desc">Trình cài đặt chuẩn hoặc bản Portable chạy trực tiếp không cần cài đặt cho Windows 10/11.</p>
-          <a class="btn btn-primary dl-main-btn" data-asset-key="win_setup" href="https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9/ctdozlite-0.1.9-setup-windows-x86_64.exe" target="_blank" rel="noreferrer">Tải bộ cài (.exe)</a>
+          <p>Bộ cài đặt chuẩn hoặc bản Portable chạy ngay trên Windows 10/11.</p>
+          <a class="btn btn-primary magnetic" data-asset-key="win_setup" href="https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9/ctdozlite-0.1.9-setup-windows-x86_64.exe" target="_blank" rel="noreferrer">Tải bộ cài (.exe)</a>
           <div class="dl-alts">
             <a class="dl-alt" data-asset-key="win_portable_exe" href="https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9/ctdozlite-0.1.9-portable-windows-x86_64.exe" target="_blank" rel="noreferrer">Portable .exe</a>
             <a class="dl-alt" data-asset-key="win_portable_zip" href="https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9/ctdozlite-0.1.9-portable-windows-x86_64.zip" target="_blank" rel="noreferrer">Portable .zip</a>
@@ -1861,27 +997,27 @@
         </div>
 
         <div class="dl-card" data-os="macos">
-          <span class="dl-rec-badge">Phù hợp máy của bạn</span>
-          <div class="dl-head">
+          <span class="dl-rec">Phù hợp máy bạn</span>
+          <div class="dl-os-row">
             <h3>macOS</h3>
             <span class="dl-arch">arm64 · x86_64</span>
           </div>
-          <p class="dl-desc">Gói ảnh đĩa .dmg cho Apple Silicon (M1–M4), Mac Intel và bản Universal hợp nhất.</p>
-          <a class="btn btn-primary dl-main-btn" data-asset-key="mac_arm64" href="https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9/ctdozlite-0.1.9-macos-arm64.dmg" target="_blank" rel="noreferrer">Apple Silicon (.dmg)</a>
+          <p>Gói .dmg riêng cho Apple Silicon (M1–M4), Intel và bản Universal.</p>
+          <a class="btn btn-primary magnetic" data-asset-key="mac_arm64" href="https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9/ctdozlite-0.1.9-macos-arm64.dmg" target="_blank" rel="noreferrer">Apple Silicon (.dmg)</a>
           <div class="dl-alts">
-            <a class="dl-alt" data-asset-key="mac_x64" href="https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9/ctdozlite-0.1.9-macos-x86_64.dmg" target="_blank" rel="noreferrer">Intel x86_64 .dmg</a>
+            <a class="dl-alt" data-asset-key="mac_x64" href="https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9/ctdozlite-0.1.9-macos-x86_64.dmg" target="_blank" rel="noreferrer">Intel .dmg</a>
             <a class="dl-alt" data-asset-key="mac_universal" href="https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9/ctdozlite-0.1.9-macos.dmg" target="_blank" rel="noreferrer">Universal .dmg</a>
           </div>
         </div>
 
         <div class="dl-card" data-os="linux">
-          <span class="dl-rec-badge">Phù hợp máy của bạn</span>
-          <div class="dl-head">
+          <span class="dl-rec">Phù hợp máy bạn</span>
+          <div class="dl-os-row">
             <h3>Linux</h3>
             <span class="dl-arch">x86_64</span>
           </div>
-          <p class="dl-desc">Đóng gói đa định dạng cho Ubuntu, Debian, Fedora, Arch và hệ thống glibc 2.31 cũ hơn.</p>
-          <a class="btn btn-primary dl-main-btn" data-asset-key="lin_appimage" href="https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9/ctdozlite-0.1.9-x86_64.AppImage" target="_blank" rel="noreferrer">AppImage (Universal)</a>
+          <p>AppImage, .deb, .rpm, .tar.gz và bản Legacy glibc 2.31.</p>
+          <a class="btn btn-primary magnetic" data-asset-key="lin_appimage" href="https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9/ctdozlite-0.1.9-x86_64.AppImage" target="_blank" rel="noreferrer">AppImage (Universal)</a>
           <div class="dl-alts">
             <a class="dl-alt" data-asset-key="lin_deb" href="https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9/ctdozlite_0.1.9_amd64.deb" target="_blank" rel="noreferrer">.deb</a>
             <a class="dl-alt" data-asset-key="lin_rpm" href="https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9/ctdozlite-0.1.9-1.x86_64.rpm" target="_blank" rel="noreferrer">.rpm</a>
@@ -1892,170 +1028,105 @@
         </div>
       </div>
 
-      <div class="dl-verify-bar reveal">
-        <span>Khuyến nghị đối chiếu mã băm SHA-256 trước khi cài đặt. Kênh Beta/Pre-release có thể bật trong <strong>Cài đặt &rarr; Cập nhật</strong>.</span>
-        <div class="dl-verify-links">
+      <div class="dl-foot">
+        <span>Khuyến nghị đối chiếu SHA-256 trước khi cài.</span>
+        <div class="dl-foot-links">
           <a data-asset-key="sha256" href="https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9/SHA256SUMS.txt" target="_blank" rel="noreferrer">SHA256SUMS.txt</a>
-          <a data-asset-key="release_tag" href="https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.9" target="_blank" rel="noreferrer">Ghi chú phát hành</a>
-          <a href="https://github.com/ctdoteam1110/ctdozlite/releases" target="_blank" rel="noreferrer">Tất cả bản phát hành</a>
+          <a data-asset-key="release_tag" href="https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.9" target="_blank" rel="noreferrer">Release Notes</a>
+          <a href="https://ctdozlite.ctdo.net/docs/" target="_blank" rel="noreferrer">Hướng dẫn cài đặt</a>
         </div>
       </div>
     </div>
   </section>
-
-  <section class="cta">
-    <div class="wrap">
-      <div class="cta-box reveal">
-        <h2>Sẵn sàng thử một cách nhẹ hơn?</h2>
-        <p>Tải bản ổn định v0.1.9 cho Windows, macOS &amp; Linux hoặc clone dự án, build bằng Cargo và đăng nhập bằng mã QR.</p>
-        <div class="cta-actions">
-          <a class="btn btn-primary" href="https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.9" target="_blank" rel="noreferrer">Bản ổn định v0.1.9</a>
-          <a class="btn btn-ghost" href="https://github.com/ctdoteam1110/ctdozlite/blob/main/CHANGELOG.md#019---2026-12-21" target="_blank" rel="noreferrer">Changelog v0.1.9</a>
-          <a class="btn btn-ghost" href="https://github.com/ctdoteam1110/ctdozlite/blob/main/docs/CAI_DAT.md" target="_blank" rel="noreferrer">Đọc hướng dẫn cài đặt</a>
-        </div>
-        <div class="cta-meta">cargo run --release -- --gui</div>
-      </div>
-    </div>
-  </section>
-
 </main>
 
 <footer>
-  <div class="wrap">
-    <div class="foot-grid">
-      <div>
-        <div class="foot-brand">
-          <img src="assets/app_icon.png" alt="">
-          <span>ctdozlite</span>
-        </div>
-        <p>Client Desktop mã nguồn mở bằng Rust, hướng đến hiệu năng cao, bảo vệ quyền riêng tư và nghiên cứu tương thích kỹ thuật.</p>
-        <p style="font-size: 11.5px; line-height: 1.5; color: var(--text-2); margin-top: 8px;">
-          <em>Tuyên bố miễn trừ: ctdozlite là dự án độc lập, phi thương mại, không liên kết hoặc được bảo trợ bởi VNG Corporation hay Zalo. Mọi tên thương hiệu được nhắc tới chỉ nhằm mục đích tham chiếu kỹ thuật tương thích.</em>
-        </p>
+  <div class="wrap foot-row">
+    <div class="foot-left">
+      <div class="brand">
+        <img src="assets/app_icon.png" width="24" height="24" alt="ctdozlite">
+        <span>ctdozlite</span>
       </div>
-      <div class="foot-col">
-        <h4>Dự án</h4>
-        <a href="#whats-new">Có gì mới v0.1.9</a>
-        <a href="#performance">Hiệu năng</a>
-        <a href="#accounts">Đa tài khoản</a>
-        <a href="#terminal">Terminal</a>
-        <a href="#data">Dữ liệu</a>
-      </div>
-      <div class="foot-col">
-        <h4>Cộng đồng</h4>
-        <a href="https://github.com/ctdoteam1110/ctdozlite" target="_blank" rel="noreferrer">GitHub</a>
-        <a href="issues.html">Lỗi cần sửa &amp; Issues</a>
-        <a href="contributors.html">Đóng góp &amp; Phản hồi</a>
-        <a href="https://github.com/ctdoteam1110/ctdozlite/blob/main/docs/CAI_DAT.md" target="_blank" rel="noreferrer">Hướng dẫn cài đặt</a>
-        <a href="https://github.com/ctdoteam1110/ctdozlite/blob/main/docs/README.md" target="_blank" rel="noreferrer">Tài liệu kỹ thuật</a>
-        <a href="docs/">Tài liệu trực tuyến (mdBook)</a>
-      </div>
-      <div class="foot-col">
-        <h4>Pháp lý &amp; Bảo mật</h4>
-        <a href="privacy.html">Quyền riêng tư (Luật 91/2025)</a>
-        <a href="privacy.html#contributors-rights">Yêu cầu gỡ tên / Dữ liệu</a>
-        <a href="disclaimer.html">Miễn trừ trách nhiệm</a>
-        <a href="https://github.com/ctdoteam1110/ctdozlite/blob/main/SESSION_SECURITY.md" target="_blank" rel="noreferrer">Bảo mật phiên (session_vault)</a>
-        <a href="https://github.com/ctdoteam1110/ctdozlite/blob/main/LICENSE-MIT" target="_blank" rel="noreferrer">Giấy phép MIT / Apache-2.0</a>
-      </div>
+      <p>Dự án mã nguồn mở độc lập, phi thương mại, không liên kết hay được bảo trợ bởi VNG Corporation hoặc Zalo.</p>
     </div>
-    <div class="foot-bottom">
-      <span>CTDOTEAM · ctdozlite · Built with Rust 2021</span>
-      <span>MIT or Apache-2.0</span>
+    <div class="foot-links">
+      <a href="#workspace">Đa tài khoản</a>
+      <a href="issues.html">Issues</a>
+      <a href="contributors.html">Đóng góp</a>
+      <a href="https://ctdozlite.ctdo.net/docs/">Tài liệu</a>
+      <a href="https://github.com/ctdoteam1110/ctdozlite" target="_blank" rel="noreferrer">GitHub</a>
+      <a href="privacy.html">Quyền riêng tư</a>
+      <a href="disclaimer.html">Miễn trừ</a>
     </div>
   </div>
 </footer>
 
+<script src="https://cdn.jsdelivr.net/npm/lenis@1.1.18/dist/lenis.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/gsap.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/ScrollTrigger.min.js" defer></script>
 <script>
-  const root = document.documentElement;
-  const toggle = document.getElementById('themeToggle');
-  const stored = localStorage.getItem('ctdozlite-theme');
-  const initial = stored || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-  root.setAttribute('data-theme', initial);
+document.addEventListener('DOMContentLoaded', () => {
+  const html = document.documentElement;
+  const safeGet = (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } };
+  const safeSet = (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} };
 
-  toggle.addEventListener('click', () => {
-    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-    root.setAttribute('data-theme', next);
-    localStorage.setItem('ctdozlite-theme', next);
+  const saved = safeGet('ctdozlite-theme');
+  if (saved === 'light' || saved === 'dark') html.setAttribute('data-theme', saved);
+
+  document.getElementById('themeToggle').addEventListener('click', () => {
+    const next = html.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+    html.setAttribute('data-theme', next);
+    safeSet('ctdozlite-theme', next);
   });
+
+  // Live cursor spotlight (works even without external CDN)
+  window.addEventListener('pointermove', (e) => {
+    html.style.setProperty('--mx', e.clientX + 'px');
+    html.style.setProperty('--my', e.clientY + 'px');
+  }, { passive: true });
 
   const navToggle = document.getElementById('navToggle');
   const mobileMenu = document.getElementById('mobileMenu');
-
   navToggle.addEventListener('click', () => {
     const open = mobileMenu.classList.toggle('open');
     navToggle.setAttribute('aria-expanded', String(open));
-    navToggle.setAttribute('aria-label', open ? 'Đóng menu' : 'Mở menu');
   });
-
-  mobileMenu.querySelectorAll('a').forEach((link) => {
-    link.addEventListener('click', () => {
+  mobileMenu.querySelectorAll('a').forEach((a) => {
+    a.addEventListener('click', () => {
       mobileMenu.classList.remove('open');
       navToggle.setAttribute('aria-expanded', 'false');
-      navToggle.setAttribute('aria-label', 'Mở menu');
     });
   });
 
-  window.addEventListener('resize', () => {
-    if (window.innerWidth > 980 && mobileMenu.classList.contains('open')) {
-      mobileMenu.classList.remove('open');
-      navToggle.setAttribute('aria-expanded', 'false');
-    }
-  });
-
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  const revealItems = document.querySelectorAll('.reveal');
-  if (reduce) {
-    revealItems.forEach((el) => el.classList.add('in'));
-  } else {
-    const io = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (entry.isIntersecting) {
-          entry.target.classList.add('in');
-          io.unobserve(entry.target);
-        }
-      });
-    }, { threshold: 0.15, rootMargin: '0px 0px -40px 0px' });
-    revealItems.forEach((el) => io.observe(el));
-  }
-
-  const chart = document.getElementById('perfChart');
-  const fills = chart.querySelectorAll('.bar-fill');
-  const animateBars = () => {
-    fills.forEach((fill) => {
-      fill.style.width = fill.dataset.w + '%';
-    });
-  };
-
-  if (reduce) {
-    animateBars();
-  } else {
-    const chartIO = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (entry.isIntersecting) {
-          animateBars();
-          chartIO.unobserve(entry.target);
-        }
-      });
-    }, { threshold: 0.4 });
-    chartIO.observe(chart);
-  }
-
-  (function detectVisitorOs() {
-    const src = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '').toLowerCase();
-    let targetOs = '';
-    if (src.includes('win')) targetOs = 'windows';
-    else if (src.includes('mac') || src.includes('darwin')) targetOs = 'macos';
-    else if (src.includes('linux') || src.includes('x11')) targetOs = 'linux';
-    if (!targetOs) return;
-    const card = document.querySelector('.dl-card[data-os="' + targetOs + '"]');
+  // OS detection
+  const plat = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '').toLowerCase();
+  const os = plat.includes('win') ? 'windows' : (plat.includes('mac') || plat.includes('darwin')) ? 'macos' : (plat.includes('linux') || plat.includes('x11')) ? 'linux' : '';
+  if (os) {
+    const card = document.querySelector('.dl-card[data-os="' + os + '"]');
     if (card) card.classList.add('recommended');
-  })();
+  }
 
+  // Interactive emoji & voice controls
+  const preview = document.getElementById('composerPreview');
+  document.querySelectorAll('.emoji-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.emoji-item').forEach((b) => b.classList.remove('picked'));
+      btn.classList.add('picked');
+      if (preview) preview.innerHTML = btn.dataset.word + ' <code>' + btn.dataset.code + '</code>';
+    });
+  });
+  const speeds = ['1x', '1.5x', '2x'];
+  let speedIdx = 0;
+  const speedBtn = document.getElementById('voiceSpeedBtn');
+  if (speedBtn) speedBtn.addEventListener('click', () => { speedIdx = (speedIdx + 1) % speeds.length; speedBtn.textContent = speeds[speedIdx]; });
+  const playBtn = document.getElementById('voicePlayBtn');
+  const voiceBars = document.getElementById('voiceBars');
+  if (playBtn && voiceBars) playBtn.addEventListener('click', () => voiceBars.classList.toggle('playing'));
+
+  // Download channel switcher
   const RELEASES = {
     stable: {
-      eyebrow: 'Tải xuống · v0.1.9 (Ổn định)',
+      title: 'Tải xuống v0.1.9 (Ổn định)',
       base: 'https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9/',
       releaseTag: 'https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.9',
       files: {
@@ -2075,7 +1146,7 @@
       }
     },
     beta: {
-      eyebrow: 'Tải xuống · v0.1.9-beta.4 (Thử nghiệm)',
+      title: 'Tải xuống v0.1.9-beta.4 (Thử nghiệm)',
       base: 'https://github.com/ctdoteam1110/ctdozlite/releases/download/v0.1.9-beta.4/',
       releaseTag: 'https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.9-beta.4',
       files: {
@@ -2096,46 +1167,294 @@
     }
   };
 
-  function setDownloadChannel(ch) {
-    const cfg = RELEASES[ch] || RELEASES.stable;
-    const eyebrow = document.getElementById('dlEyebrow');
-    const betaNote = document.getElementById('dlBetaNote');
-    if (eyebrow) eyebrow.textContent = cfg.eyebrow;
-    if (betaNote) betaNote.hidden = ch !== 'beta';
-    document.querySelectorAll('[data-dl-channel]').forEach((btn) => {
-      const on = btn.dataset.dlChannel === ch;
-      btn.classList.toggle('active', on);
-      btn.setAttribute('aria-selected', String(on));
-    });
-    document.querySelectorAll('[data-asset-key]').forEach((el) => {
-      const k = el.dataset.assetKey;
-      if (k === 'release_tag') el.href = cfg.releaseTag;
-      else if (cfg.files[k]) el.href = cfg.base + cfg.files[k];
-    });
-  }
-
-  function setWhatsNewTab(tab) {
-    const betaPanel = document.getElementById('wnPanelBeta');
-    const stablePanel = document.getElementById('wnPanelStable');
-    if (betaPanel) betaPanel.hidden = tab !== 'beta';
-    if (stablePanel) stablePanel.hidden = tab !== 'stable';
-    document.querySelectorAll('[data-wn-tab]').forEach((btn) => {
-      const on = btn.dataset.wnTab === tab;
-      btn.classList.toggle('active', on);
-      btn.setAttribute('aria-selected', String(on));
-    });
-  }
-
   document.querySelectorAll('[data-dl-channel]').forEach((btn) => {
-    btn.addEventListener('click', () => setDownloadChannel(btn.dataset.dlChannel));
+    btn.addEventListener('click', () => {
+      const ch = btn.dataset.dlChannel;
+      const cfg = RELEASES[ch] || RELEASES.stable;
+      const title = document.getElementById('dlTitle');
+      const note = document.getElementById('dlBetaNote');
+      if (title) title.textContent = cfg.title;
+      if (note) note.hidden = ch !== 'beta';
+      document.querySelectorAll('[data-dl-channel]').forEach((b) => {
+        const on = b.dataset.dlChannel === ch;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+      document.querySelectorAll('[data-asset-key]').forEach((el) => {
+        const k = el.dataset.assetKey;
+        if (k === 'release_tag') el.href = cfg.releaseTag;
+        else if (cfg.files[k]) el.href = cfg.base + cfg.files[k];
+      });
+    });
   });
-  document.querySelectorAll('[data-wn-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => setWhatsNewTab(btn.dataset.wnTab));
-  });
-  document.querySelectorAll('[data-pick-channel]').forEach((el) => {
-    el.addEventListener('click', () => setDownloadChannel(el.dataset.pickChannel));
-  });
-</script>
 
+  // Kinetic Motion Engine: defaults to Full Motion (with 1-click Gentle toggle in Header)
+  const savedMotion = safeGet('ctdozlite-motion');
+  const motionMode = savedMotion === 'gentle' ? 'gentle' : 'full';
+  html.setAttribute('data-motion', motionMode);
+
+  const motionToggle = document.getElementById('motionToggle');
+  const motionLabel = document.getElementById('motionLabel');
+  if (motionLabel) motionLabel.textContent = motionMode === 'full' ? 'Motion: Full' : 'Motion: Nhẹ';
+  if (motionToggle) {
+    motionToggle.title = motionMode === 'full'
+      ? 'Đang bật Motion đầy đủ (bấm để chuyển sang Nhẹ)'
+      : 'Đang ở chế độ Motion nhẹ (bấm để bật Motion đầy đủ)';
+    motionToggle.addEventListener('click', () => {
+      const next = motionMode === 'full' ? 'gentle' : 'full';
+      safeSet('ctdozlite-motion', next);
+      window.location.reload();
+    });
+  }
+
+  const isFull = motionMode === 'full';
+  let scrollVel = 0;
+
+  // Ambient Kinetic Canvas2D: luminous flowing aurora waves + constellation nodes (runs independent of CDN)
+  const canvas = document.getElementById('kineticCanvas');
+  if (canvas && canvas.getContext) {
+    const ctx = canvas.getContext('2d');
+    let w = 0, h = 0, rafId = 0, t = 0;
+    const pointer = { x: -999, y: -999 };
+    const count = isFull ? (window.innerWidth < 768 ? 32 : 68) : 34;
+    const speedScale = isFull ? 1 : 0.55;
+    const pts = [];
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = window.innerWidth;
+      h = window.innerHeight;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resize();
+    window.addEventListener('resize', resize, { passive: true });
+    window.addEventListener('pointermove', (e) => { pointer.x = e.clientX; pointer.y = e.clientY; }, { passive: true });
+
+    for (let i = 0; i < count; i++) {
+      pts.push({
+        x: Math.random() * w,
+        y: Math.random() * h,
+        vx: (Math.random() - 0.5) * 0.65 * speedScale,
+        vy: (Math.random() - 0.5) * 0.65 * speedScale,
+        r: Math.random() * 2 + 1.1,
+        rust: i % 4 === 0
+      });
+    }
+
+    function tick() {
+      t += 0.012 * speedScale;
+      ctx.clearRect(0, 0, w, h);
+      const isLight = html.getAttribute('data-theme') === 'light';
+      const boost = isFull ? Math.min(Math.abs(scrollVel) * 0.18, 3.6) : 0;
+
+      // Flowing kinetic wave ribbons
+      for (let k = 0; k < 2; k++) {
+        ctx.beginPath();
+        const baseY = h * (k === 0 ? 0.28 : 0.72);
+        for (let x = 0; x <= w; x += 36) {
+          const y = baseY + Math.sin(x * 0.0032 + t * (1.2 + k * 0.4) + k * 2.1) * (42 + k * 18);
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = k === 0
+          ? (isLight ? 'rgba(3,105,161,0.16)' : 'rgba(56,189,248,0.22)')
+          : (isLight ? 'rgba(194,65,12,0.14)' : 'rgba(251,146,60,0.18)');
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        p.x += p.vx;
+        p.y += p.vy - boost * 0.4;
+        if (p.x < 0) p.x = w; else if (p.x > w) p.x = 0;
+        if (p.y < 0) p.y = h; else if (p.y > h) p.y = 0;
+
+        const dx = pointer.x - p.x;
+        const dy = pointer.y - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 180 && dist > 1) {
+          p.x -= (dx / dist) * (isFull ? 0.9 : 0.35);
+          p.y -= (dy / dist) * (isFull ? 0.9 : 0.35);
+        }
+
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fillStyle = p.rust
+          ? (isLight ? 'rgba(194,65,12,0.68)' : 'rgba(251,146,60,0.82)')
+          : (isLight ? 'rgba(3,105,161,0.58)' : 'rgba(56,189,248,0.78)');
+        ctx.fill();
+
+        for (let j = i + 1; j < pts.length; j++) {
+          const q = pts[j];
+          const d = Math.hypot(p.x - q.x, p.y - q.y);
+          if (d < 145) {
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(q.x, q.y);
+            const alpha = (1 - d / 145) * (isLight ? 0.2 : 0.28);
+            ctx.strokeStyle = isLight ? 'rgba(3,105,161,' + alpha + ')' : 'rgba(56,189,248,' + alpha + ')';
+            ctx.lineWidth = 0.9;
+            ctx.stroke();
+          }
+        }
+      }
+      scrollVel *= 0.92;
+      rafId = requestAnimationFrame(tick);
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) cancelAnimationFrame(rafId);
+      else rafId = requestAnimationFrame(tick);
+    });
+    rafId = requestAnimationFrame(tick);
+  }
+
+  // Clean RAM scrub + Editorial Ledger + Workspace + Download choreography
+  if (typeof window.gsap === 'undefined') return;
+
+  const gsap = window.gsap;
+  gsap.registerPlugin(window.ScrollTrigger);
+
+  // 1. Smooth Lenis scroll (Full mode only)
+  if (isFull && typeof window.Lenis !== 'undefined') {
+    const lenis = new window.Lenis({ duration: 1.1, easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)) });
+    lenis.on('scroll', (e) => {
+      scrollVel = e.velocity || 0;
+      window.ScrollTrigger.update();
+    });
+    gsap.ticker.add((time) => lenis.raf(time * 1000));
+    gsap.ticker.lagSmoothing(0);
+
+    document.querySelectorAll('a[href^="#"]').forEach((anchor) => {
+      anchor.addEventListener('click', (e) => {
+        const id = anchor.getAttribute('href');
+        if (id && id.length > 1) {
+          const el = document.querySelector(id);
+          if (el) { e.preventDefault(); lenis.scrollTo(el, { offset: -64 }); }
+        }
+      });
+    });
+  }
+
+  // 2. Top scroll progress rail
+  gsap.to('#scrollRail', {
+    scaleX: 1,
+    ease: 'none',
+    scrollTrigger: { trigger: document.body, start: 'top top', end: 'bottom bottom', scrub: true }
+  });
+
+  // 3. RAM counter & bar contraction (scrubbed in Full mode, smooth 1.2s in Gentle mode)
+  const ramObj = { mb: 1950, procs: 7 };
+  const ramVal = document.getElementById('ramValue');
+  const ramBarText = document.getElementById('ramBarText');
+  const procCount = document.getElementById('procCount');
+  const ramFill = document.getElementById('ramFillRust');
+  gsap.set(ramFill, { scaleX: 1 });
+  if (ramVal) ramVal.textContent = '1.950';
+  if (procCount) procCount.textContent = '7';
+
+  const updateRam = () => {
+    const mb = Math.round(ramObj.mb);
+    if (ramVal) ramVal.textContent = mb.toLocaleString('vi-VN');
+    if (ramBarText) ramBarText.textContent = '~' + mb.toLocaleString('vi-VN') + ' MB';
+    if (procCount) procCount.textContent = String(Math.max(1, Math.round(ramObj.procs)));
+  };
+
+  if (!isFull) {
+    gsap.from('.hero-line-inner, .hero-sub, .hero-cta', { opacity: 0, duration: 0.5, stagger: 0.08 });
+    const gTl = gsap.timeline({ scrollTrigger: { trigger: '#ramCinema', start: 'top 76%', once: true } });
+    gTl.to(ramFill, { scaleX: 0.05, duration: 1.1, ease: 'power3.out' }, 0)
+       .to(ramObj, { mb: 97, procs: 1, duration: 1.1, ease: 'power3.out', onUpdate: updateRam }, 0);
+    return;
+  }
+
+  // 4. Magnetic CTA buttons
+  if (window.matchMedia('(pointer: fine)').matches) {
+    document.querySelectorAll('.magnetic').forEach((el) => {
+      el.addEventListener('pointermove', (e) => {
+        const r = el.getBoundingClientRect();
+        const x = (e.clientX - r.left - r.width / 2) * 0.22;
+        const y = (e.clientY - r.top - r.height / 2) * 0.28;
+        gsap.to(el, { x, y, duration: 0.35, ease: 'power3.out' });
+      });
+      el.addEventListener('pointerleave', () => {
+        gsap.to(el, { x: 0, y: 0, duration: 0.5, ease: 'elastic.out(1, 0.5)' });
+      });
+    });
+  }
+
+  // 5. Chapter 1: Hero kinetic reveal + scroll-scaled window + scroll-driven ribbon
+  gsap.from('.hero-line-inner', { yPercent: 110, duration: 0.85, stagger: 0.1, ease: 'power4.out' });
+  gsap.from('.hero-sub, .hero-cta', { y: 20, opacity: 0, duration: 0.7, delay: 0.22, stagger: 0.08, ease: 'power3.out' });
+  gsap.fromTo('#heroStage',
+    { scale: 0.92, rotateX: 5 },
+    { scale: 1, rotateX: 0, ease: 'none', scrollTrigger: { trigger: '.hero', start: 'top top', end: 'bottom 40%', scrub: 0.6 } }
+  );
+  gsap.to('#ribbonTrack', {
+    xPercent: -18,
+    ease: 'none',
+    scrollTrigger: { trigger: '.kinetic-ribbon', start: 'top bottom', end: 'bottom top', scrub: 0.5 }
+  });
+
+  // 6. Chapter 2: Scroll-scrubbed RAM drop (reversible on scroll up/down)
+  const ramTl = gsap.timeline({
+    scrollTrigger: { trigger: '#ram', start: 'top 72%', end: 'center 38%', scrub: 0.65 }
+  });
+  ramTl.to(ramFill, { scaleX: 0.05, ease: 'power2.inOut' }, 0)
+       .to(ramObj, { mb: 97, procs: 1, ease: 'power2.inOut', onUpdate: updateRam }, 0);
+
+  gsap.from('.ram-spec', {
+    y: 24,
+    duration: 0.6,
+    stagger: 0.08,
+    ease: 'power3.out',
+    immediateRender: false,
+    scrollTrigger: { trigger: '.ram-specs', start: 'top 92%', toggleActions: 'play none none reverse' }
+  });
+
+  // 7. Chapter 3: Editorial Ledger rows glide in cleanly on scroll
+  gsap.from('.ledger-row', {
+    y: 28,
+    duration: 0.6,
+    stagger: 0.09,
+    ease: 'power3.out',
+    immediateRender: false,
+    scrollTrigger: { trigger: '.ledger-list', start: 'top 90%', toggleActions: 'play none none reverse' }
+  });
+
+  // 8. Chapter 4: Workspace split choreography + sequential Terminal reveal
+  gsap.from('.duo-card', {
+    y: 34,
+    scale: 0.97,
+    duration: 0.65,
+    stagger: 0.12,
+    ease: 'power3.out',
+    immediateRender: false,
+    scrollTrigger: { trigger: '#workspace', start: 'top 88%', toggleActions: 'play none none reverse' }
+  });
+  gsap.from('.term-line', {
+    x: -14,
+    duration: 0.4,
+    stagger: 0.1,
+    ease: 'power2.out',
+    immediateRender: false,
+    scrollTrigger: { trigger: '#termBox', start: 'top 90%', toggleActions: 'play none none reverse' }
+  });
+
+  // 9. Chapter 5: Staggered Download Deck reveal
+  gsap.from('.dl-card', {
+    y: 30,
+    scale: 0.97,
+    duration: 0.6,
+    stagger: 0.1,
+    ease: 'power3.out',
+    immediateRender: false,
+    scrollTrigger: { trigger: '#download', start: 'top 90%', toggleActions: 'play none none reverse' }
+  });
+});
+</script>
 </body>
 </html>

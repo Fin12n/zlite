@@ -160,6 +160,63 @@ pub fn parse_search_query(raw: &str) -> SearchQuery {
     q
 }
 
+/// SQL of [`MessageStore::list_unread_threads`] with an extra `WHERE` filter and a `LIMIT`
+/// expression, so the one-thread lookup [`MessageStore::unread_thread`] counts exactly the same way.
+macro_rules! unread_threads_sql {
+    ($filter:literal, $limit:literal) => {
+        concat!(
+            "SELECT t.thread_id, COALESCE(t.name, ''), COALESCE(t.is_group, 0), t.last_read_msg_id,
+                    COUNT(m.msg_id), MAX(m.ts),
+                    (SELECT COALESCE(l.text, '') FROM messages l
+                      WHERE l.thread_id = t.thread_id AND l.is_outgoing = 0
+                      ORDER BY l.ts DESC LIMIT 1),
+                    (SELECT COALESCE(l.sender_name, '') FROM messages l
+                      WHERE l.thread_id = t.thread_id AND l.is_outgoing = 0
+                      ORDER BY l.ts DESC LIMIT 1)
+             FROM threads t
+             JOIN messages m ON m.thread_id = t.thread_id
+             WHERE t.last_read_msg_id != '' AND t.last_read_msg_id NOT GLOB '*[^0-9]*'
+               AND COALESCE(m.is_outgoing, 0) = 0
+               AND m.msg_id != '' AND m.msg_id NOT GLOB '*[^0-9]*'
+               AND (length(m.msg_id) > length(t.last_read_msg_id)
+                    OR (length(m.msg_id) = length(t.last_read_msg_id)
+                        AND m.msg_id > t.last_read_msg_id)) ",
+            $filter,
+            " GROUP BY t.thread_id
+             ORDER BY MAX(m.ts) DESC
+             LIMIT ",
+            $limit
+        )
+    };
+}
+
+fn unread_summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UnreadThreadSummary> {
+    Ok(UnreadThreadSummary {
+        thread_id: r.get(0)?,
+        name: r.get(1)?,
+        is_group: r.get::<_, i64>(2)? != 0,
+        last_read_msg_id: r.get(3)?,
+        unread_count: r.get::<_, i64>(4)?.max(0) as usize,
+        latest_ts: r.get(5).unwrap_or(0),
+        latest_text: r.get(6).unwrap_or_default(),
+        latest_sender: r.get(7).unwrap_or_default(),
+    })
+}
+
+/// One thread with unread incoming messages (see [`MessageStore::list_unread_threads`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnreadThreadSummary {
+    pub thread_id: String,
+    pub name: String,
+    pub is_group: bool,
+    pub last_read_msg_id: String,
+    pub unread_count: usize,
+    /// Epoch milliseconds of the newest unread message.
+    pub latest_ts: i64,
+    pub latest_text: String,
+    pub latest_sender: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct StoredThread {
     pub thread_id: String,
@@ -179,6 +236,71 @@ pub struct StoredThread {
 pub const VANISH_TOMBSTONE_JSON: &str = r#"{"vanished":true}"#;
 
 const SCHEMA_VERSION: i64 = 9;
+
+/// FTS5 index over `messages.text` / `messages.sender_name`, keyed by `messages.rowid`.
+const FTS_TABLE: &str = "messages_fts";
+
+/// Guard on `messages_fts_au`: an UPDATE that leaves both indexed columns as they were does not
+/// rewrite the FTS row. Also the marker [`MessageStore::ensure_fts_update_trigger`] looks for.
+const FTS_AU_WHEN: &str = "WHEN OLD.text IS NOT NEW.text OR OLD.sender_name IS NOT NEW.sender_name";
+
+/// `CREATE TRIGGER` for `messages_fts_au`, shared by the first creation and the upgrade.
+fn fts_au_trigger_sql() -> String {
+    format!(
+        "CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF text, sender_name ON messages
+         {FTS_AU_WHEN} BEGIN
+             DELETE FROM {FTS_TABLE} WHERE rowid = OLD.rowid;
+             INSERT INTO {FTS_TABLE}(rowid, body, sender)
+             VALUES (NEW.rowid, {body_new}, {sender_new});
+         END;",
+        body_new = fts_fold_sql("NEW.text"),
+        sender_new = fts_fold_sql("NEW.sender_name"),
+    )
+}
+
+/// SQL expression folding `đ`/`Đ` to `d` (the FTS5 `unicode61` tokenizer strips every other
+/// Vietnamese diacritic itself but treats `đ` as a distinct letter).
+fn fts_fold_sql(column: &str) -> String {
+    format!("replace(replace(COALESCE({column}, ''), 'đ', 'd'), 'Đ', 'd')")
+}
+
+/// Build an FTS5 `MATCH` expression from free text: every alphanumeric token becomes a quoted
+/// prefix term (`"tok"*`), all ANDed. `đ`/`Đ` fold to `d` to mirror [`fts_fold_sql`].
+/// With `column`, terms are restricted to that FTS column. Returns `None` when no token remains.
+pub fn fts_match_expression(query: &str, column: Option<&str>) -> Option<String> {
+    let folded: String = query
+        .chars()
+        .map(|c| if c == 'đ' || c == 'Đ' { 'd' } else { c })
+        .collect();
+    let terms: Vec<String> = folded
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|tok| !tok.is_empty())
+        .map(|tok| format!("\"{tok}\"*"))
+        .collect();
+    if terms.is_empty() {
+        return None;
+    }
+    let joined = terms.join(" AND ");
+    Some(match column {
+        Some(col) => format!("{col} : ({joined})"),
+        None => joined,
+    })
+}
+
+fn stored_message_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredMessage> {
+    let is_outgoing_num: i64 = row.get(7)?;
+    Ok(StoredMessage {
+        msg_id: row.get(0)?,
+        thread_id: row.get(1)?,
+        sender_id: row.get(2).unwrap_or_default(),
+        sender_name: row.get(3).unwrap_or_default(),
+        text: row.get(4).unwrap_or_default(),
+        msg_type: row.get(5).unwrap_or_default(),
+        ts: row.get(6)?,
+        is_outgoing: is_outgoing_num != 0,
+        raw_json: row.get(8).unwrap_or_default(),
+    })
+}
 
 #[derive(Deserialize)]
 struct ImportedSnapshotMessage {
@@ -247,6 +369,37 @@ fn is_canonical_server_msg_id(id: &str) -> bool {
         && id != "0"
         && id.bytes().all(|b| b.is_ascii_digit())
         && !is_epoch_ms_client_id(id)
+}
+
+/// Hydration rule: the stored row `cm` is the message `existing` already in the thread.
+///
+/// Same storage id, a client-id link (`cli == cli`, `id == cli`, `id == "out_" + cli`,
+/// `cli == id`), or the same trimmed text, direction and send time when
+/// [`can_hydrate_match_by_content`] allows a content match.
+pub fn hydrate_row_matches(existing: &ChatMessage, cm: &ChatMessage) -> bool {
+    let same_storage_id = !cm.id.is_empty() && existing.storage_message_id() == cm.id;
+    let cli = cm.client_message_id.as_str();
+    let match_cli = (!cli.is_empty()
+        && (existing.client_message_id == cli
+            || existing.id == cli
+            || existing.id.strip_prefix("out_") == Some(cli)))
+        || (!existing.client_message_id.is_empty() && existing.client_message_id == cm.id);
+    same_storage_id
+        || match_cli
+        || (existing.is_outgoing == cm.is_outgoing
+            && crate::hydrate_match::hydrate_ts_close(existing.ts, cm.ts)
+            && existing.text.trim() == cm.text.trim()
+            && can_hydrate_match_by_content(existing, cm))
+}
+
+/// Hydration rule for an expiry tombstone row: same storage id, or the same text, direction
+/// and send time when [`can_hydrate_match_by_content`] allows a content match.
+pub fn hydrate_tombstone_matches(existing: &ChatMessage, cm: &ChatMessage) -> bool {
+    (!cm.id.is_empty() && existing.storage_message_id() == cm.id)
+        || (existing.is_outgoing == cm.is_outgoing
+            && crate::hydrate_match::hydrate_ts_close(existing.ts, cm.ts)
+            && existing.text == cm.text
+            && can_hydrate_match_by_content(existing, cm))
 }
 
 /// Returns `true` when two messages can safely match by content + 5s window during hydration.
@@ -504,6 +657,7 @@ impl MessageStore {
             |row| row.get(0),
         )?;
         if table_exists && user_ver >= SCHEMA_VERSION {
+            Self::ensure_fts_schema(conn);
             return Ok(());
         }
 
@@ -564,8 +718,141 @@ impl MessageStore {
         if user_ver < SCHEMA_VERSION {
             Self::migrate_backup_schema(conn)?;
         }
+        Self::ensure_fts_schema(conn);
 
         Ok(())
+    }
+
+    /// Create the `messages_fts` full-text index (FTS5) and its sync triggers, then backfill it.
+    ///
+    /// The index is keyed by `messages.rowid` and stores `fts_fold_sql(text)` / sender name with the
+    /// `unicode61 remove_diacritics 2` tokenizer, so `"duong"` matches `"Đường"`. Triggers are plain
+    /// SQL and keep working on connections (or older app versions) that never call this function,
+    /// which is why `user_version` is not bumped. Failure is logged and ignored: search then falls
+    /// back to `LIKE`. `messages` must never be `VACUUM`ed without calling [`Self::rebuild_fts`],
+    /// because `VACUUM` may renumber the implicit rowids of a table with a TEXT primary key.
+    fn ensure_fts_schema(conn: &Connection) {
+        if Self::table_exists(conn, FTS_TABLE).unwrap_or(false) {
+            Self::ensure_fts_update_trigger(conn);
+            return;
+        }
+        let result = (|| -> Result<()> {
+            conn.execute_batch("SAVEPOINT ensure_messages_fts")?;
+            let created = conn.execute_batch(&format!(
+                "CREATE VIRTUAL TABLE {FTS_TABLE} USING fts5(
+                     body, sender, tokenize = 'unicode61 remove_diacritics 2'
+                 );
+                 CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
+                     INSERT INTO {FTS_TABLE}(rowid, body, sender)
+                     VALUES (NEW.rowid, {body_new}, {sender_new});
+                 END;
+                 CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN
+                     DELETE FROM {FTS_TABLE} WHERE rowid = OLD.rowid;
+                 END;
+                 {au_trigger}
+                 INSERT INTO {FTS_TABLE}(rowid, body, sender)
+                     SELECT rowid, {body_m}, {sender_m} FROM messages;",
+                body_new = fts_fold_sql("NEW.text"),
+                sender_new = fts_fold_sql("NEW.sender_name"),
+                au_trigger = fts_au_trigger_sql(),
+                body_m = fts_fold_sql("text"),
+                sender_m = fts_fold_sql("sender_name"),
+            ));
+            match created {
+                Ok(()) => conn.execute_batch("RELEASE ensure_messages_fts")?,
+                Err(error) => {
+                    let _ = conn.execute_batch(
+                        "ROLLBACK TO ensure_messages_fts; RELEASE ensure_messages_fts",
+                    );
+                    return Err(error.into());
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            crate::logger::log_error("store::fts", &format!("FTS5 index unavailable: {error}"));
+        }
+    }
+
+    /// Replace a `messages_fts_au` trigger created before [`FTS_AU_WHEN`] existed. The trigger keeps
+    /// its name, so an older app version neither duplicates nor recreates it; no data is rewritten,
+    /// which is why `user_version` is not bumped. A missing trigger is left alone. Failure (for
+    /// example a busy writer on another connection) is logged and retried on the next open.
+    fn ensure_fts_update_trigger(conn: &Connection) {
+        use rusqlite::OptionalExtension;
+        let result = (|| -> Result<()> {
+            conn.execute_batch("SAVEPOINT ensure_messages_fts_au")?;
+            let swapped = (|| -> Result<()> {
+                let sql: Option<String> = conn
+                    .query_row(
+                        "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'messages_fts_au'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if sql.is_some_and(|sql| !sql.contains(FTS_AU_WHEN)) {
+                    conn.execute_batch(&format!(
+                        "DROP TRIGGER messages_fts_au; {}",
+                        fts_au_trigger_sql()
+                    ))?;
+                }
+                Ok(())
+            })();
+            match swapped {
+                Ok(()) => conn.execute_batch("RELEASE ensure_messages_fts_au")?,
+                Err(error) => {
+                    let _ = conn.execute_batch(
+                        "ROLLBACK TO ensure_messages_fts_au; RELEASE ensure_messages_fts_au",
+                    );
+                    return Err(error);
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            crate::logger::log_error(
+                "store::fts",
+                &format!("FTS update trigger not upgraded: {error}"),
+            );
+        }
+    }
+
+    /// Whether the `messages_fts` index exists on this connection's database.
+    pub fn has_fts_index(&self) -> bool {
+        Self::table_exists(&self.conn, FTS_TABLE).unwrap_or(false)
+    }
+
+    /// Drop and repopulate `messages_fts` from `messages` (e.g. after a `VACUUM`).
+    ///
+    /// # Errors
+    /// Returns an error if the index is missing or the rebuild statement fails.
+    pub fn rebuild_fts(&self) -> Result<()> {
+        if !self.has_fts_index() {
+            anyhow::bail!("Chưa có chỉ mục tìm kiếm FTS5");
+        }
+        self.conn.execute_batch(&format!(
+            "SAVEPOINT rebuild_messages_fts;
+             DELETE FROM {FTS_TABLE};
+             INSERT INTO {FTS_TABLE}(rowid, body, sender)
+                 SELECT rowid, {body}, {sender} FROM messages;
+             RELEASE rebuild_messages_fts;",
+            body = fts_fold_sql("text"),
+            sender = fts_fold_sql("sender_name"),
+        ))?;
+        Ok(())
+    }
+
+    /// Run an FTS5 `MATCH` and return matching messages, newest first.
+    fn search_fts(&self, match_expr: &str, limit: usize) -> Result<Vec<StoredMessage>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
+             FROM messages
+             WHERE rowid IN (SELECT rowid FROM {FTS_TABLE} WHERE {FTS_TABLE} MATCH ?1)
+             ORDER BY ts DESC
+             LIMIT ?2"
+        ))?;
+        let rows = stmt.query_map(params![match_expr, limit as i64], stored_message_from_row)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
     }
 
     pub(crate) fn open_for_backup_account(uin: &str) -> Result<Self> {
@@ -2266,6 +2553,27 @@ impl MessageStore {
     /// Query SQLite messages với operators: from:, in:, has:link|file|image|voice,
     /// before:/after: (YYYY-MM-DD), is:starred|pinned, "cụm chính xác", #hashtag.
     pub fn search_messages_advanced(&self, query: &crate::store::SearchQuery, limit: usize) -> Result<Vec<StoredMessage>> {
+        // Free words go through FTS5 when indexed; an empty FTS result retries with substring LIKE.
+        let fts_words = if query.words.is_empty() || !self.has_fts_index() {
+            None
+        } else {
+            fts_match_expression(&query.words.join(" "), Some("body"))
+        };
+        if let Some(expr) = fts_words.as_deref() {
+            let hits = self.search_messages_advanced_inner(query, limit, Some(expr))?;
+            if !hits.is_empty() {
+                return Ok(hits);
+            }
+        }
+        self.search_messages_advanced_inner(query, limit, None)
+    }
+
+    fn search_messages_advanced_inner(
+        &self,
+        query: &crate::store::SearchQuery,
+        limit: usize,
+        fts_words: Option<&str>,
+    ) -> Result<Vec<StoredMessage>> {
         let mut sql = String::from(
             "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json FROM messages WHERE 1 = 1",
         );
@@ -2311,9 +2619,16 @@ impl MessageStore {
             sql.push_str(" AND LOWER(text) LIKE LOWER(?) ESCAPE '\\'");
             args.push(P::S(like(&format!("#{tag}"))));
         }
-        for w in &query.words {
-            sql.push_str(" AND LOWER(text) LIKE LOWER(?) ESCAPE '\\'");
-            args.push(P::S(like(w)));
+        if let Some(expr) = fts_words {
+            sql.push_str(&format!(
+                " AND rowid IN (SELECT rowid FROM {FTS_TABLE} WHERE {FTS_TABLE} MATCH ?)"
+            ));
+            args.push(P::S(expr.to_owned()));
+        } else {
+            for w in &query.words {
+                sql.push_str(" AND LOWER(text) LIKE LOWER(?) ESCAPE '\\'");
+                args.push(P::S(like(w)));
+            }
         }
         sql.push_str(" ORDER BY ts DESC LIMIT ?");
         args.push(P::I(limit as i64));
@@ -2870,11 +3185,22 @@ impl MessageStore {
         Ok(())
     }
 
-    /// Search messages across all threads by keyword (case-insensitive substring match) (#35).
+    /// Search messages across all threads by keyword (#35): FTS5 word-prefix match ignoring
+    /// diacritics when indexed, else case-insensitive substring match.
     pub fn search_messages(&self, query: &str, limit: usize) -> Result<Vec<StoredMessage>> {
         let q = query.trim();
         if q.is_empty() {
             return Ok(Vec::new());
+        }
+        // FTS5 first (indexed, diacritic-insensitive word-prefix match); a miss falls back to the
+        // substring `LIKE` scan so mid-word fragments keep matching as before.
+        if self.has_fts_index() {
+            if let Some(expr) = fts_match_expression(q, None) {
+                let hits = self.search_fts(&expr, limit)?;
+                if !hits.is_empty() {
+                    return Ok(hits);
+                }
+            }
         }
         let pattern = format!("%{}%", q.replace('%', "\\%").replace('_', "\\_"));
         let mut stmt = self.conn.prepare(
@@ -3047,6 +3373,58 @@ impl MessageStore {
             params![thread_id, last_msg_id],
         )?;
         Ok(())
+    }
+
+    /// Threads with incoming messages newer than their stored read point, most recent first.
+    ///
+    /// Only threads whose `last_read_msg_id` is a known numeric server id are counted: without an
+    /// authoritative read point the unread count is unknown (see `unread::UnreadState`).
+    /// Message ids are compared numerically (length first, then lexicographically).
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub fn list_unread_threads(&self, limit: usize) -> Result<Vec<UnreadThreadSummary>> {
+        let mut stmt = self.conn.prepare(unread_threads_sql!("", "?1"))?;
+        let rows = stmt.query_map(params![limit as i64], unread_summary_from_row)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    /// The [`Self::list_unread_threads`] entry of `thread_id` alone, whatever its rank among the
+    /// other unread threads; `None` when it has no unread incoming message (or no read point).
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub fn unread_thread(&self, thread_id: &str) -> Result<Option<UnreadThreadSummary>> {
+        use rusqlite::OptionalExtension;
+        self.conn
+            .query_row(
+                unread_threads_sql!("AND t.thread_id = ?1 AND m.thread_id = ?1", "1"),
+                params![thread_id],
+                unread_summary_from_row,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    /// Newest stored message with a numeric server id in `thread_id`, as `(msg_id, is_group)`.
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub fn latest_server_message(&self, thread_id: &str) -> Result<Option<(String, bool)>> {
+        use rusqlite::OptionalExtension;
+        self.conn
+            .query_row(
+                "SELECT m.msg_id,
+                        COALESCE((SELECT is_group FROM threads WHERE thread_id = m.thread_id), 0)
+                 FROM messages m
+                 WHERE m.thread_id = ?1 AND m.msg_id != '' AND m.msg_id NOT GLOB '*[^0-9]*'
+                 ORDER BY m.ts DESC, length(m.msg_id) DESC, m.msg_id DESC
+                 LIMIT 1",
+                params![thread_id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0)),
+            )
+            .optional()
+            .map_err(Into::into)
     }
 
     /// Lưu cấu hình vanish 1 thread vào bảng phụ `thread_vanish` (persist + load restart).
@@ -3815,6 +4193,7 @@ impl MessageStore {
         }
         let saved_msgs = self.messages_for(&t.id, limit_per_thread)?;
         let raw_rows = saved_msgs.len();
+        let mut match_index = crate::hydrate_match::HydrateMatchIndex::new(&t.messages);
         for sm in saved_msgs {
                 let time = if sm.ts > 0 {
                     crate::clock::message_time(sm.ts)
@@ -3846,6 +4225,7 @@ impl MessageStore {
                 let mut reactions = Vec::new();
                 let mut reaction_summaries = Vec::new();
                 let mut is_pinned = false;
+                let mut board_topic_id = String::new();
                 let mut is_starred = false;
                 let mut is_edited = false;
                 let mut link_url = None;
@@ -3858,6 +4238,7 @@ impl MessageStore {
                 let mut oa_card: Option<crate::chat::OaRichCard> = None;
                 let mut media_group: Option<crate::chat::MediaGroupLayout> = None;
                 let mut media_size: Option<[u32; 2]> = None;
+                let mut text_effect: Option<crate::chat::TextEffect> = None;
                 let mut voice_duration: Option<serde_json::Value> = None;
                 if !sm.raw_json.is_empty() {
                     // Expiry tombstone (`{"vanished":true}`): authoritative —
@@ -3886,16 +4267,12 @@ impl MessageStore {
                             ts: sm.ts,
                             ..Default::default()
                         };
-                        if let Some(existing) = t.messages.iter_mut().find(|existing| {
-                            (!cm.id.is_empty() && existing.storage_message_id() == cm.id)
-                                || (can_hydrate_match_by_content(existing, &cm)
-                                    && existing.text == cm.text
-                                    && existing.is_outgoing == cm.is_outgoing
-                                    && (existing.ts == cm.ts
-                                        || (existing.ts != 0
-                                            && cm.ts != 0
-                                            && (existing.ts - cm.ts).abs() < 5000)))
-                        }) {
+                        let found = match_index.first_match(&t.messages, &cm, |existing| {
+                            hydrate_tombstone_matches(existing, &cm)
+                        });
+                        if let Some((pos, existing)) =
+                            found.and_then(|pos| t.messages.get_mut(pos).map(|m| (pos, m)))
+                        {
                             existing.text = cm.text.clone();
                             existing.translation = None;
                             existing.link_url = None;
@@ -3909,10 +4286,13 @@ impl MessageStore {
                             existing.location = None;
                             existing.media_group = None;
                             existing.media_size = None;
+                            existing.text_effect = None;
                             existing.sticker_id = None;
                             existing.sticker_cate_id = None;
                             existing.sticker_type = None;
+                            match_index.insert(pos, existing);
                         } else {
+                            match_index.insert(t.messages.len(), &cm);
                             t.messages.push(cm);
                             loaded_count += 1;
                         }
@@ -3973,6 +4353,11 @@ impl MessageStore {
                             .get("is_pinned")
                             .and_then(|v| v.as_bool())
                             .unwrap_or(false);
+                        board_topic_id = val
+                            .get("board_topic_id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string();
                         is_starred = val
                             .get("is_starred")
                             .and_then(|v| v.as_bool())
@@ -3981,6 +4366,10 @@ impl MessageStore {
                             .get("is_edited")
                             .and_then(|v| v.as_bool())
                             .unwrap_or(false);
+                        text_effect = val
+                            .get("text_effect")
+                            .and_then(|v| serde_json::from_value::<crate::chat::TextEffect>(v.clone()).ok())
+                            .filter(|fx| !fx.is_empty());
                         link_url = val
                             .get("link_url")
                             .and_then(|v| v.as_str())
@@ -4198,6 +4587,7 @@ impl MessageStore {
                     reactions,
                     reaction_summaries,
                     is_pinned,
+                    board_topic_id,
                     is_starred,
                     edited: is_edited,
                     link_url,
@@ -4210,6 +4600,7 @@ impl MessageStore {
                     oa_card,
                     media_group,
                     media_size,
+                    text_effect,
 
                     ..snapshot.unwrap_or_default()
                 };
@@ -4241,24 +4632,11 @@ impl MessageStore {
                 )? {
                     cm.backup_media_ref = Some(format!("backup-media:{}", cm.id));
                 }
-                if let Some(existing) = t.messages.iter_mut().find(|existing| {
-                    let can_match_by_content = can_hydrate_match_by_content(existing, &cm);
-                    let match_cli = (!cm.client_message_id.is_empty()
-                        && (existing.client_message_id == cm.client_message_id
-                            || existing.id == cm.client_message_id
-                            || existing.id == format!("out_{}", cm.client_message_id)))
-                        || (!existing.client_message_id.is_empty()
-                            && existing.client_message_id == cm.id);
-                    (!cm.id.is_empty() && existing.storage_message_id() == cm.id)
-                        || match_cli
-                        || (can_match_by_content
-                            && existing.text.trim() == cm.text.trim()
-                            && existing.is_outgoing == cm.is_outgoing
-                            && (existing.ts == cm.ts
-                                || (existing.ts != 0
-                                    && cm.ts != 0
-                                    && (existing.ts - cm.ts).abs() < 5000)))
-                }) {
+                let found = match_index
+                    .first_match(&t.messages, &cm, |existing| hydrate_row_matches(existing, &cm));
+                if let Some((pos, existing)) =
+                    found.and_then(|pos| t.messages.get_mut(pos).map(|m| (pos, m)))
+                {
                     if !cm.client_message_id.is_empty() && existing.client_message_id.is_empty() {
                         existing.client_message_id = cm.client_message_id.clone();
                     }
@@ -4380,6 +4758,9 @@ impl MessageStore {
                         existing.reaction_summaries = cm.reaction_summaries;
                     }
                     existing.is_pinned = existing.is_pinned || cm.is_pinned;
+                    if existing.board_topic_id.is_empty() && !cm.board_topic_id.is_empty() {
+                        existing.board_topic_id = cm.board_topic_id;
+                    }
                     existing.is_starred = existing.is_starred || cm.is_starred;
                     existing.edited = existing.edited || cm.edited;
                     if existing.media_size.is_none() {
@@ -4388,7 +4769,12 @@ impl MessageStore {
                     if existing.media_group.is_none() {
                         existing.media_group = cm.media_group;
                     }
+                    if existing.text_effect.is_none() {
+                        existing.text_effect = cm.text_effect;
+                    }
+                    match_index.insert(pos, existing);
                 } else {
+                    match_index.insert(t.messages.len(), &cm);
                     t.messages.push(cm);
                     loaded_count += 1;
                 }
@@ -4607,11 +4993,21 @@ impl From<&ChatMessage> for StoredMessage {
         if m.is_pinned {
             meta.insert("is_pinned".into(), serde_json::json!(true));
         }
+        if !m.board_topic_id.is_empty() {
+            meta.insert("board_topic_id".into(), serde_json::json!(m.board_topic_id));
+        }
         if m.is_starred {
             meta.insert("is_starred".into(), serde_json::json!(true));
         }
         if m.edited {
             meta.insert("is_edited".into(), serde_json::json!(true));
+        }
+        if let Some(ref fx) = m.text_effect {
+            if !fx.is_empty() {
+                if let Ok(v) = serde_json::to_value(fx) {
+                    meta.insert("text_effect".into(), v);
+                }
+            }
         }
         if let Some(lurl) = &m.link_url {
             meta.insert("link_url".into(), serde_json::json!(lurl));

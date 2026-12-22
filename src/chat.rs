@@ -130,6 +130,643 @@ impl OaRichCard {
     }
 }
 
+/// Optional rich text effect (size, color, font style) decoded from Zalo `propertyExt`
+/// or `textProperties` (`styles`), and encoded to Zalo's native `textProperties` on send.
+/// A char-indexed rich-text formatting span within a plain text message.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RtfSpan {
+    /// Inclusive character index in the plain text.
+    pub start: usize,
+    /// Exclusive character index in the plain text.
+    pub end: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bold: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub italic: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub underline: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub strike: bool,
+    /// Size preset: `"giant"` (`f_20`), `"large"` (`f_18`), `"small"` (`f_13`), or empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub size: String,
+    /// Optional 6-digit lowercase hex color without `#`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color: String,
+}
+
+impl RtfSpan {
+    /// Returns `true` when this span carries at least one visual style attribute.
+    pub fn has_style(&self) -> bool {
+        self.bold
+            || self.italic
+            || self.underline
+            || self.strike
+            || !self.size.is_empty()
+            || !self.color.is_empty()
+    }
+
+    /// Returns `true` when two spans share identical visual style attributes.
+    pub fn same_style(&self, other: &Self) -> bool {
+        self.bold == other.bold
+            && self.italic == other.italic
+            && self.underline == other.underline
+            && self.strike == other.strike
+            && self.size == other.size
+            && self.color == other.color
+    }
+
+    /// Encode this span's style attributes into Zalo's comma-separated `st` token string.
+    pub fn to_zalo_st_tokens(&self) -> String {
+        let mut tokens: Vec<String> = Vec::new();
+        match self.size.as_str() {
+            "giant" => tokens.push("f_20".to_string()),
+            "large" => tokens.push("f_18".to_string()),
+            "small" => tokens.push("f_13".to_string()),
+            _ => {}
+        }
+        if self.color.len() == 6 && self.color.chars().all(|c| c.is_ascii_hexdigit()) {
+            tokens.push(format!("c_{}", self.color.to_ascii_lowercase()));
+        }
+        if self.bold {
+            tokens.push("b".to_string());
+        }
+        if self.italic {
+            tokens.push("i".to_string());
+        }
+        if self.underline {
+            tokens.push("u".to_string());
+        }
+        if self.strike {
+            tokens.push("s".to_string());
+        }
+        tokens.join(",")
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TextEffect {
+    /// Size preset: `"giant"` (`f_20`), `"large"` (`f_18`), `"small"` (`f_13`), or empty (`normal`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub size: String,
+    /// Optional 6-digit lowercase hex color without `#` (e.g. `"f7b503"`, `"db342e"`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    /// Optional font preset: `"young"`, `"pangolin"`, `"pixel"`, `"serif"`, `"mono"`, or empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub font: String,
+    /// Italic text style.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub italic: bool,
+    /// Bold text style.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bold: bool,
+    /// Underline text style (`u` in Zalo `textProperties`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub underline: bool,
+    /// Strikethrough text style (`s` in Zalo `textProperties`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub strike: bool,
+    /// Per-range rich-text formatting spans (normalized, sorted, non-overlapping char ranges).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spans: Vec<RtfSpan>,
+    /// Zalo Mobile `propertyExt.ext.decorInfo.typoId` (`decorType: 4`, e.g. `15433` = Young, `13598` = Pixel).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typo_id: Option<u64>,
+    /// Lossless raw `propertyExt` payload when received from Zalo Mobile/WS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_property_ext: Option<Value>,
+}
+
+impl TextEffect {
+    /// Returns `true` when no visual text effect is active.
+    pub fn is_empty(&self) -> bool {
+        self.size.is_empty()
+            && self.color.is_empty()
+            && self.font.is_empty()
+            && !self.italic
+            && !self.bold
+            && !self.underline
+            && !self.strike
+            && self.spans.is_empty()
+            && self.typo_id.is_none()
+            && self.raw_property_ext.is_none()
+    }
+
+    /// Returns `true` when any user-visible style (size, color, font, italic, bold, underline, strike, spans, typo_id) is set.
+    pub fn has_visual_style(&self) -> bool {
+        !self.size.is_empty()
+            || !self.color.is_empty()
+            || !self.font.is_empty()
+            || self.italic
+            || self.bold
+            || self.underline
+            || self.strike
+            || !self.spans.is_empty()
+            || self.typo_id.is_some()
+    }
+
+    /// Returns `true` when caret-level inline typing flags are set (excluding `spans`).
+    pub fn has_caret_style(&self) -> bool {
+        !self.size.is_empty()
+            || !self.color.is_empty()
+            || self.italic
+            || self.bold
+            || self.underline
+            || self.strike
+    }
+
+    /// Convert current caret typing flags into an [`RtfSpan`] template for `start..end`.
+    pub fn caret_span(&self, start: usize, end: usize) -> RtfSpan {
+        RtfSpan {
+            start,
+            end,
+            bold: self.bold,
+            italic: self.italic,
+            underline: self.underline,
+            strike: self.strike,
+            size: self.size.clone(),
+            color: self.color.clone(),
+        }
+    }
+
+    /// Normalize `self.spans`: sort by `start`, drop empty/unstyled, and merge adjacent identical spans.
+    pub fn normalize_spans(&mut self) {
+        self.spans.retain(|s| s.start < s.end && s.has_style());
+        self.spans.sort_by_key(|s| (s.start, s.end));
+        let mut merged: Vec<RtfSpan> = Vec::with_capacity(self.spans.len());
+        for sp in self.spans.drain(..) {
+            if let Some(last) = merged.last_mut() {
+                if last.end == sp.start && last.same_style(&sp) {
+                    last.end = sp.end;
+                    continue;
+                }
+            }
+            merged.push(sp);
+        }
+        self.spans = merged;
+    }
+
+    /// Apply a style mutation to the char range `start..end`, splitting/merging existing spans cleanly.
+    pub fn apply_style_range<F>(&mut self, start: usize, end: usize, mutate: F)
+    where
+        F: Fn(&mut RtfSpan),
+    {
+        if start >= end {
+            return;
+        }
+        let mut pts: Vec<usize> = Vec::with_capacity(self.spans.len() * 2 + 2);
+        pts.push(start);
+        pts.push(end);
+        for sp in &self.spans {
+            if sp.start < sp.end {
+                pts.push(sp.start);
+                pts.push(sp.end);
+            }
+        }
+        pts.sort_unstable();
+        pts.dedup();
+        let old = std::mem::take(&mut self.spans);
+        let mut out: Vec<RtfSpan> = Vec::with_capacity(pts.len());
+        for win in pts.windows(2) {
+            let a = win[0];
+            let b = win[1];
+            if a >= b {
+                continue;
+            }
+            let mut seg = old
+                .iter()
+                .find(|s| s.start <= a && s.end >= b)
+                .cloned()
+                .unwrap_or_default();
+            seg.start = a;
+            seg.end = b;
+            if a >= start && b <= end {
+                mutate(&mut seg);
+            }
+            if seg.has_style() {
+                out.push(seg);
+            }
+        }
+        self.spans = out;
+        self.normalize_spans();
+    }
+
+    /// Inspect the active style across char range `start..end` (a flag is `true` iff every char in the range has it).
+    pub fn selection_style_flags(&self, start: usize, end: usize) -> RtfSpan {
+        if start >= end {
+            return self.caret_span(0, 0);
+        }
+        let mut all_bold = true;
+        let mut all_italic = true;
+        let mut all_under = true;
+        let mut all_strike = true;
+        let mut common_size: Option<String> = None;
+        let mut common_color: Option<String> = None;
+        let mut pos = start;
+        while pos < end {
+            let (seg_end, sp_opt) = match self.spans.iter().find(|s| s.start <= pos && s.end > pos)
+            {
+                Some(sp) => (sp.end.min(end), Some(sp)),
+                None => {
+                    let next_start = self
+                        .spans
+                        .iter()
+                        .filter(|s| s.start > pos)
+                        .map(|s| s.start)
+                        .min()
+                        .unwrap_or(end);
+                    (next_start.min(end), None)
+                }
+            };
+            let (b, i, u, s, sz, col) = match sp_opt {
+                Some(sp) => (
+                    sp.bold,
+                    sp.italic,
+                    sp.underline,
+                    sp.strike,
+                    sp.size.as_str(),
+                    sp.color.as_str(),
+                ),
+                None => (false, false, false, false, "", ""),
+            };
+            all_bold &= b;
+            all_italic &= i;
+            all_under &= u;
+            all_strike &= s;
+            match &common_size {
+                None => common_size = Some(sz.to_string()),
+                Some(prev) if prev.as_str() != sz => common_size = Some(String::new()),
+                _ => {}
+            }
+            match &common_color {
+                None => common_color = Some(col.to_string()),
+                Some(prev) if prev.as_str() != col => common_color = Some(String::new()),
+                _ => {}
+            }
+            pos = seg_end.max(pos + 1);
+        }
+        RtfSpan {
+            start,
+            end,
+            bold: all_bold,
+            italic: all_italic,
+            underline: all_under,
+            strike: all_strike,
+            size: common_size.unwrap_or_default(),
+            color: common_color.unwrap_or_default(),
+        }
+    }
+
+    /// Shift/trim `self.spans` after `prev_text` is edited into `new_text`, stamping active caret style onto inserted chars.
+    pub fn adjust_spans_for_text_edit(&mut self, prev_text: &str, new_text: &str) {
+        if prev_text == new_text {
+            return;
+        }
+        if new_text.is_empty() {
+            self.spans.clear();
+            return;
+        }
+        let old_chars: Vec<char> = prev_text.chars().collect();
+        let new_chars: Vec<char> = new_text.chars().collect();
+        let old_len = old_chars.len();
+        let new_len = new_chars.len();
+        let mut prefix = 0usize;
+        while prefix < old_len && prefix < new_len && old_chars[prefix] == new_chars[prefix] {
+            prefix += 1;
+        }
+        let mut suffix = 0usize;
+        while suffix < (old_len - prefix)
+            && suffix < (new_len - prefix)
+            && old_chars[old_len - 1 - suffix] == new_chars[new_len - 1 - suffix]
+        {
+            suffix += 1;
+        }
+        let old_end = old_len - suffix;
+        let new_end = new_len - suffix;
+        let delta = new_end as isize - old_end as isize;
+
+        let mut updated: Vec<RtfSpan> = Vec::with_capacity(self.spans.len() + 1);
+        for mut sp in self.spans.drain(..) {
+            if sp.end <= prefix {
+                updated.push(sp);
+            } else if sp.start >= old_end {
+                sp.start = (sp.start as isize + delta).max(0) as usize;
+                sp.end = (sp.end as isize + delta).max(0) as usize;
+                if sp.start < sp.end {
+                    updated.push(sp);
+                }
+            } else {
+                if sp.start < prefix {
+                    let mut left = sp.clone();
+                    left.end = prefix;
+                    if left.start < left.end {
+                        updated.push(left);
+                    }
+                }
+                if sp.end > old_end {
+                    let mut right = sp;
+                    right.start = new_end;
+                    right.end = (right.end as isize + delta).max(new_end as isize) as usize;
+                    if right.start < right.end {
+                        updated.push(right);
+                    }
+                }
+            }
+        }
+        self.spans = updated;
+        if new_end > prefix && self.has_caret_style() {
+            let caret = self.caret_span(prefix, new_end);
+            self.spans.push(caret);
+        }
+        self.normalize_spans();
+    }
+
+    /// Optional trace helper for `CTDOZLITE_TEXTFX_TRACE=1` (logs formatting metadata only).
+    pub fn trace_wire_metadata(source: &str, msg_type: &str, prop: Option<&Value>, rtf_params: Option<&str>) {
+        if std::env::var("CTDOZLITE_TEXTFX_TRACE").ok().as_deref() != Some("1") {
+            return;
+        }
+        if prop.is_none() && rtf_params.is_none() {
+            return;
+        }
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("textfx_trace.log")
+        {
+            let _ = writeln!(
+                f,
+                "{source} | msgType={msg_type} | prop={} | rtf={}",
+                prop.map(|v| v.to_string()).unwrap_or_else(|| "none".into()),
+                rtf_params.unwrap_or("none")
+            );
+        }
+    }
+
+    /// Parse a Zalo `textProperties` / `propertyExt` pair from an incoming wire message item.
+    pub fn from_wire_item(it: &Value, raw_content_val: Option<&Value>) -> Option<Self> {
+        let mut fx = Self::default();
+        let raw_prop_opt = it
+            .get("propertyExt")
+            .or_else(|| it.get("properties"))
+            .or_else(|| it.get("property"));
+        let rtf_params_opt = raw_content_val
+            .filter(|rv| {
+                rv.get("action")
+                    .and_then(Value::as_str)
+                    .is_some_and(|a| a.eq_ignore_ascii_case("rtf"))
+            })
+            .and_then(|rv| rv.get("params"))
+            .and_then(Value::as_str);
+        Self::trace_wire_metadata(
+            "chat.rs",
+            it.get("msgType").and_then(Value::as_str).unwrap_or(""),
+            raw_prop_opt,
+            rtf_params_opt,
+        );
+
+        if let Some(raw_prop) = raw_prop_opt {
+            let prop_val = match raw_prop {
+                Value::String(s) if !s.trim().is_empty() => {
+                    serde_json::from_str::<Value>(s.trim()).ok()
+                }
+                Value::Object(_) => Some(raw_prop.clone()),
+                _ => None,
+            };
+            if let Some(pv) = prop_val {
+                let mut meaningful = false;
+                if let Some(sz) = pv.get("size").and_then(Value::as_i64) {
+                    if sz > 0 {
+                        if sz > 180 {
+                            meaningful = true;
+                            fx.size = "giant".to_string();
+                        } else if sz >= 120 {
+                            meaningful = true;
+                            fx.size = "large".to_string();
+                        } else if sz <= 85 {
+                            meaningful = true;
+                            fx.size = "small".to_string();
+                        }
+                    }
+                }
+                if let Some(col) = pv.get("color").and_then(Value::as_i64) {
+                    let rgb = (col as u32) & 0x00ff_ffff;
+                    if col != 0 && col != -1 && rgb != 0x0000_0000 && rgb != 0x0005_0a19 {
+                        meaningful = true;
+                        fx.color = format!("{rgb:06x}");
+                    }
+                } else if let Some(col_s) = pv.get("color").and_then(Value::as_str) {
+                    let hex = col_s.trim().trim_start_matches('#').to_ascii_lowercase();
+                    if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                        meaningful = true;
+                        fx.color = hex;
+                    }
+                }
+                if let Some(ext_raw) = pv.get("ext") {
+                    let ext_val = match ext_raw {
+                        Value::String(s) if !s.trim().is_empty() => {
+                            serde_json::from_str::<Value>(s.trim()).ok()
+                        }
+                        Value::Object(_) => Some(ext_raw.clone()),
+                        _ => None,
+                    };
+                    if let Some(ev) = ext_val {
+                        if let Some(tid) = ev
+                            .get("decorInfo")
+                            .and_then(|d| d.get("typoId"))
+                            .and_then(Value::as_u64)
+                        {
+                            fx.typo_id = Some(tid);
+                            meaningful = true;
+                            match tid {
+                                15433 => {
+                                    fx.font = "young".to_string();
+                                    if fx.color.is_empty() {
+                                        fx.color = "f7b503".to_string();
+                                    }
+                                    fx.italic = true;
+                                }
+                                13598 => {
+                                    fx.font = "pixel".to_string();
+                                }
+                                _ => {}
+                            }
+                        }
+                        if let Some(fs) = ev
+                            .get("fontStyle")
+                            .or_else(|| ev.get("font"))
+                            .or_else(|| ev.get("style"))
+                            .and_then(Value::as_str)
+                        {
+                            let low = fs.trim().to_ascii_lowercase();
+                            for (key, preset, italic) in [
+                                ("young", "young", true),
+                                ("school", "school", false),
+                                ("pangolin", "pangolin", false),
+                                ("fountain", "fountain", true),
+                                ("pixel", "pixel", false),
+                                ("vintage", "vintage", true),
+                                ("terminal", "terminal", false),
+                                ("florence", "florence", true),
+                                ("retro", "retro", false),
+                                ("serif", "serif", false),
+                            ] {
+                                if low.contains(key) {
+                                    fx.font = preset.to_string();
+                                    if italic {
+                                        fx.italic = true;
+                                    }
+                                    meaningful = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if meaningful || fx.has_visual_style() {
+                    fx.raw_property_ext = Some(pv);
+                }
+            }
+        }
+
+        if let Some(rv) = raw_content_val {
+            let is_rtf = rv
+                .get("action")
+                .and_then(Value::as_str)
+                .is_some_and(|a| a.eq_ignore_ascii_case("rtf"));
+            if is_rtf {
+                if let Some(params_raw) = rv.get("params") {
+                    let p_val = match params_raw {
+                        Value::String(s) => serde_json::from_str::<Value>(s.trim()).ok(),
+                        Value::Object(_) => Some(params_raw.clone()),
+                        _ => None,
+                    };
+                    if let Some(styles) = p_val
+                        .as_ref()
+                        .and_then(|v| v.get("styles"))
+                        .and_then(Value::as_array)
+                    {
+                        let title_str = rv.get("title").and_then(Value::as_str).unwrap_or("");
+                        let title_len = title_str.encode_utf16().count();
+                        let u16_to_char = |u16_idx: usize| -> usize {
+                            let mut u16_acc = 0usize;
+                            for (ci, ch) in title_str.chars().enumerate() {
+                                if u16_acc >= u16_idx {
+                                    return ci;
+                                }
+                                u16_acc += ch.len_utf16();
+                            }
+                            title_str.chars().count()
+                        };
+                        for st_obj in styles {
+                            let start = st_obj.get("start").and_then(Value::as_u64).unwrap_or(0) as usize;
+                            let len = st_obj.get("len").and_then(Value::as_u64).unwrap_or(0) as usize;
+                            let covers_msg = title_len == 0 || (start == 0 && len >= title_len);
+                            let Some(st_str) = st_obj.get("st").and_then(Value::as_str) else {
+                                continue;
+                            };
+                            if !covers_msg {
+                                if len > 0 && start + len <= title_len {
+                                    let cs = u16_to_char(start);
+                                    let ce = u16_to_char(start + len);
+                                    if cs < ce {
+                                        let mut sp = RtfSpan {
+                                            start: cs,
+                                            end: ce,
+                                            ..Default::default()
+                                        };
+                                        for tok in st_str.split(',').map(str::trim) {
+                                            match tok {
+                                                "f_20" => sp.size = "giant".to_string(),
+                                                "f_18" => {
+                                                    if sp.size.is_empty() {
+                                                        sp.size = "large".to_string();
+                                                    }
+                                                }
+                                                "f_13" => sp.size = "small".to_string(),
+                                                "i" => sp.italic = true,
+                                                "b" => sp.bold = true,
+                                                "u" => sp.underline = true,
+                                                "s" => sp.strike = true,
+                                                _ if tok.starts_with("c_") && tok.len() == 8 => {
+                                                    let hex = tok[2..].to_ascii_lowercase();
+                                                    if hex.chars().all(|c| c.is_ascii_hexdigit())
+                                                        && hex != "000000"
+                                                        && hex != "050a19"
+                                                    {
+                                                        sp.color = hex;
+                                                    }
+                                                }
+                                                _ => {}
+                                            }
+                                        }
+                                        if sp.has_style() {
+                                            fx.apply_style_range(cs, ce, |seg| {
+                                                if sp.bold {
+                                                    seg.bold = true;
+                                                }
+                                                if sp.italic {
+                                                    seg.italic = true;
+                                                }
+                                                if sp.underline {
+                                                    seg.underline = true;
+                                                }
+                                                if sp.strike {
+                                                    seg.strike = true;
+                                                }
+                                                if !sp.size.is_empty() {
+                                                    seg.size = sp.size.clone();
+                                                }
+                                                if !sp.color.is_empty() {
+                                                    seg.color = sp.color.clone();
+                                                }
+                                            });
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                            for tok in st_str.split(',').map(str::trim) {
+                                match tok {
+                                    "f_20" => fx.size = "giant".to_string(),
+                                    "f_18" => {
+                                        if fx.size.is_empty() {
+                                            fx.size = "large".to_string();
+                                        }
+                                    }
+                                    "f_13" => fx.size = "small".to_string(),
+                                    "i" => fx.italic = true,
+                                    "b" => fx.bold = true,
+                                    "u" => fx.underline = true,
+                                    "s" => fx.strike = true,
+                                    _ if tok.starts_with("c_") && tok.len() == 8 => {
+                                        let hex = tok[2..].to_ascii_lowercase();
+                                        if hex.chars().all(|c| c.is_ascii_hexdigit())
+                                            && hex != "000000"
+                                            && hex != "050a19"
+                                        {
+                                            fx.color = hex;
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if fx.is_empty() {
+            None
+        } else {
+            Some(fx)
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ChatMessage {
     #[serde(default)]
@@ -213,6 +850,9 @@ pub struct ChatMessage {
     /// Photo album membership (`group_layout_id`); consecutive photos sharing it render as one grid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_group: Option<MediaGroupLayout>,
+    /// Rich text size, color, or `Aa` font style effect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_effect: Option<TextEffect>,
     /// Pixel size the sender declared for a photo (`params.width`/`height`). Lets the chat
     /// reserve the final size before the thumbnail loads, so the list does not jump.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -369,11 +1009,18 @@ impl ChatMessage {
         if gained_media_size {
             self.media_size = incoming.media_size;
         }
+        let gained_text_effect = (self.text_effect.is_none() && incoming.text_effect.is_some())
+            || (incoming.text_effect.as_ref().is_some_and(|e| e.typo_id.is_some())
+                && self.text_effect != incoming.text_effect);
+        if gained_text_effect {
+            self.text_effect = incoming.text_effect.clone();
+        }
         self.delivery = self.delivery.merge(incoming.delivery);
         gained_media_group
             || notice_text_changed
             || gained_oa_card
             || gained_media_size
+            || gained_text_effect
             || previous_mentions != self.resolved_mention_uids
             || before
                 != (
@@ -1966,6 +2613,12 @@ pub fn merge_thread_into(
                 existing_msg.reactions = msg.reactions;
             }
             existing_msg.is_pinned = existing_msg.is_pinned || msg.is_pinned;
+            if existing_msg.board_topic_id.is_empty() && !msg.board_topic_id.is_empty() {
+                existing_msg.board_topic_id = msg.board_topic_id;
+            }
+            if existing_msg.text_effect.is_none() && msg.text_effect.is_some() {
+                existing_msg.text_effect = msg.text_effect;
+            }
             existing_msg.is_starred = existing_msg.is_starred || msg.is_starred;
             identities.insert(existing_msg, idx);
         } else {
@@ -2574,8 +3227,17 @@ pub(crate) fn next_client_message_id() -> u64 {
 
 /// Convert inline Markdown (`**bold**`, `__underline__`, `~~strikethrough~~`, `*italic*`) and
 /// line-prefix styles (`## `, `- `, `1. `) into Zalo PC's native `(clean_text, Option<textProperties>)`
-/// format (`{"styles":[{"start":N,"len":M,"st":"b,i,u,s,f_18,lst_1,lst_2"}],"ver":0}` in `compact-app-pc.js`).
+/// format (`{"styles":[{"start":N,"len":M,"st":"b,i,u,s,f_20,f_18,f_13,c_rrggbb,lst_1,lst_2"}],"ver":0}`).
 pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
+    extract_zalo_rtf_text_properties_with_effect(raw, None)
+}
+
+/// Convert inline Markdown plus an optional whole-message [`TextEffect`] into Zalo's native
+/// `(clean_text, Option<textProperties>)` wire payload understood by both Zalo Mobile and Zalo PC.
+pub fn extract_zalo_rtf_text_properties_with_effect(
+    raw: &str,
+    effect: Option<&TextEffect>,
+) -> (String, Option<String>) {
     let mut out_text = String::with_capacity(raw.len());
     let mut styles: Vec<Value> = Vec::new();
 
@@ -2586,6 +3248,22 @@ pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
         }
         let mut line = *raw_line;
         let mut line_tags: Vec<&'static str> = Vec::new();
+        let mut indent_lvl: usize = 0;
+        while let Some(rest) = line.strip_prefix("  ") {
+            if indent_lvl >= 5 {
+                break;
+            }
+            line = rest;
+            indent_lvl += 1;
+        }
+        match indent_lvl {
+            1 => line_tags.push("ind_10"),
+            2 => line_tags.push("ind_20"),
+            3 => line_tags.push("ind_30"),
+            4 => line_tags.push("ind_40"),
+            5 => line_tags.push("ind_50"),
+            _ => {}
+        }
         if let Some(rest) = line.strip_prefix("### ") {
             line = rest;
             line_tags.push("b");
@@ -2658,6 +3336,54 @@ pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
         }
     }
 
+    if let Some(fx) = effect.filter(|e| e.has_visual_style()) {
+        if !fx.spans.is_empty() {
+            let char_u16_offsets: Vec<usize> = {
+                let mut v = Vec::with_capacity(out_text.chars().count() + 1);
+                let mut acc = 0usize;
+                v.push(0);
+                for ch in out_text.chars() {
+                    acc += ch.len_utf16();
+                    v.push(acc);
+                }
+                v
+            };
+            let max_c = char_u16_offsets.len().saturating_sub(1);
+            for sp in &fx.spans {
+                let cs = sp.start.min(max_c);
+                let ce = sp.end.min(max_c);
+                if cs >= ce {
+                    continue;
+                }
+                let st_str = sp.to_zalo_st_tokens();
+                if st_str.is_empty() {
+                    continue;
+                }
+                let u16_s = char_u16_offsets[cs];
+                let u16_e = char_u16_offsets[ce];
+                if u16_e > u16_s {
+                    styles.push(json!({
+                        "start": u16_s,
+                        "len": u16_e - u16_s,
+                        "st": st_str,
+                    }));
+                }
+            }
+        } else {
+            let total_u16 = out_text.encode_utf16().count();
+            if total_u16 > 0 {
+                let st_str = fx.caret_span(0, 1).to_zalo_st_tokens();
+                if !st_str.is_empty() {
+                    styles.push(json!({
+                        "start": 0,
+                        "len": total_u16,
+                        "st": st_str,
+                    }));
+                }
+            }
+        }
+    }
+
     if styles.is_empty() {
         (raw.to_string(), None)
     } else {
@@ -2711,7 +3437,8 @@ fn format_incoming_zalo_rtf(title: &str, params_str: &str) -> String {
         }
         let seg = String::from_utf16_lossy(&u16_units[s..e]);
         let tags: Vec<&str> = st.split(',').collect();
-        let is_bold = tags.contains(&"b") || tags.iter().any(|t| t.starts_with("f_"));
+        let is_bold = tags.contains(&"b")
+            || tags.iter().any(|t| matches!(*t, "f_18" | "f_20"));
         let is_italic = tags.contains(&"i");
         let is_under = tags.contains(&"u");
         let is_strike = tags.contains(&"s");
@@ -2749,6 +3476,17 @@ pub(crate) async fn send_message_with_client_id(
     text: &str,
     now: u64,
 ) -> Result<Value> {
+    send_message_with_client_id_and_effect(s, to_id, text, now, None).await
+}
+
+/// Send a 1-1 text message with an explicit client ID and optional [`TextEffect`].
+pub(crate) async fn send_message_with_client_id_and_effect(
+    s: &Session,
+    to_id: &str,
+    text: &str,
+    now: u64,
+    text_effect: Option<&TextEffect>,
+) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
@@ -2756,24 +3494,25 @@ pub(crate) async fn send_message_with_client_id(
     // (No socket => no Signal channel exists; plain sms is the only option,
     // which also keeps offline/test sessions deterministic.)
     if crate::socket::is_connected() {
-    match crate::e2ee_dispatch::send_e2ee_1to1(
-        s,
-        to_id,
-        &[text.as_bytes().to_vec(), Vec::new()],
-        now,
-    )
-    .await
-    {
-        Ok(resp) => return Ok(resp),
-        Err(e) => {
-            crate::logger::log_error(
-                "e2ee::send_1to1",
-                &format!("E2EE send failed for {to_id}, falling back to plain sms: {e}"),
-            );
+        match crate::e2ee_dispatch::send_e2ee_1to1(
+            s,
+            to_id,
+            &[text.as_bytes().to_vec(), Vec::new()],
+            now,
+        )
+        .await
+        {
+            Ok(resp) => return Ok(resp),
+            Err(e) => {
+                crate::logger::log_error(
+                    "e2ee::send_1to1",
+                    &format!("E2EE send failed for {to_id}, falling back to plain sms: {e}"),
+                );
+            }
         }
     }
-    }
-    let (clean_text, text_props_opt) = extract_zalo_rtf_text_properties(text);
+    let (clean_text, text_props_opt) =
+        extract_zalo_rtf_text_properties_with_effect(text, text_effect);
     let mut body = obj(&[
         ("toid", json!(to_id)),
         ("message", json!(clean_text)),
@@ -2821,6 +3560,17 @@ pub(crate) async fn send_group_message_with_client_id(
     grid: &str,
     text: &str,
     now: u64,
+) -> Result<Value> {
+    send_group_message_with_client_id_and_effect(s, grid, text, now, None).await
+}
+
+/// Send a group text message with an explicit client ID and optional [`TextEffect`].
+pub(crate) async fn send_group_message_with_client_id_and_effect(
+    s: &Session,
+    grid: &str,
+    text: &str,
+    now: u64,
+    text_effect: Option<&TextEffect>,
 ) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
@@ -2870,7 +3620,7 @@ pub(crate) async fn send_group_message_with_client_id(
         .trim_start_matches("group_")
         .trim_start_matches('g')
         .trim_start_matches('G');
-    let (clean_text, text_props_opt) = extract_zalo_rtf_text_properties(text);
+    let (clean_text, text_props_opt) = extract_zalo_rtf_text_properties_with_effect(text, text_effect);
     let mut body = obj(&[
         ("grid", json!(clean_grid)),
         ("message", json!(clean_text)),
@@ -4852,11 +5602,12 @@ fn extract_meta_attr(tag: &str, attr_name: &str) -> Option<String> {
 }
 
 /// Scrape OpenGraph / Twitter Card / HTML `<meta>` tags directly from a webpage URL.
-pub async fn scrape_opengraph_metadata(url: &str) -> Option<LinkMetadata> {
+pub async fn scrape_opengraph_metadata(url: &str, proxy_url: Option<&str>) -> Option<LinkMetadata> {
     if !is_safe_public_http_url(url) {
         return None;
     }
-    let client = reqwest::Client::builder()
+    let client = crate::session::proxied_client_builder(proxy_url)
+        .ok()?
         .timeout(std::time::Duration::from_millis(3800))
         .redirect(reqwest::redirect::Policy::limited(5))
         .build()
@@ -5024,7 +5775,7 @@ pub async fn parse_link_metadata(s: &Session, raw_url: &str) -> Result<LinkMetad
     }
 
     if meta.title.is_empty() || meta.thumb.is_empty() || meta.desc.is_empty() {
-        if let Some(og) = scrape_opengraph_metadata(&url).await {
+        if let Some(og) = scrape_opengraph_metadata(&url, s.proxy_url.as_deref()).await {
             if meta.title.is_empty() && !og.title.is_empty() {
                 meta.title = og.title;
             }
@@ -9053,9 +9804,6 @@ fn extract_content_text(v: &Value) -> Option<String> {
                 });
             if o.get("action").and_then(Value::as_str) == Some("rtf") {
                 if let Some(title) = o.get("title").and_then(Value::as_str) {
-                    if let Some(params_s) = o.get("params").and_then(Value::as_str) {
-                        return Some(format_incoming_zalo_rtf(title, params_s));
-                    }
                     return Some(title.to_string());
                 }
             }
@@ -9542,7 +10290,7 @@ fn extract_link_info(
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
                 .map(str::to_string);
-            let desc = o
+            let mut desc = o
                 .get("description")
                 .or_else(|| o.get("caption"))
                 .and_then(Value::as_str)
@@ -9604,6 +10352,20 @@ fn extract_link_info(
                     || p_json.get("checksum").is_some()
                 {
                     has_file_params = true;
+                }
+                if desc.is_none() && !is_voice && !is_video && !is_zalo_photo_cdn_url(&url) {
+                    let fsz = p_json
+                        .get("fileSize")
+                        .or_else(|| p_json.get("fSize"))
+                        .or_else(|| o.get("fileSize"))
+                        .and_then(|v| {
+                            v.as_u64()
+                                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+                        })
+                        .filter(|&sz| sz > 0);
+                    if let Some(sz) = fsz {
+                        desc = Some(format_file_size(sz));
+                    }
                 }
                 src = p_json
                     .get("src")
@@ -11212,6 +11974,8 @@ pub(crate) fn parse_chat_message_for_account(
         crate::message_model::MessageKind::Text
     };
 
+    let text_effect = TextEffect::from_wire_item(it, raw_content_val);
+
     Some(ChatMessage {
         kind: msg_kind,
         id: msg_id,
@@ -11222,6 +11986,7 @@ pub(crate) fn parse_chat_message_for_account(
         time,
         is_outgoing,
         ts,
+        text_effect,
         delivery: if is_outgoing {
             crate::message_model::DeliveryState::ServerAccepted
         } else {
@@ -11722,6 +12487,12 @@ pub fn merge_previews_for_account(
                         existing.reaction_summaries = parsed.reaction_summaries;
                     }
                     existing.is_pinned = existing.is_pinned || parsed.is_pinned;
+                    if existing.board_topic_id.is_empty() && !parsed.board_topic_id.is_empty() {
+                        existing.board_topic_id = parsed.board_topic_id;
+                    }
+                    if existing.text_effect.is_none() && parsed.text_effect.is_some() {
+                        existing.text_effect = parsed.text_effect;
+                    }
                     existing.is_starred = existing.is_starred || parsed.is_starred;
                     identities.insert(existing, row);
                 } else {
@@ -12474,7 +13245,7 @@ pub fn build_send_contact_payload(
         anyhow::bail!("contact_uid must not be empty");
     }
     if is_group {
-        let grid = board_grid(thread_id);
+        let grid = board_grid(thread_id, true);
         if grid.is_empty() {
             anyhow::bail!("group_id must not be empty");
         }
@@ -12538,7 +13309,7 @@ pub fn build_mediastore_list_params(
 ) -> Value {
     let mut obj = json!({
         "media_type": media_type,
-        "group_id": board_grid(thread_id),
+        "group_id": board_grid(thread_id, thread_id.starts_with('g') || thread_id.starts_with("group_")),
         "limit": if limit == 0 { 50 } else { limit },
         "imei": imei,
     });
@@ -12575,7 +13346,7 @@ pub async fn fetch_mediastore_preview(s: &Session, thread_id: &str, limit: u32) 
         anyhow::bail!("chưa đăng nhập");
     }
     let body = json!({
-        "group_id": board_grid(thread_id),
+        "group_id": board_grid(thread_id, thread_id.starts_with('g') || thread_id.starts_with("group_")),
         "limit": if limit == 0 { 50 } else { limit },
         "imei": s.imei,
     });
@@ -12599,7 +13370,7 @@ pub async fn remove_mediastore_item(
         anyhow::bail!("chưa đăng nhập");
     }
     let body = json!({
-        "group_id": board_grid(thread_id),
+        "group_id": board_grid(thread_id, thread_id.starts_with('g') || thread_id.starts_with("group_")),
         "media_type": media_type,
         "media_id": media_id.trim(),
     });
@@ -12677,7 +13448,7 @@ pub async fn invite_group_members(
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let grid = board_grid(group_id);
+    let grid = board_grid(group_id, true);
     let clean_members: Vec<String> = members
         .iter()
         .map(|m| m.trim().to_string())
@@ -12712,7 +13483,7 @@ pub async fn kick_group_members(
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let grid = board_grid(group_id);
+    let grid = board_grid(group_id, true);
     let clean_members: Vec<String> = members
         .iter()
         .map(|m| m.trim().to_string())
@@ -12740,7 +13511,7 @@ pub async fn update_group_name(s: &Session, group_id: &str, new_name: &str) -> R
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let grid = board_grid(group_id);
+    let grid = board_grid(group_id, true);
     let trimmed = new_name.trim();
     if grid.is_empty() || trimmed.is_empty() {
         anyhow::bail!("group_id and new_name must not be empty");
@@ -12774,7 +13545,7 @@ pub async fn update_group_avatar(
     if file_bytes.is_empty() {
         anyhow::bail!("Avatar file is empty");
     }
-    let grid = board_grid(group_id);
+    let grid = board_grid(group_id, true);
     if grid.is_empty() {
         anyhow::bail!("group_id must not be empty");
     }
@@ -12806,7 +13577,7 @@ pub async fn get_group_link_detail(s: &Session, group_id: &str) -> Result<Value>
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let body = json!({ "grid": board_grid(group_id), "imei": s.imei });
+    let body = json!({ "grid": board_grid(group_id, true), "imei": s.imei });
     let enc = s.encoded_params(&body)?;
     let path = format!("/api/group/link/detail?{}&params={enc}", s.common_params());
     let resp = s.get_endpoint("group", &path).await?;
@@ -12819,7 +13590,7 @@ pub async fn renew_group_link(s: &Session, group_id: &str) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let body = json!({ "grid": board_grid(group_id), "imei": s.imei });
+    let body = json!({ "grid": board_grid(group_id, true), "imei": s.imei });
     let enc = s.encoded_params(&body)?;
     let path = format!("/api/group/link/new?{}&params={enc}", s.common_params());
     let resp = s.get_endpoint("group", &path).await?;
@@ -12832,7 +13603,7 @@ pub async fn disable_group_link(s: &Session, group_id: &str) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let body = json!({ "grid": board_grid(group_id) });
+    let body = json!({ "grid": board_grid(group_id, true) });
     let enc = s.encoded_params(&body)?;
     let path = format!("/api/group/link/disable?{}&params={enc}", s.common_params());
     let resp = s.get_endpoint("group", &path).await?;
@@ -12895,7 +13666,7 @@ pub fn build_report_abuse_params(
     imei: &str,
 ) -> Result<Value> {
     let target = if is_group {
-        board_grid(uid_to)
+        board_grid(uid_to, true)
     } else {
         uid_to.trim().to_string()
     };
@@ -12939,7 +13710,7 @@ pub async fn set_block_friend(s: &Session, uid: &str, block: bool) -> Result<Val
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let fid = board_grid(uid);
+    let fid = board_grid(uid, false);
     if fid.is_empty() {
         anyhow::bail!("uid must not be empty");
     }
@@ -13127,20 +13898,35 @@ mod p0_bde_tests {
 /// `TEXT_TOPIC=0`, `LINK_TOPIC=1`, `MSG_TOPIC=2`, `POLL_TOPIC=3`, `REMINDER_TOPIC=4`).
 pub const MSG_TOPIC: i32 = 2;
 
-/// Group id as the board API expects it: no `g`/`group_` prefix.
-fn board_grid(thread_id: &str) -> String {
-    thread_id
-        .trim_start_matches("group_")
-        .trim_start_matches('g')
-        .trim_start_matches('G')
-        .trim()
-        .to_string()
+/// Conversation id as the board API expects it: no `g`/`group_` or `u`/`oneone_` prefix.
+fn board_grid(thread_id: &str, is_group: bool) -> String {
+    if is_group {
+        thread_id
+            .trim_start_matches("group_")
+            .trim_start_matches('g')
+            .trim_start_matches('G')
+            .trim()
+            .to_string()
+    } else {
+        thread_id
+            .trim_start_matches("oneone/")
+            .trim_start_matches("oneone_")
+            .trim_start_matches('u')
+            .trim_start_matches('U')
+            .trim()
+            .to_string()
+    }
+}
+
+/// Extract the numeric `error_code` from a decrypted board response (`0` on success).
+fn board_error_code(resp: &Value) -> i64 {
+    resp.get("error_code").and_then(Value::as_i64).unwrap_or(0)
 }
 
 /// Zalo answers HTTP 200 with `error_code` in the body; non-zero means the board call was refused
 /// (permissions, stale grid, unsupported thread) and nothing changed server-side.
 fn board_reject_nonzero(resp: Value) -> Result<Value> {
-    let code = resp.get("error_code").and_then(Value::as_i64).unwrap_or(0);
+    let code = board_error_code(&resp);
     if code != 0 {
         let msg = resp
             .get("error_message")
@@ -13152,10 +13938,39 @@ fn board_reject_nonzero(resp: Value) -> Result<Value> {
     Ok(resp)
 }
 
-/// Topic `params` object for a pinned message, using the field names Zalo reads back
-/// (`params.global_msg_id`, `params.client_msg_id`, `params.senderUid`, `params.msg_type`,
-/// `params.title` — `getTopicDataFromMessage` in `compact-app-pc.js`).
-fn message_topic_params(msg: &ChatMessage, thread_id: &str) -> Value {
+/// Map a chat message to Zalo PC's `CLI_MSG_TYPE_*` numeric code for pinned topic params.
+pub(crate) fn message_cli_msg_type(msg: &ChatMessage) -> i32 {
+    if msg.sticker_id.is_some() {
+        return 36;
+    }
+    match msg.kind {
+        crate::message_model::MessageKind::Voice => 31,
+        crate::message_model::MessageKind::Photo => 32,
+        crate::message_model::MessageKind::Sticker => 36,
+        crate::message_model::MessageKind::Contact => 38,
+        crate::message_model::MessageKind::Link => 40,
+        crate::message_model::MessageKind::Location => 43,
+        crate::message_model::MessageKind::Video => 44,
+        crate::message_model::MessageKind::File => 46,
+        crate::message_model::MessageKind::Gif => 49,
+        _ => {
+            if msg.link_url.is_some() {
+                40
+            } else {
+                1
+            }
+        }
+    }
+}
+
+/// Topic `params` object for a pinned message, using the field names Zalo PC reads and writes
+/// (`client_msg_id`, `global_msg_id`, `senderUid`, `senderName`, `title`, `msg_type`).
+pub(crate) fn message_topic_params(
+    msg: &ChatMessage,
+    thread_id: &str,
+    self_uid: &str,
+    self_name: &str,
+) -> Value {
     let title = if msg.sticker_id.is_some() {
         "[Nhãn dán]".to_string()
     } else {
@@ -13165,26 +13980,49 @@ fn message_topic_params(msg: &ChatMessage, thread_id: &str) -> Value {
             s.push('…');
         }
         if s.is_empty() {
-            "[Tin nhắn]".to_string()
+            match msg.kind {
+                crate::message_model::MessageKind::Photo => "[Hình ảnh]".to_string(),
+                crate::message_model::MessageKind::Video => "[Video]".to_string(),
+                crate::message_model::MessageKind::Voice => "[Tin nhắn thoại]".to_string(),
+                crate::message_model::MessageKind::File => "[Tệp đính kèm]".to_string(),
+                crate::message_model::MessageKind::Location => "[Vị trí]".to_string(),
+                crate::message_model::MessageKind::Contact => "[Danh thiếp]".to_string(),
+                crate::message_model::MessageKind::Gif => "[GIF]".to_string(),
+                _ => "[Tin nhắn]".to_string(),
+            }
         } else {
             s
         }
     };
-    let sender = if msg.is_outgoing {
-        "0".to_string()
+    let sender_uid = if msg.is_outgoing {
+        if !self_uid.trim().is_empty() {
+            self_uid.trim().to_string()
+        } else {
+            "0".to_string()
+        }
     } else {
-        sidebar_sender_id(msg).unwrap_or_else(|| thread_id.to_string())
+        sidebar_sender_id(msg)
+            .filter(|id| !id.is_empty() && id != "0")
+            .unwrap_or_else(|| board_grid(thread_id, false))
+    };
+    let sender_name = if msg.is_outgoing && !self_name.trim().is_empty() {
+        self_name.trim().to_string()
+    } else {
+        msg.sender.trim().to_string()
     };
     json!({
-        "global_msg_id": msg.id,
         "client_msg_id": msg.client_message_id,
-        "senderUid": sender,
+        "global_msg_id": msg.id,
+        "senderUid": sender_uid,
+        "senderName": sender_name,
         "title": title,
-        "createTime": msg.ts,
+        "msg_type": message_cli_msg_type(msg),
     })
 }
 
-fn board_topic_body(grid: &str, thread_id: &str, msg: &ChatMessage, imei: &str) -> Value {
+/// Group pin payload for `POST /api/board/topic/createv2` (cmd `12007`).
+/// Zalo PC omits `needPin` and `src` for `createv2` with `MSG_TOPIC`.
+pub(crate) fn group_pin_topic_body(grid: &str, params_json: String, imei: &str) -> Value {
     json!({
         "grid": grid,
         "type": MSG_TOPIC,
@@ -13192,86 +14030,152 @@ fn board_topic_body(grid: &str, thread_id: &str, msg: &ChatMessage, imei: &str) 
         "emoji": "",
         "startTime": -1,
         "duration": -1,
-        "params": message_topic_params(msg, thread_id).to_string(),
-        "needPin": true,
+        "params": params_json,
         "pinAct": 1,
         "repeat": 0,
-        "src": 0,
         "imei": imei,
     })
+}
+
+/// 1-1 pin payload for `GET /api/friendboard/create` (cmd `12067`).
+pub(crate) fn oneone_pin_topic_body(
+    conversation_id: &str,
+    params_json: String,
+    version: i64,
+) -> Value {
+    json!({
+        "conversationId": conversation_id,
+        "topic": {
+            "type": MSG_TOPIC,
+            "color": -16777216,
+            "emoji": "",
+            "startTime": -1,
+            "duration": -1,
+            "repeat": 0,
+            "src": -1,
+            "pinAct": 1,
+            "params": params_json,
+        },
+        "version": version,
+        "lang": "vi",
+    })
+}
+
+/// Unpin payload for `GET /api/board/multi_unpin` (group) or `GET /api/friendboard/multi_unpin` (1-1).
+pub(crate) fn unpin_topic_body(grid: &str, is_group: bool, topic_id: &str, version: i64) -> Value {
+    let topic_entry = json!({ "topicId": topic_id, "topicType": MSG_TOPIC });
+    if is_group {
+        json!({
+            "grid": grid,
+            "topics": [topic_entry],
+            "boardVersion": version,
+        })
+    } else {
+        json!({
+            "conversationId": grid,
+            "topics": [topic_entry],
+            "version": version,
+            "lang": "vi",
+        })
+    }
+}
+
+/// Extract the newly created board topic id from a `pin_message` response.
+pub fn extract_created_topic_id(resp: &Value) -> String {
+    let data = match resp.get("data") {
+        Some(Value::String(txt)) => serde_json::from_str::<Value>(txt).unwrap_or(Value::Null),
+        Some(other) => other.clone(),
+        None => Value::Null,
+    };
+    let pick = |val: &Value| {
+        val.as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| val.as_i64().map(|n| n.to_string()))
+    };
+    pick(&data)
+        .or_else(|| data.pointer("/topic/id").and_then(pick))
+        .or_else(|| data.pointer("/topic/topicId").and_then(pick))
+        .or_else(|| data.pointer("/id").and_then(pick))
+        .or_else(|| data.pointer("/topicId").and_then(pick))
+        .or_else(|| data.pointer("/data/id").and_then(pick))
+        .or_else(|| data.pointer("/data/topicId").and_then(pick))
+        .unwrap_or_default()
 }
 
 /// Pin one chat message.
 ///
 /// Zalo stores a pinned message as a *board topic* of type `MSG_TOPIC` and pins it in the same
 /// call. Groups: POST `groupboard-wpa` `/api/board/topic/createv2` (cmd `12007`). 1-1 chats:
-/// GET `friendboard-wpa` `/api/friendboard/create` (cmd `12067`, confirmed by a live web capture).
+/// GET `friendboard-wpa` `/api/friendboard/create` (cmd `12067`).
+/// Automatically retries once with the live board version on error `183` (`INVALID_BOARD_VERSION`).
 pub async fn pin_message(
     s: &Session,
     thread_id: &str,
     is_group: bool,
     msg: &ChatMessage,
 ) -> Result<Value> {
-    if s.login.is_none() {
-        anyhow::bail!("chưa đăng nhập");
-    }
-    let grid = board_grid(thread_id);
-    let body = if is_group {
-        board_topic_body(&grid, thread_id, msg, &s.imei)
-    } else {
-        // 1-1 uses the friend board: same topic fields, keyed by the peer uid.
-        let mut v = board_topic_body(&grid, thread_id, msg, &s.imei);
-        if let Some(obj) = v.as_object_mut() {
-            obj.remove("grid");
-            obj.insert("uid".into(), json!(grid));
-        }
-        v
-    };
-    let params = s.encoded_params(&body)?;
+    let login = s
+        .login
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("chưa đăng nhập"))?;
+    let grid = board_grid(thread_id, is_group);
+    let params_json =
+        message_topic_params(msg, thread_id, &login.uin, &login.display_name).to_string();
+
     if is_group {
+        let body = group_pin_topic_body(&grid, params_json, &s.imei);
+        let params = s.encoded_params(&body)?;
         let url = format!(
             "{}/api/board/topic/createv2?{}",
             crate::endpoints::GROUP_BOARD,
             s.common_params()
         );
         let resp = s.post_form(&url, format!("params={params}")).await?;
-        board_reject_nonzero(s.maybe_decrypt(resp, s.session_key_bytes()).await)
-    } else {
-        let url = format!(
-            "{}/api/friendboard/create?{}&params={params}",
-            crate::endpoints::FRIEND_BOARD,
-            s.common_params()
-        );
-        let resp = s.get(&url).await?;
-        board_reject_nonzero(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+        let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+        board_trace("pin/group", &format!("code={}", board_error_code(&dec)));
+        return board_reject_nonzero(dec);
     }
+
+    let send_oneone = |version: i64| {
+        let body = oneone_pin_topic_body(&grid, params_json.clone(), version);
+        let s = s.clone();
+        async move {
+            let params = s.encoded_params(&body)?;
+            let url = format!(
+                "{}/api/friendboard/create?{}&params={params}",
+                crate::endpoints::FRIEND_BOARD,
+                s.common_params()
+            );
+            let resp = s.get(&url).await?;
+            Ok::<Value, anyhow::Error>(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+        }
+    };
+
+    let dec = send_oneone(0).await?;
+    let code = board_error_code(&dec);
+    board_trace("pin/1-1", &format!("code={code}"));
+    if code == 183 {
+        if let Ok((_, live_ver)) = list_board_topics_with_version(s, thread_id, false).await {
+            let retry = send_oneone(live_ver).await?;
+            board_trace(
+                "pin/1-1-retry",
+                &format!("ver={live_ver} code={}", board_error_code(&retry)),
+            );
+            return board_reject_nonzero(retry);
+        }
+    }
+    board_reject_nonzero(dec)
 }
 
-/// Unpin a chat message previously pinned with [`pin_message`].
-pub async fn unpin_message(
+async fn send_unpin_request(
     s: &Session,
-    thread_id: &str,
+    grid: &str,
     is_group: bool,
     topic_id: &str,
+    version: i64,
 ) -> Result<Value> {
-    if s.login.is_none() {
-        anyhow::bail!("chưa đăng nhập");
-    }
-    if topic_id.trim().is_empty() {
-        // Without the board topic id the server has nothing to address; say so instead of letting
-        // it answer with the opaque 114 "invalid parameter".
-        anyhow::bail!("chưa có mã bảng tin (topic id) của tin nhắn này");
-    }
-    let grid = board_grid(thread_id);
-    // Zalo unpins topics through the multi_unpin GET endpoint. Its `topics` array carries
-    // `{topicId, topicType}` objects (module `L()` in `compact-app-pc.js`), not bare id strings —
-    // sending strings is rejected with error 114 "invalid parameter".
-    let topic_entry = json!({ "topicId": topic_id, "topicType": MSG_TOPIC });
-    let body = if is_group {
-        json!({ "grid": grid, "topics": [topic_entry], "boardVersion": 0 })
-    } else {
-        json!({ "uid": grid, "topics": [topic_entry], "boardVersion": 0 })
-    };
+    let body = unpin_topic_body(grid, is_group, topic_id, version);
     let params = s.encoded_params(&body)?;
     let url = if is_group {
         format!(
@@ -13287,7 +14191,75 @@ pub async fn unpin_message(
         )
     };
     let resp = s.get(&url).await?;
-    board_reject_nonzero(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
+/// Unpin a chat message previously pinned with [`pin_message`].
+/// Automatically retries once with the live board version on error `183` (`INVALID_BOARD_VERSION`).
+pub async fn unpin_message(
+    s: &Session,
+    thread_id: &str,
+    is_group: bool,
+    topic_id: &str,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    if topic_id.trim().is_empty() {
+        anyhow::bail!("chưa có mã bảng tin (topic id) của tin nhắn này");
+    }
+    let grid = board_grid(thread_id, is_group);
+    let dec = send_unpin_request(s, &grid, is_group, topic_id, 0).await?;
+    let code = board_error_code(&dec);
+    board_trace("unpin", &format!("group={is_group} code={code}"));
+    if code == 183 {
+        if let Ok((_, live_ver)) = list_board_topics_with_version(s, thread_id, is_group).await {
+            let retry = send_unpin_request(s, &grid, is_group, topic_id, live_ver).await?;
+            board_trace(
+                "unpin-retry",
+                &format!("ver={live_ver} code={}", board_error_code(&retry)),
+            );
+            return board_reject_nonzero(retry);
+        }
+    }
+    board_reject_nonzero(dec)
+}
+
+/// Unpin a chat message, resolving its missing `topic_id` from the server board if needed.
+/// If the message is already absent from the server's pinned board, succeeds cleanly so stale
+/// local pin flags can be cleared.
+pub async fn unpin_message_for_msg(
+    s: &Session,
+    thread_id: &str,
+    is_group: bool,
+    topic_id: &str,
+    msg: &ChatMessage,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    if !topic_id.trim().is_empty() {
+        return unpin_message(s, thread_id, is_group, topic_id).await;
+    }
+    let (topics, live_ver) = list_board_topics_with_version(s, thread_id, is_group).await?;
+    let matched = topics.iter().find(|t| {
+        t.msg_ids.iter().any(|id| {
+            id == &msg.id || (!msg.client_message_id.is_empty() && id == &msg.client_message_id)
+        })
+    });
+    let Some(topic) = matched else {
+        board_trace("unpin/resolve", "not found on server board; clearing local pin");
+        return Ok(json!({ "error_code": 0, "already_unpinned": true }));
+    };
+    let grid = board_grid(thread_id, is_group);
+    let dec = send_unpin_request(s, &grid, is_group, &topic.id, live_ver).await?;
+    if board_error_code(&dec) == 183 {
+        if let Ok((_, fresh_ver)) = list_board_topics_with_version(s, thread_id, is_group).await {
+            let retry = send_unpin_request(s, &grid, is_group, &topic.id, fresh_ver).await?;
+            return board_reject_nonzero(retry);
+        }
+    }
+    board_reject_nonzero(dec)
 }
 
 /// One pinned board item as the server reports it.
@@ -13297,6 +14269,10 @@ pub struct BoardTopic {
     /// Message ids from `topic.params` (`global_msg_id` / `client_msg_id`), used to match the
     /// pinned message back to a loaded bubble.
     pub msg_ids: Vec<String>,
+    /// Sender display name extracted from `topic.params.senderName`, if present.
+    pub sender: String,
+    /// Preview text extracted from `topic.params.title`, if present.
+    pub preview: String,
 }
 
 fn collect_msg_ids(params: &Value, out: &mut Vec<String>) {
@@ -13314,13 +14290,21 @@ fn collect_msg_ids(params: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// Parse a board list response into topics. `data` is normally a JSON object, but some endpoints
-/// hand it back as a JSON string.
-pub fn parse_board_topics(resp: &Value) -> Vec<BoardTopic> {
+/// Parse a board list response into `(topics, board_version)`. `data` is normally a JSON object,
+/// but some endpoints hand it back as a JSON string.
+pub fn parse_board_topics_with_version(resp: &Value) -> (Vec<BoardTopic>, i64) {
     let mut data = resp.get("data").cloned().unwrap_or(Value::Null);
     if let Value::String(txt) = &data {
         data = serde_json::from_str::<Value>(txt).unwrap_or(Value::Null);
     }
+    let version = data
+        .get("version")
+        .or_else(|| data.get("boardVersion"))
+        .or_else(|| resp.get("version"))
+        .or_else(|| resp.get("boardVersion"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+
     let mut raw: Vec<Value> = Vec::new();
     match &data {
         Value::Array(items) => raw.extend(items.iter().cloned()),
@@ -13351,21 +14335,45 @@ pub fn parse_board_topics(resp: &Value) -> Vec<BoardTopic> {
             continue;
         }
         let mut msg_ids: Vec<String> = Vec::new();
+        let mut sender = String::new();
+        let mut preview = String::new();
         if let Some(params) = item.get("params") {
             let params = match params {
                 Value::String(txt) => serde_json::from_str::<Value>(txt).unwrap_or(Value::Null),
                 other => other.clone(),
             };
             collect_msg_ids(&params, &mut msg_ids);
+            if let Some(s) = params
+                .get("senderName")
+                .or_else(|| params.get("sender"))
+                .and_then(Value::as_str)
+            {
+                sender = s.trim().to_string();
+            }
+            if let Some(p) = params
+                .get("title")
+                .or_else(|| params.get("msg"))
+                .and_then(Value::as_str)
+            {
+                preview = p.trim().to_string();
+            }
         }
-        out.push(BoardTopic { id, msg_ids });
+        out.push(BoardTopic {
+            id,
+            msg_ids,
+            sender,
+            preview,
+        });
     }
-    out
+    (out, version)
+}
+
+/// Parse a board list response into topics.
+pub fn parse_board_topics(resp: &Value) -> Vec<BoardTopic> {
+    parse_board_topics_with_version(resp).0
 }
 
 fn board_trace(label: &str, detail: &str) {
-    // Opt-in diagnostics: `CTDOZLITE_BOARD_TRACE=1` appends the board calls to `board_trace.log`
-    // (gitignored). Off by default: payloads carry conversation content.
     if std::env::var("CTDOZLITE_BOARD_TRACE").ok().as_deref() != Some("1") {
         return;
     }
@@ -13393,21 +14401,19 @@ async fn board_post_json(s: &Session, url: &str, body: &Value) -> Result<Value> 
     board_reject_nonzero(dec)
 }
 
-/// Fetch the pinned board items of a conversation, so pins made elsewhere show up here too.
+/// Fetch the pinned board items and current board version of a conversation.
 ///
-/// Zalo has two generations of this API and which one answers depends on the account/session, so
-/// both are tried in order and the first accepted reply wins:
-/// - 1-1: `GET /api/friendboard/list` (cmd `12065`), then `POST /api/board/oneone/list` (cmd `12432`).
-/// - group: `GET /api/board/pin/list` (cmd `12001`), then `GET /api/board/list` (cmd `12140`).
-pub async fn list_board_topics(
+/// - 1-1: `GET /api/friendboard/list` (cmd `12065`, `{ conversationId, version: 0 }`).
+/// - group: `GET /api/board/pin/list` (cmd `12001`), fallback `GET /api/board/list` (cmd `12140`).
+pub async fn list_board_topics_with_version(
     s: &Session,
     thread_id: &str,
     is_group: bool,
-) -> Result<Vec<BoardTopic>> {
+) -> Result<(Vec<BoardTopic>, i64)> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let grid = board_grid(thread_id);
+    let grid = board_grid(thread_id, is_group);
     let mut errors: Vec<String> = Vec::new();
 
     if is_group {
@@ -13420,9 +14426,9 @@ pub async fn list_board_topics(
             );
             match board_get_json(s, &url).await {
                 Ok(v) => {
-                    let topics = parse_board_topics(&v);
-                    board_trace("pin/list", &format!("ok topics={}", topics.len()));
-                    return Ok(topics);
+                    let (topics, ver) = parse_board_topics_with_version(&v);
+                    board_trace("pin/list", &format!("ok topics={} ver={ver}", topics.len()));
+                    return Ok((topics, ver));
                 }
                 Err(e) => {
                     board_trace("pin/list", &format!("err {e}"));
@@ -13442,9 +14448,12 @@ pub async fn list_board_topics(
             );
             match board_get_json(s, &url).await {
                 Ok(v) => {
-                    let topics = parse_board_topics(&v);
-                    board_trace("board/list", &format!("ok topics={}", topics.len()));
-                    return Ok(topics);
+                    let (topics, ver) = parse_board_topics_with_version(&v);
+                    board_trace(
+                        "board/list",
+                        &format!("ok topics={} ver={ver}", topics.len()),
+                    );
+                    return Ok((topics, ver));
                 }
                 Err(e) => {
                     board_trace("board/list", &format!("err {e}"));
@@ -13454,7 +14463,8 @@ pub async fn list_board_topics(
         }
     } else {
         let body = json!({
-            "uid": grid, "page": 0, "count": 50, "boardVersion": 0, "imei": s.imei,
+            "conversationId": grid,
+            "version": 0,
         });
         if let Ok(params) = s.encoded_params(&body) {
             let url = format!(
@@ -13464,9 +14474,12 @@ pub async fn list_board_topics(
             );
             match board_get_json(s, &url).await {
                 Ok(v) => {
-                    let topics = parse_board_topics(&v);
-                    board_trace("friendboard/list", &format!("ok topics={}", topics.len()));
-                    return Ok(topics);
+                    let (topics, ver) = parse_board_topics_with_version(&v);
+                    board_trace(
+                        "friendboard/list",
+                        &format!("ok topics={} ver={ver}", topics.len()),
+                    );
+                    return Ok((topics, ver));
                 }
                 Err(e) => {
                     board_trace("friendboard/list", &format!("err {e}"));
@@ -13474,34 +14487,20 @@ pub async fn list_board_topics(
                 }
             }
         }
-        // `getListBoardOneOne`: GET, and everything except `objectData` sits inside that JSON
-        // string — sending it as a POST body is what returned a generic -1.
-        let object = json!({
-            "uid": grid, "board_type": 0, "page": 0, "count": 50,
-            "last_id": 0, "last_type": 0,
-        });
-        let body = json!({ "objectData": object.to_string() });
-        if let Ok(params) = s.encoded_params(&body) {
-            let url = format!(
-                "{}/api/board/oneone/list?{}&params={params}",
-                crate::endpoints::GROUP_BOARD,
-                s.common_params()
-            );
-            match board_get_json(s, &url).await {
-                Ok(v) => {
-                    let topics = parse_board_topics(&v);
-                    board_trace("oneone/list", &format!("ok topics={}", topics.len()));
-                    return Ok(topics);
-                }
-                Err(e) => {
-                    board_trace("oneone/list", &format!("err {e}"));
-                    errors.push(format!("oneone/list: {e}"));
-                }
-            }
-        }
     }
 
     anyhow::bail!("{}", errors.join(" · "))
+}
+
+/// Fetch the pinned board items of a conversation, so pins made elsewhere show up here too.
+pub async fn list_board_topics(
+    s: &Session,
+    thread_id: &str,
+    is_group: bool,
+) -> Result<Vec<BoardTopic>> {
+    list_board_topics_with_version(s, thread_id, is_group)
+        .await
+        .map(|(topics, _)| topics)
 }
 
 /// Pin or unpin a conversation (`updatePinnedConversationsV2` @ `compact-app-pc.js:14354215`, cmd `12122`).
@@ -17432,5 +18431,260 @@ mod community_roster_tests {
         assert_eq!(t.presentation.members[0].role, "creator");
         assert_eq!(t.presentation.members[1].role, "admin");
         assert_eq!(t.presentation.members[3].name, "Trần Bình");
+    }
+}
+
+#[cfg(test)]
+mod board_pin_protocol_tests {
+    use super::*;
+
+    #[test]
+    fn oneone_pin_body_uses_nested_topic_and_conversation_id() {
+        let msg = ChatMessage {
+            id: "9001".to_string(),
+            client_message_id: "1700001".to_string(),
+            sender: "Bạn".to_string(),
+            text: "Ghim tin 1-1".to_string(),
+            is_outgoing: true,
+            kind: crate::message_model::MessageKind::Text,
+            ..Default::default()
+        };
+        let params = message_topic_params(&msg, "u123456", "999888", "Alice");
+        assert_eq!(params["global_msg_id"], "9001");
+        assert_eq!(params["client_msg_id"], "1700001");
+        assert_eq!(params["senderUid"], "999888");
+        assert_eq!(params["senderName"], "Alice");
+        assert_eq!(params["title"], "Ghim tin 1-1");
+        assert_eq!(params["msg_type"], 1);
+
+        let body = oneone_pin_topic_body(&board_grid("u123456", false), params.to_string(), 7);
+        assert_eq!(body["conversationId"], "123456");
+        assert_eq!(body["version"], 7);
+        assert_eq!(body["lang"], "vi");
+        assert!(body.get("uid").is_none());
+        assert!(body.get("needPin").is_none());
+        assert_eq!(body["topic"]["type"], MSG_TOPIC);
+        assert_eq!(body["topic"]["pinAct"], 1);
+        assert_eq!(body["topic"]["src"], -1);
+    }
+
+    #[test]
+    fn group_pin_body_omits_need_pin_and_src() {
+        let msg = ChatMessage {
+            id: "9002".to_string(),
+            client_message_id: "1700002".to_string(),
+            sender: "Bob".to_string(),
+            text: "".to_string(),
+            is_outgoing: false,
+            kind: crate::message_model::MessageKind::Photo,
+            ..Default::default()
+        };
+        let params = message_topic_params(&msg, "g555000", "999888", "Alice");
+        assert_eq!(params["msg_type"], 32);
+        assert_eq!(params["title"], "[Hình ảnh]");
+        assert_eq!(params["senderName"], "Bob");
+
+        let body = group_pin_topic_body(&board_grid("g555000", true), params.to_string(), "imei-1");
+        assert_eq!(body["grid"], "555000");
+        assert_eq!(body["type"], MSG_TOPIC);
+        assert_eq!(body["pinAct"], 1);
+        assert_eq!(body["imei"], "imei-1");
+        assert!(body.get("needPin").is_none());
+        assert!(body.get("src").is_none());
+    }
+
+    #[test]
+    fn unpin_body_matches_oneone_and_group_schemas() {
+        let g = unpin_topic_body("555000", true, "t-group-1", 4);
+        assert_eq!(g["grid"], "555000");
+        assert_eq!(g["boardVersion"], 4);
+        assert_eq!(g["topics"][0]["topicId"], "t-group-1");
+        assert_eq!(g["topics"][0]["topicType"], MSG_TOPIC);
+
+        let f = unpin_topic_body("123456", false, "t-11-1", 9);
+        assert_eq!(f["conversationId"], "123456");
+        assert_eq!(f["version"], 9);
+        assert_eq!(f["lang"], "vi");
+        assert!(f.get("uid").is_none());
+        assert_eq!(f["topics"][0]["topicId"], "t-11-1");
+        assert_eq!(f["topics"][0]["topicType"], MSG_TOPIC);
+    }
+
+    #[test]
+    fn parse_board_topics_extracts_version_sender_and_preview() {
+        let resp = json!({
+            "error_code": 0,
+            "data": {
+                "version": 12,
+                "data": [
+                    {
+                        "id": "topic-abc",
+                        "params": "{\"global_msg_id\":\"8881\",\"client_msg_id\":\"1701\",\"senderName\":\"Alice\",\"title\":\"Hello pinned\"}"
+                    }
+                ]
+            }
+        });
+        let (topics, ver) = parse_board_topics_with_version(&resp);
+        assert_eq!(ver, 12);
+        assert_eq!(topics.len(), 1);
+        assert_eq!(topics[0].id, "topic-abc");
+        assert_eq!(topics[0].msg_ids, vec!["8881", "1701"]);
+        assert_eq!(topics[0].sender, "Alice");
+        assert_eq!(topics[0].preview, "Hello pinned");
+
+        let created = json!({ "error_code": 0, "data": { "topic": { "id": "topic-xyz" } } });
+        assert_eq!(extract_created_topic_id(&created), "topic-xyz");
+    }
+}
+
+#[cfg(test)]
+mod text_effect_protocol_tests {
+    use super::*;
+
+    #[test]
+    fn encodes_text_effect_into_zalo_native_text_properties() {
+        let fx = TextEffect {
+            size: "giant".to_string(),
+            color: "f7b503".to_string(),
+            font: String::new(),
+            italic: true,
+            bold: false,
+            underline: true,
+            strike: false,
+            spans: Vec::new(),
+            typo_id: None,
+            raw_property_ext: None,
+        };
+        let (clean, props) = extract_zalo_rtf_text_properties_with_effect("Hi", Some(&fx));
+        assert_eq!(clean, "Hi");
+        let parsed: Value = serde_json::from_str(&props.expect("textProperties")).expect("json");
+        assert_eq!(parsed["ver"], 0);
+        assert_eq!(parsed["styles"][0]["start"], 0);
+        assert_eq!(parsed["styles"][0]["len"], 2);
+        assert_eq!(parsed["styles"][0]["st"], "f_20,c_f7b503,i,u");
+    }
+
+    #[test]
+    fn decodes_incoming_rtf_and_property_ext_text_effects() {
+        let rtf_item = json!({
+            "msgId": "501",
+            "msgType": "webchat",
+            "uidFrom": "123",
+            "content": {
+                "action": "rtf",
+                "title": "Mini",
+                "params": "{\"styles\":[{\"start\":0,\"len\":4,\"st\":\"f_13,c_15a85f\"}],\"ver\":0}"
+            }
+        });
+        let parsed_rtf = parse_chat_message(&rtf_item).expect("rtf msg");
+        let fx = parsed_rtf.text_effect.expect("text_effect");
+        assert_eq!(fx.size, "small");
+        assert_eq!(fx.color, "15a85f");
+        assert!(!parsed_rtf.text.starts_with("**"));
+
+        let prop_item = json!({
+            "msgId": "502",
+            "msgType": "chat.text",
+            "uidFrom": "123",
+            "content": "Text",
+            "propertyExt": {
+                "size": 256,
+                "color": 0x00f7_b503_i64,
+                "ext": "{\"fontStyle\":\"Young\"}"
+            }
+        });
+        let parsed_prop = parse_chat_message(&prop_item).expect("prop msg");
+        let fx2 = parsed_prop.text_effect.expect("prop text_effect");
+        assert_eq!(fx2.size, "giant");
+        assert_eq!(fx2.color, "f7b503");
+        assert_eq!(fx2.font, "young");
+        assert!(fx2.italic);
+        assert!(fx2.raw_property_ext.is_some());
+
+        let mini_item = json!({
+            "msgId": "503",
+            "msgType": "chat.text",
+            "uidFrom": "123",
+            "content": "Mini",
+            "propertyExt": { "size": 50, "color": -1, "type": -1 }
+        });
+        let parsed_mini = parse_chat_message(&mini_item).expect("mini msg");
+        assert_eq!(
+            parsed_mini.text_effect.expect("mini fx").size,
+            "small"
+        );
+
+        let unset_item = json!({
+            "msgId": "504",
+            "msgType": "chat.text",
+            "uidFrom": "123",
+            "content": "Normal",
+            "propertyExt": { "size": -1, "color": -1, "type": -1 }
+        });
+        let parsed_unset = parse_chat_message(&unset_item).expect("unset msg");
+        assert!(parsed_unset.text_effect.is_none());
+
+        let decor_young = json!({
+            "msgId": "505",
+            "msgType": "webchat",
+            "uidFrom": "123",
+            "content": "Yuu",
+            "propertyExt": {
+                "size": -1,
+                "color": -1,
+                "type": -1,
+                "subType": 0,
+                "ext": "{\"decorInfo\":{\"decorType\":4,\"typoId\":15433}}"
+            }
+        });
+        let parsed_young = parse_chat_message(&decor_young).expect("young decor");
+        let fx_y = parsed_young.text_effect.expect("young fx");
+        assert_eq!(fx_y.typo_id, Some(15433));
+        assert_eq!(fx_y.font, "young");
+        assert_eq!(fx_y.color, "f7b503");
+        assert!(fx_y.italic);
+
+        let decor_pixel = json!({
+            "msgId": "506",
+            "msgType": "webchat",
+            "uidFrom": "123",
+            "content": "Hhy",
+            "propertyExt": {
+                "size": -1,
+                "color": -1,
+                "type": -1,
+                "subType": 0,
+                "ext": "{\"decorInfo\":{\"decorType\":4,\"typoId\":13598}}"
+            }
+        });
+        let parsed_pixel = parse_chat_message(&decor_pixel).expect("pixel decor");
+        let fx_p = parsed_pixel.text_effect.expect("pixel fx");
+        assert_eq!(fx_p.typo_id, Some(13598));
+        assert_eq!(fx_p.font, "pixel");
+    }
+
+    #[test]
+    fn rtf_per_selection_spans_split_edit_and_encode_utf16() {
+        let mut fx = TextEffect::default();
+        fx.apply_style_range(1, 4, |s| s.bold = true);
+        let (clean, props) = extract_zalo_rtf_text_properties_with_effect("Chào", Some(&fx));
+        assert_eq!(clean, "Chào");
+        let parsed: Value = serde_json::from_str(&props.expect("rtf props")).expect("json");
+        assert_eq!(
+            parsed["styles"],
+            json!([{"start": 1, "len": 3, "st": "b"}])
+        );
+
+        fx.apply_style_range(0, 2, |s| s.italic = true);
+        assert_eq!(fx.spans.len(), 3);
+        assert_eq!((fx.spans[0].start, fx.spans[0].end, fx.spans[0].italic, fx.spans[0].bold), (0, 1, true, false));
+        assert_eq!((fx.spans[1].start, fx.spans[1].end, fx.spans[1].italic, fx.spans[1].bold), (1, 2, true, true));
+        assert_eq!((fx.spans[2].start, fx.spans[2].end, fx.spans[2].italic, fx.spans[2].bold), (2, 4, false, true));
+
+        assert!(fx.selection_style_flags(1, 4).bold);
+        assert!(!fx.selection_style_flags(1, 4).italic);
+
+        fx.adjust_spans_for_text_edit("Chào", "Chào bạn");
+        assert_eq!(fx.spans[2].end, 4);
     }
 }

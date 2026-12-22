@@ -361,9 +361,9 @@ pub(super) fn render_call_card_widget(
             pal.text_primary
         };
         ui.painter()
-            .rect_filled(btn_rect, Rounding::same(8.0), btn_fill);
+            .rect_filled(btn_rect, CornerRadius::same(8), btn_fill);
         ui.painter()
-            .rect_stroke(btn_rect, Rounding::same(8.0), Stroke::new(1.0_f32, btn_stroke));
+            .rect_stroke(btn_rect, CornerRadius::same(8), Stroke::new(1.0_f32, btn_stroke), egui::StrokeKind::Middle);
         ui.painter().text(
             btn_rect.center(),
             egui::Align2::CENTER_CENTER,
@@ -1064,7 +1064,7 @@ pub(super) fn render_date_divider(ui: &mut egui::Ui, msg: &ChatMessage, pal: &Th
     let label = format_time_divider_label(msg);
     let avail_w = ui.available_width();
     ui.horizontal(|ui| {
-        let text_w = ui.fonts(|f| {
+        let text_w = ui.fonts_mut(|f| {
             f.layout_no_wrap(
                 label.clone(),
                 FontId::proportional(11.5),
@@ -1083,10 +1083,10 @@ pub(super) fn render_date_divider(ui: &mut egui::Ui, msg: &ChatMessage, pal: &Th
         } else {
             Color32::from_rgba_unmultiplied(219, 228, 240, 215)
         };
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(pill_bg)
-            .rounding(Rounding::same(10.0))
-            .inner_margin(Margin::symmetric(13.0, 3.5))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(Margin::symmetric(13, 4))
             .show(ui, |ui| {
                 ui.label(
                     RichText::new(label)
@@ -1124,7 +1124,7 @@ pub(super) fn render_system_notice_pill(ui: &mut egui::Ui, msg: &ChatMessage, pa
     let avail_w = ui.available_width();
     let text = msg.text.trim();
     ui.horizontal(|ui| {
-        let text_w = ui.fonts(|f| {
+        let text_w = ui.fonts_mut(|f| {
             f.layout_no_wrap(
                 text.to_string(),
                 FontId::proportional(12.0),
@@ -1138,11 +1138,11 @@ pub(super) fn render_system_notice_pill(ui: &mut egui::Ui, msg: &ChatMessage, pa
         if left_pad > 0.0 {
             ui.add_space(left_pad);
         }
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(pal.bg_elevated)
             .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(Rounding::same(12.0))
-            .inner_margin(Margin::symmetric(12.0, 4.0))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::symmetric(12, 4))
             .show(ui, |ui| {
                 ui.set_max_width(pill_w);
                 ui.add(
@@ -1736,24 +1736,106 @@ pub fn parse_inline_md_runs(text: &str, zalo_bold: bool) -> Vec<InlineMdRun> {
 /// unknown family, so callers fall back to Proportional there.
 fn semibold_family_available(ui: &egui::Ui) -> bool {
     let fam = crate::gui::theme::font_family_semibold();
-    ui.fonts(|f| f.families().into_iter().any(|x| x == fam))
+    ui.fonts_mut(|f| f.families().into_iter().any(|x| x == fam))
+}
+
+/// Resolved visual styling for a text message bubble (size, color, font family, bold/italic).
+#[derive(Clone)]
+pub(super) struct BubbleTextStyle {
+    pub base_size: f32,
+    pub color: Color32,
+    pub font_family: egui::FontFamily,
+    pub italic: bool,
+    pub bold: bool,
+    pub underline: bool,
+    pub strike: bool,
+}
+
+impl BubbleTextStyle {
+    pub(super) fn from_effect(
+        effect: Option<&crate::chat::TextEffect>,
+        default_color: Color32,
+        is_dark: bool,
+    ) -> Self {
+        let mut style = Self {
+            base_size: 14.0,
+            color: default_color,
+            font_family: egui::FontFamily::Proportional,
+            italic: false,
+            bold: false,
+            underline: false,
+            strike: false,
+        };
+        let Some(fx) = effect.filter(|e| e.has_visual_style()) else {
+            return style;
+        };
+        style.base_size = match fx.size.as_str() {
+            "giant" => 26.0,
+            "large" => 18.0,
+            "small" => 12.0,
+            _ => 14.0,
+        };
+        style.font_family = match fx.font.as_str() {
+            "young" | "pangolin" | "florence" => font_family_textfx_script(),
+            "pixel" | "terminal" | "mono" => font_family_textfx_mono(),
+            "fountain" | "vintage" | "retro" | "serif" => font_family_textfx_serif(),
+            "school" => font_family_semibold(),
+            _ => egui::FontFamily::Proportional,
+        };
+        if !fx.color.is_empty() {
+            if let Some(c) = parse_hex_color(&fx.color) {
+                style.color = if !is_dark && fx.color.eq_ignore_ascii_case("f7b503") {
+                    Color32::from_rgb(184, 130, 0)
+                } else {
+                    c
+                };
+            }
+        }
+        style.italic = fx.italic;
+        style.bold = fx.bold;
+        style.underline = fx.underline;
+        style.strike = fx.strike;
+        style
+    }
+
+    pub(super) fn font_id(&self, size: f32) -> FontId {
+        let fam = if self.bold && self.font_family == egui::FontFamily::Proportional {
+            font_family_semibold()
+        } else {
+            self.font_family.clone()
+        };
+        FontId::new(size, fam)
+    }
 }
 
 fn append_md_run_to_job(
     job: &mut egui::text::LayoutJob,
     run: &InlineMdRun,
-    base_size: f32,
-    base_color: Color32,
+    style: &BubbleTextStyle,
+    size_override: f32,
     pal: &ThemePalette,
     semibold: bool,
 ) {
-    // Img+Text caption runs render in Be Vietnam Pro SemiBold when requested.
+    let base_size = size_override;
+    let base_color = style.color;
+    // Img+Text caption runs render in Be Vietnam Pro SemiBold when requested;
+    // otherwise defer to the bubble style (effect font / bold mapping).
     let font_id = |size: f32| {
         if semibold {
             FontId::new(size, crate::gui::theme::font_family_semibold())
         } else {
-            FontId::proportional(size)
+            style.font_id(size)
         }
+    };
+    let base_underline = if style.underline {
+        Stroke::new(1.0_f32, base_color)
+    } else {
+        Stroke::NONE
+    };
+    let base_strike = if style.strike {
+        Stroke::new(1.0_f32, base_color)
+    } else {
+        Stroke::NONE
     };
     let dark_fg_surface = theme::relative_luminance(base_color) < 0.35;
     let link_fg = if dark_fg_surface {
@@ -1773,6 +1855,9 @@ fn append_md_run_to_job(
             egui::TextFormat {
                 font_id: font_id(base_size),
                 color: base_color,
+                italics: style.italic,
+                underline: base_underline,
+                strikethrough: base_strike,
                 ..Default::default()
             },
         ),
@@ -1780,8 +1865,24 @@ fn append_md_run_to_job(
             s,
             0.0,
             egui::TextFormat {
-                font_id: font_id(base_size + 0.4),
-                color: base_color,
+                font_id: FontId::new(
+                    base_size + 0.4,
+                    if semibold {
+                        crate::gui::theme::font_family_semibold()
+                    } else if style.font_family == egui::FontFamily::Proportional {
+                        font_family_semibold()
+                    } else {
+                        style.font_family.clone()
+                    },
+                ),
+                color: if style.color != pal.text_primary && style.color != Color32::WHITE {
+                    base_color
+                } else if pal.is_dark {
+                    Color32::WHITE
+                } else {
+                    pal.text_primary
+                },
+                italics: style.italic,
                 ..Default::default()
             },
         ),
@@ -1791,6 +1892,7 @@ fn append_md_run_to_job(
             egui::TextFormat {
                 font_id: font_id(base_size),
                 color: base_color,
+                italics: style.italic,
                 underline: Stroke::new(1.0_f32, base_color),
                 ..Default::default()
             },
@@ -1801,6 +1903,7 @@ fn append_md_run_to_job(
             egui::TextFormat {
                 font_id: font_id(base_size),
                 color: base_color.linear_multiply(0.75),
+                italics: style.italic,
                 strikethrough: Stroke::new(1.0_f32, base_color),
                 ..Default::default()
             },
@@ -1830,7 +1933,7 @@ fn append_md_run_to_job(
             0.0,
             egui::TextFormat {
                 font_id: font_id(base_size),
-                color: link_fg,
+                color: pal.link_text,
                 ..Default::default()
             },
         ),
@@ -1839,8 +1942,8 @@ fn append_md_run_to_job(
             0.0,
             egui::TextFormat {
                 font_id: font_id(base_size),
-                color: link_fg,
-                underline: Stroke::new(1.0_f32, link_fg),
+                color: pal.link_text,
+                underline: Stroke::new(1.0_f32, pal.link_text),
                 ..Default::default()
             },
         ),
@@ -1854,22 +1957,22 @@ fn is_all_mention(mention_with_at: &str) -> bool {
     )
 }
 
-fn render_markdown_inline_rich_opts(
+fn render_markdown_inline_rich_styled(
     ui: &mut egui::Ui,
     text: &str,
-    base_size: f32,
-    base_color: Color32,
+    style: &BubbleTextStyle,
+    size_override: f32,
     pal: &ThemePalette,
     zalo_bold: bool,
 ) -> Option<String> {
-    render_markdown_inline_rich_opts_impl(ui, text, base_size, base_color, pal, zalo_bold, false)
+    render_markdown_inline_rich_opts_impl(ui, text, style, size_override, pal, zalo_bold, false)
 }
 
 fn render_markdown_inline_rich_opts_impl(
     ui: &mut egui::Ui,
     text: &str,
-    base_size: f32,
-    base_color: Color32,
+    style: &BubbleTextStyle,
+    size_override: f32,
     pal: &ThemePalette,
     zalo_bold: bool,
     semibold: bool,
@@ -1894,7 +1997,7 @@ fn render_markdown_inline_rich_opts_impl(
     if links.len() <= 1 && !has_clickable_mention {
         let mut job = egui::text::LayoutJob::default();
         for run in &runs {
-            append_md_run_to_job(&mut job, run, base_size, base_color, pal, semibold);
+            append_md_run_to_job(&mut job, run, style, size_override, pal, semibold);
         }
         if let Some(&url) = links.first() {
             let resp = ui.add(egui::Label::new(job).wrap().sense(Sense::click()));
@@ -1928,8 +2031,8 @@ fn render_markdown_inline_rich_opts_impl(
                             label: label.clone(),
                             url: url.clone(),
                         },
-                        base_size,
-                        base_color,
+                        style,
+                        size_override,
                         pal,
                         semibold,
                     );
@@ -1951,8 +2054,8 @@ fn render_markdown_inline_rich_opts_impl(
                     append_md_run_to_job(
                         &mut m_job,
                         &InlineMdRun::Mention(s.clone()),
-                        base_size,
-                        base_color,
+                        style,
+                        size_override,
                         pal,
                         semibold,
                     );
@@ -1960,7 +2063,7 @@ fn render_markdown_inline_rich_opts_impl(
                     if resp.hovered() {
                         ui.painter().rect_filled(
                             resp.rect.expand2(Vec2::new(2.0, 1.0)),
-                            Rounding::same(4.0),
+                            CornerRadius::same(4),
                             pal.primary.linear_multiply(0.10),
                         );
                     }
@@ -1973,7 +2076,7 @@ fn render_markdown_inline_rich_opts_impl(
                     }
                 }
                 _ => {
-                    append_md_run_to_job(&mut chunk, run, base_size, base_color, pal, semibold);
+                    append_md_run_to_job(&mut chunk, run, style, size_override, pal, semibold);
                 }
             }
         }
@@ -1982,6 +2085,26 @@ fn render_markdown_inline_rich_opts_impl(
         }
     });
     clicked_mention
+}
+
+fn render_markdown_inline_rich_opts(
+    ui: &mut egui::Ui,
+    text: &str,
+    base_size: f32,
+    base_color: Color32,
+    pal: &ThemePalette,
+    zalo_bold: bool,
+) -> Option<String> {
+    let style = BubbleTextStyle {
+        base_size,
+        color: base_color,
+        font_family: egui::FontFamily::Proportional,
+        italic: false,
+        bold: false,
+        underline: false,
+        strike: false,
+    };
+    render_markdown_inline_rich_styled(ui, text, &style, base_size, pal, zalo_bold)
 }
 
 pub(super) fn render_chat_markdown_block(
@@ -2003,7 +2126,16 @@ pub(super) fn render_chat_markdown_block_opts(
     enabled: bool,
     zalo_bold: bool,
 ) -> Option<String> {
-    render_chat_markdown_block_opts_impl(ui, raw, text_col, pal, enabled, zalo_bold, false)
+    let style = BubbleTextStyle {
+        base_size: 14.0,
+        color: text_col,
+        font_family: egui::FontFamily::Proportional,
+        italic: false,
+        bold: false,
+        underline: false,
+        strike: false,
+    };
+    render_chat_markdown_block_styled(ui, raw, &style, pal, enabled, zalo_bold)
 }
 
 /// Img+Text caption variant: every run is 15px Be Vietnam Pro SemiBold (sample weight 600).
@@ -2015,13 +2147,33 @@ pub(super) fn render_chat_markdown_block_semibold(
     enabled: bool,
     zalo_bold: bool,
 ) -> Option<String> {
-    render_chat_markdown_block_opts_impl(ui, raw, text_col, pal, enabled, zalo_bold, true)
+    let style = BubbleTextStyle {
+        base_size: 15.0,
+        color: text_col,
+        font_family: egui::FontFamily::Proportional,
+        italic: false,
+        bold: false,
+        underline: false,
+        strike: false,
+    };
+    render_chat_markdown_block_opts_impl(ui, raw, &style, pal, enabled, zalo_bold, true)
+}
+
+pub(super) fn render_chat_markdown_block_styled(
+    ui: &mut egui::Ui,
+    raw: &str,
+    style: &BubbleTextStyle,
+    pal: &ThemePalette,
+    enabled: bool,
+    zalo_bold: bool,
+) -> Option<String> {
+    render_chat_markdown_block_opts_impl(ui, raw, style, pal, enabled, zalo_bold, false)
 }
 
 fn render_chat_markdown_block_opts_impl(
     ui: &mut egui::Ui,
     raw: &str,
-    text_col: Color32,
+    style: &BubbleTextStyle,
     pal: &ThemePalette,
     enabled: bool,
     zalo_bold: bool,
@@ -2029,17 +2181,23 @@ fn render_chat_markdown_block_opts_impl(
 ) -> Option<String> {
     let semibold = semibold && semibold_family_available(ui);
     if !enabled {
-        let label = if semibold {
-            RichText::new(raw)
-                .font(FontId::new(
-                    15.0,
-                    crate::gui::theme::font_family_semibold(),
-                ))
-                .color(text_col)
+        let mut job = egui::text::LayoutJob::default();
+        let fid = if semibold {
+            FontId::new(style.base_size, crate::gui::theme::font_family_semibold())
         } else {
-            RichText::new(raw).size(15.0).color(text_col)
+            style.font_id(style.base_size)
         };
-        ui.add(egui::Label::new(label).wrap());
+        job.append(
+            raw,
+            0.0,
+            egui::TextFormat {
+                font_id: fid,
+                color: style.color,
+                italics: style.italic,
+                ..Default::default()
+            },
+        );
+        ui.add(egui::Label::new(job).wrap());
         return None;
     }
     let mut clicked_mention: Option<String> = None;
@@ -2047,7 +2205,7 @@ fn render_chat_markdown_block_opts_impl(
         match block {
             MdBlock::Code { lang, body } => render_code_block(ui, &lang, &body, pal),
             MdBlock::Table { headers, rows } => {
-                if let Some(m) = render_md_table(ui, &headers, &rows, text_col, pal, zalo_bold) {
+                if let Some(m) = render_md_table(ui, &headers, &rows, style.color, pal, zalo_bold) {
                     clicked_mention = Some(m);
                 }
             }
@@ -2055,35 +2213,104 @@ fn render_chat_markdown_block_opts_impl(
                 for line in &lines {
                     let trimmed = line.trim_end();
                     if trimmed.is_empty() {
-                        ui.label(RichText::new(" ").size(14.0));
+                        ui.label(RichText::new(" ").size(style.base_size));
                         continue;
                     }
                     let t_start = trimmed.trim_start();
                     let line_hit = if let Some(h3) = t_start.strip_prefix("### ") {
-                        render_markdown_inline_rich_opts_impl(ui, h3, 16.0, text_col, pal, zalo_bold, semibold)
+                        render_markdown_inline_rich_opts_impl(
+                            ui,
+                            h3,
+                            style,
+                            (style.base_size + 1.0).max(15.0),
+                            pal,
+                            zalo_bold,
+                            semibold,
+                        )
                     } else if let Some(h2) = t_start.strip_prefix("## ") {
-                        render_markdown_inline_rich_opts_impl(ui, h2, 17.0, text_col, pal, zalo_bold, semibold)
+                        render_markdown_inline_rich_opts_impl(
+                            ui,
+                            h2,
+                            style,
+                            (style.base_size + 2.0).max(16.0),
+                            pal,
+                            zalo_bold,
+                            semibold,
+                        )
                     } else if let Some(h1) = t_start.strip_prefix("# ") {
-                        render_markdown_inline_rich_opts_impl(ui, h1, 18.0, text_col, pal, zalo_bold, semibold)
+                        render_markdown_inline_rich_opts_impl(
+                            ui,
+                            h1,
+                            style,
+                            (style.base_size + 3.0).max(17.0),
+                            pal,
+                            zalo_bold,
+                            semibold,
+                        )
                     } else if let Some(quote) = t_start.strip_prefix("> ") {
                         ui.horizontal(|ui| {
-                            let (bar_r, _) = ui.allocate_exact_size(Vec2::new(3.0, 16.0), Sense::hover());
-                            ui.painter().rect_filled(bar_r, Rounding::same(1.5), pal.primary_hover);
-                            render_markdown_inline_rich_opts_impl(ui, quote, 14.5, text_col.linear_multiply(0.88), pal, zalo_bold, semibold)
+                            let (bar_r, _) =
+                                ui.allocate_exact_size(Vec2::new(3.0, 16.0), Sense::hover());
+                            ui.painter().rect_filled(
+                                bar_r,
+                                CornerRadius::same(2),
+                                pal.primary_hover,
+                            );
+                            let mut q_style = style.clone();
+                            q_style.color = style.color.linear_multiply(0.88);
+                            render_markdown_inline_rich_opts_impl(
+                                ui,
+                                quote,
+                                &q_style,
+                                (style.base_size - 0.2).max(11.0),
+                                pal,
+                                zalo_bold,
+                                semibold,
+                            )
                         })
                         .inner
                     } else if let Some((num, indent, body)) = parse_ordered_item(trimmed) {
                         ui.horizontal(|ui| {
                             ui.add_space(indent as f32 * 4.0);
-                            ui.label(RichText::new(format!("{num}.")).size(15.0).color(text_col));
-                            render_markdown_inline_rich_opts_impl(ui, &body, 15.0, text_col, pal, zalo_bold, semibold)
+                            ui.label(
+                                RichText::new(format!("{num}."))
+                                    .size(style.base_size)
+                                    .color(style.color),
+                            );
+                            render_markdown_inline_rich_opts_impl(
+                                ui,
+                                &body,
+                                style,
+                                style.base_size,
+                                pal,
+                                zalo_bold,
+                                semibold,
+                            )
                         })
                         .inner
-                    } else if let Some(bullet) = t_start.strip_prefix("- ").or_else(|| t_start.strip_prefix("* ")) {
+                    } else if let Some(bullet) =
+                        t_start.strip_prefix("- ").or_else(|| t_start.strip_prefix("* "))
+                    {
                         let bullet_line = format!("• {bullet}");
-                        render_markdown_inline_rich_opts_impl(ui, &bullet_line, 15.0, text_col, pal, zalo_bold, semibold)
+                        render_markdown_inline_rich_opts_impl(
+                            ui,
+                            &bullet_line,
+                            style,
+                            style.base_size,
+                            pal,
+                            zalo_bold,
+                            semibold,
+                        )
                     } else {
-                        render_markdown_inline_rich_opts_impl(ui, trimmed, 15.0, text_col, pal, zalo_bold, semibold)
+                        render_markdown_inline_rich_opts_impl(
+                            ui,
+                            trimmed,
+                            style,
+                            style.base_size,
+                            pal,
+                            zalo_bold,
+                            semibold,
+                        )
                     };
                     if line_hit.is_some() && clicked_mention.is_none() {
                         clicked_mention = line_hit;
@@ -2097,11 +2324,11 @@ fn render_chat_markdown_block_opts_impl(
 
 fn render_code_block(ui: &mut egui::Ui, lang: &str, body: &str, pal: &ThemePalette) {
     let title = if lang.is_empty() { "code".to_string() } else { lang.to_string() };
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(pal.bg_input)
         .stroke(Stroke::new(1.0_f32, pal.border))
-        .rounding(Rounding::same(6.0))
-        .inner_margin(Margin::symmetric(10.0, 7.0))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(10, 7))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(title).size(11.5).color(pal.text_muted).monospace());
@@ -2123,11 +2350,11 @@ fn render_code_block(ui: &mut egui::Ui, lang: &str, body: &str, pal: &ThemePalet
 fn render_md_table(ui: &mut egui::Ui, headers: &[String], rows: &[Vec<String>], text_col: Color32, pal: &ThemePalette, zalo_bold: bool) -> Option<String> {
     let table_id = ui.next_auto_id().with(("md_table", headers.len(), rows.len()));
     let mut clicked_mention: Option<String> = None;
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(pal.bg_input)
         .stroke(Stroke::new(1.0_f32, pal.border))
-        .rounding(Rounding::same(6.0))
-        .inner_margin(Margin::symmetric(8.0, 6.0))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(8, 6))
         .show(ui, |ui| {
             egui::ScrollArea::horizontal()
                 .id_salt(table_id.with("scroll"))
@@ -2256,7 +2483,7 @@ pub(super) fn paint_map_fallback_grid(painter: &egui::Painter, rect: Rect, is_da
             Color32::from_rgba_unmultiplied(187, 247, 208, 150),
         )
     };
-    painter.rect_filled(rect, Rounding::same(8.0), bg);
+    painter.rect_filled(rect, CornerRadius::same(8), bg);
 
     let park_rect = Rect::from_min_size(
         Pos2::new(
@@ -2265,7 +2492,7 @@ pub(super) fn paint_map_fallback_grid(painter: &egui::Painter, rect: Rect, is_da
         ),
         Vec2::new(rect.width() * 0.24, rect.height() * 0.30),
     );
-    painter.rect_filled(park_rect, Rounding::same(4.0), park);
+    painter.rect_filled(park_rect, CornerRadius::same(4), park);
 
     let step = 28.0_f32;
     let mut x = rect.left() + step;
@@ -2356,7 +2583,7 @@ fn render_location_card(
 
     let (map_rect, map_resp) = ui.allocate_exact_size(Vec2::new(map_w, map_h), Sense::click());
     let painter = ui.painter().with_clip_rect(map_rect);
-    let rounding = Rounding::same(8.0);
+    let rounding = CornerRadius::same(8);
 
     let failed_err = map_cache.failed.get(&key).cloned();
     if let Some(tex) = map_cache.textures.get(&key) {
@@ -2375,7 +2602,7 @@ fn render_location_card(
         }
         paint_map_pin(&painter, map_rect.center());
 
-        let attr_galley = ui.fonts(|f| {
+        let attr_galley = ui.fonts_mut(|f| {
             f.layout_no_wrap(
                 "© OpenStreetMap".to_string(),
                 FontId::proportional(9.5),
@@ -2392,7 +2619,7 @@ fn render_location_card(
         );
         painter.rect_filled(
             pill_rect,
-            Rounding::same(4.0),
+            CornerRadius::same(4),
             Color32::from_rgba_unmultiplied(255, 255, 255, 205),
         );
         painter.galley(
@@ -2408,7 +2635,7 @@ fn render_location_card(
         } else {
             "Đang tải bản đồ…"
         };
-        let badge_galley = ui.fonts(|f| {
+        let badge_galley = ui.fonts_mut(|f| {
             f.layout_no_wrap(
                 status_text.to_string(),
                 FontId::proportional(11.0),
@@ -2422,7 +2649,7 @@ fn render_location_card(
         );
         painter.rect_filled(
             badge_rect,
-            Rounding::same(10.0),
+            CornerRadius::same(10),
             Color32::from_rgba_unmultiplied(15, 23, 42, 185),
         );
         painter.galley(
@@ -2432,7 +2659,7 @@ fn render_location_card(
         );
     }
 
-    painter.rect_stroke(map_rect, rounding, Stroke::new(1.0_f32, pal.border));
+    painter.rect_stroke(map_rect, rounding, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Middle);
 
     if map_resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -2671,10 +2898,10 @@ pub(super) fn render_message_body(
         } else {
             Color32::from_rgb(180, 83, 9)
         };
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(badge_bg)
-            .rounding(Rounding::same(6.0))
-            .inner_margin(Margin::symmetric(8.0, 3.0))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(8, 3))
             .show(ui, |ui| {
                 ui.label(
                     RichText::new(format!("{} Đã thu hồi (giữ lại)", lucide::SHIELD_CHECK))
@@ -2719,14 +2946,14 @@ pub(super) fn render_message_body(
         // Image+Text: image sits full-bleed at the top of the rounded bubble (top corners
         // rounded, bottom flush with the caption area). Image-only: all corners rounded.
         let image_rounding = if full_bleed {
-            Rounding {
-                nw: 10.0,
-                ne: 10.0,
-                sw: 0.0,
-                se: 0.0,
+            CornerRadius {
+                nw: 10,
+                ne: 10,
+                sw: 0,
+                se: 0,
             }
         } else {
-            Rounding::same(10.0)
+            CornerRadius::same(10)
         };
         if let Some(thumb_url) = photo_effective_url(msg, failed_stickers) {
             let key = crate::gui::thumb_cache_key(thumb_url);
@@ -2763,11 +2990,11 @@ pub(super) fn render_message_body(
                 if (tw <= 2 || th <= 2) && !thumb_url.starts_with("backup-media:") {
                     // Expired or empty tombstone image on Zalo CDN (e.g. 1x1 jpeg)
                     let ph_w = max_text_width.min(260.0).max(110.0);
-                    let ph_frame = egui::Frame::none()
+                    let ph_frame = egui::Frame::NONE
                         .fill(text_col.linear_multiply(0.05))
                         .stroke(Stroke::new(1.0_f32, pal.border))
-                        .rounding(Rounding::same(10.0))
-                        .inner_margin(Margin::symmetric(16.0, 14.0))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(Margin::symmetric(16, 14))
                         .show(ui, |ui| {
                             ui.set_min_width(ph_w);
                             ui.vertical_centered(|ui| {
@@ -2812,14 +3039,14 @@ pub(super) fn render_message_body(
                     // Portrait media narrower than a caption-widened bubble is centered
                     // with all-corner rounding; full-width media stays flush full-bleed.
                     let img_rounding = if full_bleed && disp.x < ui.available_width() - 1.0 {
-                        Rounding::same(10.0)
+                        CornerRadius::same(10)
                     } else {
                         image_rounding
                     };
                     let img = egui::Image::new(tex)
                         .fit_to_exact_size(disp)
                         .maintain_aspect_ratio(false)
-                        .rounding(img_rounding)
+                        .corner_radius(CornerRadius::same(12))
                         .sense(Sense::click());
                     let resp = if full_bleed {
                         ui.vertical_centered(|ui| ui.add(img)).inner
@@ -2828,23 +3055,31 @@ pub(super) fn render_message_body(
                     }
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text("Bấm để xem ảnh phóng to trong ứng dụng");
-                    if resp.hovered() {
-                        ui.painter().rect_stroke(
-                            resp.rect,
-                            img_rounding,
-                            Stroke::new(1.5_f32, pal.primary),
-                        );
-                    }
+                    ui.painter().rect_stroke(
+                        resp.rect,
+                        CornerRadius::same(12),
+                        Stroke::new(
+                            if resp.hovered() { 1.6_f32 } else { 1.0_f32 },
+                            if resp.hovered() {
+                                pal.primary
+                            } else {
+                                pal.border
+                            },
+                        ),
+                        egui::StrokeKind::Middle,
+                    );
+                    // Pointer-in-rect rather than `hovered()`: the save button on top steals
+                    // hover, and the dimmed overlay should not flicker off under it.
                     if ui.rect_contains_pointer(resp.rect) {
                         ui.painter().rect_filled(
                             resp.rect,
-                            img_rounding,
+                            CornerRadius::same(12),
                             Color32::from_rgba_unmultiplied(6, 10, 20, 88),
                         );
                         let pill_r = Rect::from_center_size(resp.rect.center(), Vec2::new(108.0, 26.0));
                         ui.painter().rect_filled(
                             pill_r,
-                            Rounding::same(13.0),
+                            CornerRadius::same(13),
                             Color32::from_rgba_unmultiplied(15, 23, 42, 225),
                         );
                         ui.painter().text(
@@ -2866,7 +3101,7 @@ pub(super) fn render_message_body(
                             msg.time.clone()
                         };
                         let ts_size = ui
-                            .fonts(|f| {
+                            .fonts_mut(|f| {
                                 f.layout_no_wrap(
                                     ts_text.clone(),
                                     FontId::proportional(10.5),
@@ -2884,7 +3119,7 @@ pub(super) fn render_message_body(
                         );
                         ui.painter().rect_filled(
                             pill_rect,
-                            Rounding::same(8.0),
+                            CornerRadius::same(8),
                             Color32::from_rgba_unmultiplied(15, 23, 42, 180),
                         );
                         ui.painter().text(
@@ -2931,13 +3166,14 @@ pub(super) fn render_message_body(
                 } else {
                     Color32::from_rgba_unmultiplied(40, 45, 51, 186)
                 };
-                let stroke_col = if is_hover {
-                    pal.primary
-                } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 24)
-                };
-                ui.painter().rect_filled(rect, image_rounding, bg_col);
-                ui.painter().rect_stroke(rect, image_rounding, Stroke::new(1.0_f32, stroke_col));
+                let stroke_col = if is_hover { pal.primary } else { pal.border };
+                ui.painter().rect_filled(rect, CornerRadius::same(12), bg_col);
+                ui.painter().rect_stroke(
+                    rect,
+                    CornerRadius::same(12),
+                    Stroke::new(1.0_f32, stroke_col),
+                    egui::StrokeKind::Middle,
+                );
                 let ph_fg = Color32::from_rgb(235, 240, 246);
                 let icon_center = rect.center() - Vec2::new(0.0, if exhausted { 20.0 } else { 14.0 });
                 draw_icon_image(ui.painter(), icon_center, 26.0, ph_fg.linear_multiply(0.65));
@@ -3000,7 +3236,7 @@ pub(super) fn render_message_body(
         if let Some(cap) = caption {
             // Img+Text sample: caption flush under the image inside the same frame,
             // 5px side padding, 15px semibold, 6px bottom padding (bubble bottom - text bottom).
-            egui::Frame::none().inner_margin(Margin::symmetric(5.0, 0.0)).show(ui, |ui| {
+            egui::Frame::NONE.inner_margin(Margin::symmetric(5, 0)).show(ui, |ui| {
                 let cap = crate::chat::text_emoticons_to_emoji(cap);
                 if let Some(name) =
                     render_chat_markdown_block_semibold(ui, &cap, text_col, pal, md.enabled, md.zalo_bold)
@@ -3091,11 +3327,11 @@ pub(super) fn render_message_body(
     if msg.kind == crate::message_model::MessageKind::Location
         || card_text.starts_with("[Vị trí]")
     {
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(pal.bg_elevated)
             .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(Margin::symmetric(10.0, 7.0))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(10, 7))
             .show(ui, |ui| {
                 ui.set_max_width(max_text_width);
                 ui.label(
@@ -3114,11 +3350,11 @@ pub(super) fn render_message_body(
     if msg.kind == crate::message_model::MessageKind::Contact
         || card_text.starts_with("[Danh thiếp]")
     {
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(pal.bg_elevated)
             .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(Margin::symmetric(10.0, 7.0))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(10, 7))
             .show(ui, |ui| {
                 ui.set_max_width(max_text_width);
                 ui.label(
@@ -3150,11 +3386,11 @@ pub(super) fn render_message_body(
             .split_once(']')
             .map(|(_, r)| r.trim())
             .unwrap_or(card_text);
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(pal.bg_elevated)
             .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(Margin::symmetric(10.0, 7.0))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(10, 7))
             .show(ui, |ui| {
                 ui.set_max_width(max_text_width);
                 ui.label(RichText::new(title_tag).size(13.0).color(text_col).strong());
@@ -3194,8 +3430,86 @@ pub(super) fn render_message_body(
             crate::chat::text_emoticons_to_emoji(&sanitize_message_markers(display_text))
                 .into_owned()
         };
+        let bubble_style =
+            BubbleTextStyle::from_effect(msg.text_effect.as_ref(), text_col, pal.is_dark);
+        if let Some(spans) = msg
+            .text_effect
+            .as_ref()
+            .map(|fx| fx.spans.as_slice())
+            .filter(|s| !s.is_empty())
+        {
+            let mut job = egui::text::LayoutJob::default();
+            let mut byte_idx: Vec<usize> = shown.char_indices().map(|(b, _)| b).collect();
+            byte_idx.push(shown.len());
+            let total_c = byte_idx.len().saturating_sub(1);
+            let mut pos = 0usize;
+            let default_fmt = egui::TextFormat {
+                font_id: FontId::proportional(14.0),
+                color: text_col,
+                ..Default::default()
+            };
+            for sp in spans {
+                let cs = sp.start.min(total_c);
+                let ce = sp.end.min(total_c);
+                if cs >= ce {
+                    continue;
+                }
+                if cs > pos {
+                    job.append(&shown[byte_idx[pos]..byte_idx[cs]], 0.0, default_fmt.clone());
+                }
+                let col = if !sp.color.is_empty() {
+                    parse_hex_color(&sp.color).unwrap_or(text_col)
+                } else {
+                    text_col
+                };
+                let sz = match sp.size.as_str() {
+                    "giant" => 24.0_f32,
+                    "large" => 18.0_f32,
+                    "small" => 12.0_f32,
+                    _ => 14.0_f32,
+                };
+                let fam = if sp.bold {
+                    font_family_semibold()
+                } else {
+                    egui::FontFamily::Proportional
+                };
+                job.append(
+                    &shown[byte_idx[cs]..byte_idx[ce]],
+                    0.0,
+                    egui::TextFormat {
+                        font_id: FontId::new(sz, fam),
+                        color: col,
+                        italics: sp.italic,
+                        underline: if sp.underline {
+                            Stroke::new(1.0_f32, col)
+                        } else {
+                            Stroke::NONE
+                        },
+                        strikethrough: if sp.strike {
+                            Stroke::new(1.0_f32, col)
+                        } else {
+                            Stroke::NONE
+                        },
+                        ..Default::default()
+                    },
+                );
+                pos = ce;
+            }
+            if pos < total_c {
+                job.append(&shown[byte_idx[pos]..], 0.0, default_fmt);
+            }
+            ui.add(egui::Label::new(job).wrap());
+            return None;
+        }
         let clicked = with_mention_names(msg, display_text, || {
-            render_chat_markdown_block_opts(ui, &shown, text_col, pal, md.enabled, md.zalo_bold)
+            render_chat_markdown_block_styled(
+                ui,
+                &shown,
+                &bubble_style,
+                pal,
+                md.enabled,
+                md.zalo_bold,
+            )
         });
         return clicked.map(|name| BubbleAction::OpenMentionProfile { name });
     };
@@ -3246,11 +3560,11 @@ pub(super) fn render_message_body(
                 thumb_url.to_string(),
             );
         }
-        let top_rounding = Rounding {
-            nw: 10.0,
-            ne: 10.0,
-            sw: 0.0,
-            se: 0.0,
+        let top_rounding = CornerRadius {
+            nw: 10,
+            ne: 10,
+            sw: 0,
+            se: 0,
         };
         let mut rendered_thumb = false;
         if let Some(tex) = sticker_textures.get(&key) {
@@ -3264,14 +3578,14 @@ pub(super) fn render_message_body(
                     ui.available_width().max(160.0),
                 );
                 let img_rounding = if disp.x < ui.available_width() - 1.0 {
-                    Rounding::same(10.0)
+                    CornerRadius::same(10)
                 } else {
                     top_rounding
                 };
                 let img = egui::Image::new(tex)
                     .fit_to_exact_size(disp)
                     .maintain_aspect_ratio(false)
-                    .rounding(img_rounding)
+                    .corner_radius(img_rounding)
                     .sense(Sense::click());
                 let resp = ui
                     .vertical_centered(|ui| ui.add(img))
@@ -3328,8 +3642,8 @@ pub(super) fn render_message_body(
             "Liên kết".to_string()
         };
 
-        egui::Frame::none()
-            .inner_margin(Margin::symmetric(5.0, 0.0))
+        egui::Frame::NONE
+            .inner_margin(Margin::symmetric(5, 0))
             .show(ui, |ui| {
                 let link_resp = ui
                     .add(
@@ -3402,7 +3716,7 @@ pub(super) fn render_message_body(
                 .uv(cover_uv_for(tw as f32, th as f32, box_size.x / box_size.y))
                 .fit_to_exact_size(box_size)
                 .maintain_aspect_ratio(false)
-                .rounding(Rounding::same(6.0))
+                .corner_radius(CornerRadius::same(6))
                 .sense(Sense::click());
             let resp = ui
                 .add(img)
@@ -3415,7 +3729,7 @@ pub(super) fn render_message_body(
         } else if is_remote && !failed_stickers.contains_key(&key) {
             let (rect, _) = ui.allocate_exact_size(box_size, Sense::hover());
             ui.painter()
-                .rect_filled(rect, Rounding::same(6.0), text_col.linear_multiply(0.06));
+                .rect_filled(rect, CornerRadius::same(6), text_col.linear_multiply(0.06));
             ui.add_space(5.0);
         }
     }
@@ -3515,7 +3829,7 @@ pub(super) fn render_message_body(
         style_context_menu(ui, pal, 164.0);
         if context_menu_item(ui, Some(lucide::COPY), "Sao chép liên kết", pal, false).clicked() {
             ui.ctx().copy_text(url.clone());
-            ui.close_menu();
+            ui.close();
         }
     });
 
@@ -3722,7 +4036,7 @@ fn attach_url_copy_menu(resp: &egui::Response, url: &str) {
         if context_menu_item(ui, Some(lucide::COPY), "Sao chép liên kết", &menu_pal, false).clicked()
         {
             ui.ctx().copy_text(owned.clone());
-            ui.close_menu();
+            ui.close();
         }
     });
 }
@@ -3754,7 +4068,7 @@ fn render_oa_divider(ui: &mut egui::Ui, width: f32, pal: &ThemePalette) {
     }
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
     ui.painter()
-        .rect_filled(rect, Rounding::ZERO, pal.border);
+        .rect_filled(rect, CornerRadius::ZERO, pal.border);
 }
 
 /// Render an incoming OA rich-card chat bubble inside an active `egui::Ui` row
@@ -3786,9 +4100,9 @@ pub fn render_oa_card_for_test(
     let failed = HashMap::new();
     let row = ui.horizontal_top(|ui| {
         let (_av_rect, _) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), Sense::hover());
-        let fr = egui::Frame::none()
+        let fr = egui::Frame::NONE
             .fill(pal.bubble_in_bg)
-            .inner_margin(Margin::symmetric(12.0, 10.0))
+            .inner_margin(Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.set_min_width(content_width);
                 ui.set_max_width(content_width);
@@ -3872,11 +4186,12 @@ fn render_oa_rich_card(
     {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(card_width, 36.0), Sense::hover());
         ui.painter()
-            .rect_filled(rect, Rounding::same(8.0), pal.bg_input_track);
+            .rect_filled(rect, CornerRadius::same(8), pal.bg_input_track);
         ui.painter().rect_stroke(
             rect,
-            Rounding::same(8.0),
+            CornerRadius::same(8),
             Stroke::new(1.0_f32, pal.border),
+            egui::StrokeKind::Middle,
         );
         let clip = ui.painter().with_clip_rect(rect.shrink2(Vec2::new(8.0, 2.0)));
         clip.text(
@@ -3918,12 +4233,12 @@ fn render_oa_rich_card(
                         .fit_to_exact_size(Vec2::new(bw, bh))
                         .maintain_aspect_ratio(false)
                         .uv(cover_uv_for(tw as f32, th as f32, bw / bh.max(1.0)))
-                        .rounding(Rounding::same(8.0))
+                        .corner_radius(CornerRadius::same(8))
                         .sense(Sense::click());
                     let resp = ui.add(img);
                     ui.painter().rect_stroke(
                         resp.rect,
-                        Rounding::same(8.0),
+                        CornerRadius::same(8),
                         Stroke::new(
                             1.0_f32,
                             if resp.hovered() {
@@ -3932,6 +4247,7 @@ fn render_oa_rich_card(
                                 pal.border
                             },
                         ),
+                        egui::StrokeKind::Middle,
                     );
                     let popup_title = clean_title_raw
                         .as_deref()
@@ -3974,7 +4290,7 @@ fn render_oa_rich_card(
                         .clicked()
                         {
                             open_popup = true;
-                            ui.close_menu();
+                            ui.close();
                         }
                         if context_menu_item(
                             ui,
@@ -3986,7 +4302,7 @@ fn render_oa_rich_card(
                         .clicked()
                         {
                             copy_banner = true;
-                            ui.close_menu();
+                            ui.close();
                         }
                         if context_menu_item(
                             ui,
@@ -3998,7 +4314,7 @@ fn render_oa_rich_card(
                         .clicked()
                         {
                             print_banner = true;
-                            ui.close_menu();
+                            ui.close();
                         }
                         if let Some(u) = primary_url {
                             if context_menu_item(
@@ -4011,7 +4327,7 @@ fn render_oa_rich_card(
                             .clicked()
                             {
                                 ui.ctx().copy_text(u.to_string());
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                     });
@@ -4049,10 +4365,10 @@ fn render_oa_rich_card(
                     },
                 );
                 ui.painter()
-                    .rect_filled(rect, Rounding::same(8.0), pal.bg_input_track);
+                    .rect_filled(rect, CornerRadius::same(8), pal.bg_input_track);
                 ui.painter().rect_stroke(
                     rect,
-                    Rounding::same(8.0),
+                    CornerRadius::same(8),
                     Stroke::new(
                         1.0_f32,
                         if resp.hovered() && primary_url.is_some() {
@@ -4061,6 +4377,7 @@ fn render_oa_rich_card(
                             pal.border
                         },
                     ),
+                    egui::StrokeKind::Middle,
                 );
                 draw_icon_image(
                     ui.painter(),
@@ -4093,10 +4410,10 @@ fn render_oa_rich_card(
                 let (rect, resp) =
                     ui.allocate_exact_size(Vec2::new(card_width, ph_h), Sense::click());
                 ui.painter()
-                    .rect_filled(rect, Rounding::same(8.0), pal.bg_input_track);
+                    .rect_filled(rect, CornerRadius::same(8), pal.bg_input_track);
                 ui.painter().rect_stroke(
                     rect,
-                    Rounding::same(8.0),
+                    CornerRadius::same(8),
                     Stroke::new(
                         1.0_f32,
                         if resp.hovered() {
@@ -4105,6 +4422,7 @@ fn render_oa_rich_card(
                             pal.border
                         },
                     ),
+                    egui::StrokeKind::Middle,
                 );
                 draw_icon_refresh(
                     ui.painter(),
@@ -4138,7 +4456,7 @@ fn render_oa_rich_card(
                     ui.allocate_exact_size(Vec2::new(card_width, 42.0_f32), Sense::click());
                 ui.painter().rect_filled(
                     rect,
-                    Rounding::same(8.0),
+                    CornerRadius::same(8),
                     if resp.hovered() {
                         pal.bg_hover
                     } else {
@@ -4147,7 +4465,7 @@ fn render_oa_rich_card(
                 );
                 ui.painter().rect_stroke(
                     rect,
-                    Rounding::same(8.0),
+                    CornerRadius::same(8),
                     Stroke::new(
                         1.0_f32,
                         if resp.hovered() {
@@ -4156,6 +4474,7 @@ fn render_oa_rich_card(
                             pal.border
                         },
                     ),
+                    egui::StrokeKind::Middle,
                 );
                 let inner = rect.shrink2(Vec2::new(10.0, 4.0));
                 let clip = ui.painter().with_clip_rect(inner);
@@ -4167,7 +4486,7 @@ fn render_oa_rich_card(
                         pal.text_muted,
                     );
                     let retry_text = format!("{} Thử tải lại", lucide::REFRESH);
-                    let retry_w = ui.fonts(|f| {
+                    let retry_w = ui.fonts_mut(|f| {
                         f.layout_no_wrap(
                             retry_text.clone(),
                             FontId::proportional(11.5),
@@ -4422,7 +4741,7 @@ fn render_oa_rich_card(
                                     .fit_to_exact_size(Vec2::splat(thumb_dim))
                                     .maintain_aspect_ratio(false)
                                     .uv(cover_uv(tw as f32, th as f32))
-                                    .rounding(Rounding::same(6.0))
+                                    .corner_radius(CornerRadius::same(6))
                                     .sense(if item_url.is_some() {
                                         Sense::click()
                                     } else {
@@ -4451,13 +4770,14 @@ fn render_oa_rich_card(
                             );
                             ui.painter().rect_filled(
                                 r,
-                                Rounding::same(6.0),
+                                CornerRadius::same(6),
                                 pal.bg_input_track,
                             );
                             ui.painter().rect_stroke(
                                 r,
-                                Rounding::same(6.0),
+                                CornerRadius::same(6),
                                 Stroke::new(1.0_f32, pal.border),
+                                egui::StrokeKind::Middle,
                             );
                             draw_icon_image(ui.painter(), r.center(), 16.0, pal.text_muted);
                             if let Some(u) = item_url {
@@ -4474,12 +4794,12 @@ fn render_oa_rich_card(
                                 ui.allocate_exact_size(Vec2::splat(thumb_dim), Sense::click());
                             ui.painter().rect_filled(
                                 r,
-                                Rounding::same(6.0),
+                                CornerRadius::same(6),
                                 pal.bg_input_track,
                             );
                             ui.painter().rect_stroke(
                                 r,
-                                Rounding::same(6.0),
+                                CornerRadius::same(6),
                                 Stroke::new(
                                     1.0_f32,
                                     if resp.hovered() {
@@ -4488,6 +4808,7 @@ fn render_oa_rich_card(
                                         pal.border
                                     },
                                 ),
+                                egui::StrokeKind::Middle,
                             );
                             draw_icon_refresh(ui.painter(), r.center(), 15.0, pal.text_muted);
                             if resp
@@ -4514,7 +4835,7 @@ fn render_oa_rich_card(
             if row_click.hovered() {
                 ui.painter().rect_filled(
                     row_resp.response.rect.expand(2.0),
-                    Rounding::same(6.0),
+                    CornerRadius::same(6),
                     pal.bg_hover,
                 );
             }
@@ -4575,7 +4896,7 @@ fn render_oa_rich_card(
             ui.allocate_exact_size(Vec2::new(card_width, 26.0_f32), Sense::click());
         if fresp.hovered() {
             ui.painter()
-                .rect_filled(frect, Rounding::same(6.0), pal.bg_hover);
+                .rect_filled(frect, CornerRadius::same(6), pal.bg_hover);
         }
         let inner = frect.shrink2(Vec2::new(4.0, 0.0));
         let fclip = ui.painter().with_clip_rect(inner);
@@ -4584,7 +4905,7 @@ fn render_oa_rich_card(
         } else {
             "Chi tiết"
         };
-        let cta_w = ui.fonts(|f| {
+        let cta_w = ui.fonts_mut(|f| {
             f.layout_no_wrap(cta_label.to_string(), FontId::proportional(12.2), pal.link_text)
                 .size()
                 .x
@@ -4658,7 +4979,7 @@ fn render_oa_action_button(
     let mut widget = egui::Button::new(RichText::new(label.as_ref()).size(12.4).color(txt_col).strong())
         .fill(fill)
         .stroke(stroke)
-        .rounding(Rounding::same(8.0));
+        .corner_radius(CornerRadius::same(8));
     if let Some(w) = full_width {
         widget = widget.min_size(Vec2::new(w.max(0.0), 30.0));
     } else {
@@ -4949,7 +5270,7 @@ fn render_image_file_card(
                                     .uv(cover_uv_for(tw as f32, th as f32, thumb_w / thumb_h))
                                     .fit_to_exact_size(size)
                                     .maintain_aspect_ratio(false)
-                                    .rounding(Rounding::same(8.0))
+                                    .corner_radius(CornerRadius::same(8))
                                     .sense(Sense::click()),
                             )
                         }
@@ -4957,7 +5278,7 @@ fn render_image_file_card(
                             let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
                             ui.painter().rect_filled(
                                 rect,
-                                Rounding::same(8.0),
+                                CornerRadius::same(8),
                                 text_col.linear_multiply(0.06),
                             );
                             draw_icon_image(
@@ -4975,8 +5296,9 @@ fn render_image_file_card(
                 .on_hover_text("Phóng to ảnh");
                 ui.painter().rect_stroke(
                     img_resp.rect,
-                    Rounding::same(8.0),
+                    CornerRadius::same(8),
                     Stroke::new(1.0_f32, pal.border),
+                    egui::StrokeKind::Middle,
                 );
                 if img_resp.clicked() {
                     action = Some(BubbleAction::OpenImagePopup {
@@ -5020,7 +5342,7 @@ fn render_image_file_card(
                 let secondary_btn_fill = pal.bg_elevated;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
-                    let open_resp = ui.add(egui::Button::new(RichText::new("Mở").size(12.0).color(pal.primary_hover).strong()).fill(pal.soft_tint(pal.primary)).stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary))).rounding(Rounding::same(8.0)).min_size(Vec2::new(54.0, 28.0))).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Xem ảnh phóng to trong ứng dụng");
+                    let open_resp = ui.add(egui::Button::new(RichText::new("Mở").size(12.0).color(pal.primary_hover).strong()).fill(pal.soft_tint(pal.primary)).stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary))).corner_radius(CornerRadius::same(8)).min_size(Vec2::new(54.0, 28.0))).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Xem ảnh phóng to trong ứng dụng");
                     if open_resp.clicked() {
                         action = Some(BubbleAction::OpenImagePopup {
                             tex_key: key,
@@ -5039,7 +5361,7 @@ fn render_image_file_card(
                             )
                             .fill(secondary_btn_fill)
                             .stroke(Stroke::new(1.0_f32, pal.border))
-                            .rounding(Rounding::same(8.0))
+                            .corner_radius(CornerRadius::same(8))
                             .min_size(Vec2::new(88.0, 28.0)),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
@@ -5144,14 +5466,14 @@ pub(super) fn render_video_thumb_block(
     let caption = extract_media_caption(msg);
     let full_bleed = caption.is_some();
     let image_rounding = if full_bleed {
-        Rounding {
-            nw: 10.0,
-            ne: 10.0,
-            sw: 0.0,
-            se: 0.0,
+        CornerRadius {
+            nw: 12,
+            ne: 12,
+            sw: 0,
+            se: 0,
         }
     } else {
-        Rounding::same(10.0)
+        CornerRadius::same(12)
     };
     let size = if let Some(src) = media_source_size(msg, tex_size) {
         if full_bleed {
@@ -5178,7 +5500,7 @@ pub(super) fn render_video_thumb_block(
     // Portrait video narrower than the bubble (caption-widened) centers with
     // all-corner rounding; full-width media stays flush full-bleed.
     let img_rounding = if full_bleed && size.x < ui.available_width() - 1.0 {
-        Rounding::same(10.0)
+        CornerRadius::same(12)
     } else {
         image_rounding
     };
@@ -5188,7 +5510,7 @@ pub(super) fn render_video_thumb_block(
                 egui::Image::new(tex)
                     .fit_to_exact_size(size)
                     .maintain_aspect_ratio(false)
-                    .rounding(img_rounding)
+                    .corner_radius(img_rounding)
                     .sense(Sense::click()),
             ),
             None => {
@@ -5220,8 +5542,8 @@ pub(super) fn render_video_thumb_block(
     if let Some(cap) = caption {
         // Img+Text sample: caption flush under the media, 5px side padding,
         // 15px semibold, 6px bottom padding inside the same frame.
-        egui::Frame::none()
-            .inner_margin(Margin::symmetric(5.0, 0.0))
+        egui::Frame::NONE
+            .inner_margin(Margin::symmetric(5, 0))
             .show(ui, |ui| {
                 let cap = crate::chat::text_emoticons_to_emoji(cap);
                 if let Some(name) = render_chat_markdown_block_semibold(
@@ -5479,7 +5801,7 @@ fn render_voice_card(
                 has_source,
                 egui::Button::new("")
                     .min_size(Vec2::new(36.0, 36.0))
-                    .rounding(Rounding::same(18.0))
+                    .corner_radius(CornerRadius::same(18))
                     .fill(btn_fill)
                     .stroke(Stroke::NONE),
             )
@@ -5571,7 +5893,7 @@ fn render_voice_card(
                         Pos2::new(bx, wave_rect.center().y),
                         Vec2::new(3.0, bh),
                     );
-                    ui.painter().rect_filled(bar_r, Rounding::same(1.5), col);
+                    ui.painter().rect_filled(bar_r, CornerRadius::same(2), col);
                 }
             }
             if is_active && wave_resp.clicked() {
@@ -5620,7 +5942,7 @@ fn render_voice_card(
                             )
                             .fill(text_col.linear_multiply(0.14))
                             .stroke(Stroke::NONE)
-                            .rounding(Rounding::same(5.0))
+                            .corner_radius(CornerRadius::same(5))
                             .min_size(Vec2::new(30.0, 16.0)),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
@@ -5657,137 +5979,260 @@ fn render_doc_card(
 ) -> Option<BubbleAction> {
     let (icon, kind_label) = attachment_kind_label(kind);
     let mut action = None;
-
-    // 1. Header: 40x40 Icon Badge on left + File Name & Metadata on right
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
-        let icon_col = match kind {
-            AttachmentKind::Pdf => Color32::from_rgb(235, 87, 87),
-            AttachmentKind::Word => Color32::from_rgb(45, 120, 240),
-            AttachmentKind::Excel => Color32::from_rgb(39, 174, 96),
-            AttachmentKind::PowerPoint => Color32::from_rgb(242, 153, 74),
-            AttachmentKind::Archive => Color32::from_rgb(242, 201, 76),
-            _ => pal.primary,
-        };
-        let (badge_rect, _) = ui.allocate_exact_size(Vec2::new(40.0, 40.0), Sense::hover());
-        ui.painter()
-            .rect_filled(badge_rect, Rounding::same(8.0), pal.soft_tint(icon_col));
-        ui.painter().rect_stroke(
-            badge_rect,
-            Rounding::same(8.0),
-            Stroke::new(1.0_f32, pal.soft_stroke(icon_col)),
-        );
-        draw_lucide_icon(ui.painter(), badge_rect.center(), icon, 20.0, icon_col);
-
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
-            let display_name = truncate_chars(file_name, 50);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(display_name)
-                        .size(13.5)
-                        .color(text_col)
-                        .strong(),
-                )
-                .wrap(),
-            )
-            .on_hover_text(file_name);
-
-            let ext = crate::chat::attachment_file_extension(file_name).to_ascii_uppercase();
-            let meta = if ext.is_empty() || kind_label.to_ascii_uppercase().contains(&ext) {
-                kind_label.to_string()
-            } else if kind_label.eq_ignore_ascii_case("Bài thuyết trình") {
-                format!("{kind_label} {ext}")
-            } else {
-                format!("{kind_label} · {ext}")
-            };
-            ui.label(
-                RichText::new(meta)
-                    .size(11.5)
-                    .color(text_col.linear_multiply(0.7)),
-            );
-        });
-    });
-
-    ui.add_space(8.0);
-
-    // 2. Action buttons: harmonious dimensions, matching rounding and styling
     let secondary_btn_fill = pal.bg_elevated;
     let secondary_btn_stroke = Stroke::new(1.0_f32, pal.border);
+
+    let (badge_fill, flap_fill, badge_tag) = match kind {
+        AttachmentKind::Pdf => (
+            Color32::from_rgb(224, 67, 67),
+            Color32::from_rgb(245, 130, 130),
+            "PDF",
+        ),
+        AttachmentKind::Word => (
+            Color32::from_rgb(43, 121, 247),
+            Color32::from_rgb(122, 174, 255),
+            "W",
+        ),
+        AttachmentKind::Excel => (
+            Color32::from_rgb(33, 163, 102),
+            Color32::from_rgb(104, 206, 155),
+            "X",
+        ),
+        AttachmentKind::PowerPoint => (
+            Color32::from_rgb(229, 91, 52),
+            Color32::from_rgb(248, 152, 120),
+            "P",
+        ),
+        AttachmentKind::Archive => (
+            Color32::from_rgb(217, 155, 38),
+            Color32::from_rgb(242, 202, 118),
+            "Z",
+        ),
+        AttachmentKind::Text => (
+            Color32::from_rgb(100, 116, 139),
+            Color32::from_rgb(156, 172, 194),
+            "T",
+        ),
+        _ => (
+            Color32::from_rgb(79, 107, 240),
+            Color32::from_rgb(144, 164, 250),
+            "",
+        ),
+    };
 
     let can_fetch_preview = preview.is_none()
         && preview_page.is_none()
         && !preview_loading
         && preview_error.is_none()
         && previewable_ext(file_name);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-        let open_resp = ui
-            .add(
-                egui::Button::new(
-                    RichText::new("Mở")
-                        .size(12.0)
-                        .color(pal.primary_hover)
-                        .strong(),
-                )
-                .fill(pal.soft_tint(pal.primary))
-                .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
-                .rounding(Rounding::same(8.0))
-                .min_size(Vec2::new(50.0, 28.0)),
-            )
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Mở bằng ứng dụng mặc định / trình duyệt");
-        if open_resp.clicked() {
+
+    let trigger_open = |action: &mut Option<BubbleAction>| {
+        if preview.is_some() || preview_page.is_some() {
+            *action = Some(BubbleAction::OpenDocViewer {
+                msg_id: msg.id.clone(),
+                file_name: file_name.to_string(),
+            });
+            return;
+        }
+        if previewable_ext(file_name) {
             if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
-                if !url.to_ascii_lowercase().contains("/renewmedia") {
-                    let _ = open_external_url(url);
+                *action = Some(BubbleAction::FetchDocPreview {
+                    url: url.to_string(),
+                    file_name: file_name.to_string(),
+                    msg_id: msg.id.clone(),
+                });
+                return;
+            }
+        }
+        if let Some(url) = attachment_download_target(msg) {
+            *action = Some(BubbleAction::DownloadFile {
+                url: url.to_string(),
+                file_name: file_name.to_string(),
+            });
+        }
+    };
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(12.0, 0.0);
+
+        let (badge_rect, badge_resp) =
+            ui.allocate_exact_size(Vec2::new(40.0, 44.0), Sense::click());
+        let p = ui.painter();
+        let fold = 11.0_f32;
+        let r = 5.0_f32;
+        let bl = badge_rect.left();
+        let bt = badge_rect.top();
+        let br = badge_rect.right();
+        let bb = badge_rect.bottom();
+        let body_pts = vec![
+            Pos2::new(bl + r, bt),
+            Pos2::new(br - fold, bt),
+            Pos2::new(br, bt + fold),
+            Pos2::new(br, bb - r),
+            Pos2::new(br - r, bb),
+            Pos2::new(bl + r, bb),
+            Pos2::new(bl, bb - r),
+            Pos2::new(bl, bt + r),
+        ];
+        p.add(egui::Shape::convex_polygon(body_pts, badge_fill, Stroke::NONE));
+        let flap_pts = vec![
+            Pos2::new(br - fold, bt),
+            Pos2::new(br, bt + fold),
+            Pos2::new(br - fold, bt + fold),
+        ];
+        p.add(egui::Shape::convex_polygon(flap_pts, flap_fill, Stroke::NONE));
+        let tag_center = Pos2::new(badge_rect.center().x, badge_rect.center().y + 3.0);
+        if badge_tag.is_empty() {
+            draw_lucide_icon(p, tag_center, icon, 18.0, Color32::WHITE);
+        } else {
+            let tag_sz = if badge_tag.len() > 2 { 10.5 } else { 18.0 };
+            p.text(
+                tag_center,
+                egui::Align2::CENTER_CENTER,
+                badge_tag,
+                FontId::new(tag_sz, font_family_semibold()),
+                Color32::WHITE,
+            );
+        }
+        if badge_resp
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text("Mở tập tin")
+            .clicked()
+        {
+            trigger_open(&mut action);
+        }
+
+        let dl_reserve = 38.0_f32;
+        let text_max_w = (ui.available_width() - dl_reserve).max(120.0);
+        ui.allocate_ui_with_layout(
+            Vec2::new(text_max_w, 44.0),
+            Layout::top_down(Align::Min),
+            |ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(0.0, 4.0);
+                let display_name = truncate_chars(file_name, 52);
+                let name_resp = ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new(display_name)
+                                .font(FontId::new(13.5, font_family_semibold()))
+                                .color(text_col),
+                        )
+                        .wrap()
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(format!("{file_name}\nNhấn để mở tập tin"));
+                if name_resp.clicked() {
+                    trigger_open(&mut action);
+                }
+
+                let ext = crate::chat::attachment_file_extension(file_name).to_ascii_uppercase();
+                let size_str = msg
+                    .link_desc
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| {
+                        !s.is_empty()
+                            && (s.ends_with(" B")
+                                || s.ends_with(" KB")
+                                || s.ends_with(" MB")
+                                || s.ends_with(" GB"))
+                    });
+                let meta = if let Some(sz) = size_str {
+                    if ext.is_empty() {
+                        sz.to_string()
+                    } else {
+                        format!("{sz} · {ext}")
+                    }
+                } else if ext.is_empty() || kind_label.to_ascii_uppercase().contains(&ext) {
+                    kind_label.to_string()
+                } else if kind_label.eq_ignore_ascii_case("Bài thuyết trình") {
+                    format!("{kind_label} {ext}")
                 } else {
+                    format!("{kind_label} · {ext}")
+                };
+
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
+                    ui.label(
+                        RichText::new(meta)
+                            .size(12.0)
+                            .color(text_col.linear_multiply(0.68)),
+                    );
+                    if can_fetch_preview {
+                        let prev_resp = ui
+                            .add(
+                                egui::Label::new(
+                                    RichText::new("Xem trước")
+                                        .size(12.0)
+                                        .color(pal.primary_hover),
+                                )
+                                .sense(Sense::click()),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text("Xem trước trang tài liệu ngay trong app");
+                        if prev_resp.clicked() {
+                            if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
+                                action = Some(BubbleAction::FetchDocPreview {
+                                    url: url.to_string(),
+                                    file_name: file_name.to_string(),
+                                    msg_id: msg.id.clone(),
+                                });
+                            }
+                        }
+                    }
+                });
+            },
+        );
+
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let (dl_rect, dl_resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+            ui.painter().rect_filled(
+                dl_rect,
+                CornerRadius::same(6),
+                if dl_resp.hovered() {
+                    pal.bg_hover
+                } else {
+                    Color32::TRANSPARENT
+                },
+            );
+            ui.painter().rect_stroke(
+                dl_rect,
+                CornerRadius::same(6),
+                Stroke::new(
+                    1.0_f32,
+                    if dl_resp.hovered() {
+                        pal.text_muted
+                    } else {
+                        pal.border
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+            draw_lucide_icon(
+                ui.painter(),
+                dl_rect.center(),
+                lucide::DOWNLOAD,
+                15.0,
+                if dl_resp.hovered() {
+                    pal.text_primary
+                } else {
+                    pal.text_secondary
+                },
+            );
+            if dl_resp
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Lưu về máy")
+                .clicked()
+            {
+                if let Some(url) = attachment_download_target(msg) {
                     action = Some(BubbleAction::DownloadFile {
                         url: url.to_string(),
                         file_name: file_name.to_string(),
                     });
                 }
             }
-        }
-        let save_resp = ui
-            .add(
-                egui::Button::new(RichText::new("Lưu về máy").size(12.0).color(pal.text_primary))
-                    .fill(secondary_btn_fill)
-                    .stroke(secondary_btn_stroke)
-                    .rounding(Rounding::same(8.0))
-                    .min_size(Vec2::new(86.0, 28.0)),
-            )
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Tải và lưu tập tin về máy tính");
-        if save_resp.clicked() {
-            if let Some(url) = attachment_download_target(msg) {
-                action = Some(BubbleAction::DownloadFile {
-                    url: url.to_string(),
-                    file_name: file_name.to_string(),
-                });
-            }
-        }
-        if can_fetch_preview {
-            let prev_resp = ui
-                .add(
-                    egui::Button::new(RichText::new("Xem trước").size(12.0).color(pal.text_primary))
-                        .fill(secondary_btn_fill)
-                        .stroke(secondary_btn_stroke)
-                        .rounding(Rounding::same(8.0))
-                        .min_size(Vec2::new(86.0, 28.0)),
-                )
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Xem trước trang tài liệu ngay trong app");
-            if prev_resp.clicked() {
-                if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
-                    action = Some(BubbleAction::FetchDocPreview {
-                        url: url.to_string(),
-                        file_name: file_name.to_string(),
-                        msg_id: msg.id.clone(),
-                    });
-                }
-            }
-        }
+        });
     });
 
     if let Some((page_tex, total_pages)) = preview_page {
@@ -5797,15 +6242,15 @@ fn render_doc_card(
         let aspect = (th.max(1) as f32) / (tw.max(1) as f32);
         let disp_h = (avail_w * aspect).clamp(110.0, 260.0);
         let disp_w = (disp_h / aspect).min(avail_w).max(120.0);
-        let frame_resp = egui::Frame::none()
+        let frame_resp = egui::Frame::NONE
             .fill(Color32::WHITE)
-            .rounding(Rounding::same(8.0))
+            .corner_radius(CornerRadius::same(8))
             .stroke(Stroke::new(1.0_f32, pal.border))
             .show(ui, |ui| {
                 ui.add(
                     egui::Image::new(page_tex)
                         .fit_to_exact_size(Vec2::new(disp_w, disp_h))
-                        .rounding(Rounding::same(8.0))
+                        .corner_radius(CornerRadius::same(8))
                         .sense(Sense::click()),
                 )
             });
@@ -5823,7 +6268,7 @@ fn render_doc_card(
         );
         ui.painter().rect_filled(
             pill_rect,
-            Rounding::same(6.0),
+            CornerRadius::same(6),
             Color32::from_rgba_unmultiplied(15, 23, 42, 200),
         );
         ui.painter().text(
@@ -5853,7 +6298,7 @@ fn render_doc_card(
                     )
                     .fill(secondary_btn_fill)
                     .stroke(secondary_btn_stroke)
-                    .rounding(Rounding::same(8.0))
+                    .corner_radius(CornerRadius::same(8))
                     .min_size(Vec2::new(92.0, 26.0)),
                 )
                 .on_hover_cursor(CursorIcon::PointingHand)
@@ -5869,10 +6314,10 @@ fn render_doc_card(
         let snippet = crate::doc_preview::snippet_lines(text, 6);
         ui.add_space(4.0);
         if !snippet.trim().is_empty() {
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(pal.bg_input)
-                .rounding(Rounding::same(8.0))
-                .inner_margin(Margin::symmetric(10.0, 8.0))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(10, 8))
                 .stroke(Stroke::new(1.0_f32, pal.border))
                 .show(ui, |ui| {
                     ui.label(
@@ -5906,7 +6351,7 @@ fn render_doc_card(
                     )
                     .fill(secondary_btn_fill)
                     .stroke(secondary_btn_stroke)
-                    .rounding(Rounding::same(8.0))
+                    .corner_radius(CornerRadius::same(8))
                     .min_size(Vec2::new(92.0, 26.0)),
                 )
                 .on_hover_cursor(CursorIcon::PointingHand)
@@ -6562,7 +7007,7 @@ pub(super) fn render_chat_bubble(
         } else {
             0.0_f32
         };
-        let q_body_w = ui.fonts(|f| {
+        let q_body_w = ui.fonts_mut(|f| {
             f.layout(
                 truncate_chars(&qv.text, 80).into_owned(),
                 FontId::proportional(12.0),
@@ -6577,7 +7022,7 @@ pub(super) fn render_chat_bubble(
             .as_deref()
             .filter(|sn| is_displayable_sender_name(sn))
             .unwrap_or("Tin nhắn trích dẫn");
-        let q_who_w = ui.fonts(|f| {
+        let q_who_w = ui.fonts_mut(|f| {
             f.layout_no_wrap(who.to_string(), FontId::proportional(11.5), Color32::WHITE)
                 .size()
                 .x
@@ -6691,7 +7136,7 @@ pub(super) fn render_chat_bubble(
         };
         if let Some(cap_str) = photo_caption {
             let cap_max_w = (max_text_width - 10.0).max(60.0);
-            let cap_w = ui.fonts(|f| {
+            let cap_w = ui.fonts_mut(|f| {
                 f.layout(
                     cap_str.to_string(),
                     FontId::proportional(15.0),
@@ -6734,7 +7179,7 @@ pub(super) fn render_chat_bubble(
         };
         if let Some(cap_str) = video_caption {
             let cap_max_w = (max_text_width - 20.0).max(60.0);
-            let cap_w = ui.fonts(|f| {
+            let cap_w = ui.fonts_mut(|f| {
                 f.layout(
                     cap_str.to_string(),
                     FontId::proportional(15.0),
@@ -6867,7 +7312,7 @@ pub(super) fn render_chat_bubble(
                     if s.is_empty() {
                         0.0
                     } else {
-                        ui.fonts(|f| {
+                        ui.fonts_mut(|f| {
                             f.layout(
                                 truncate_chars(s, 110).into_owned(),
                                 FontId::proportional(sz),
@@ -6926,18 +7371,51 @@ pub(super) fn render_chat_bubble(
         } else {
             strip_markdown_syntax_for_width(&msg.text)
         };
-        let measure_sz = if recalled_plain { 14.0 } else { 15.0 };
-        let text_w = ui.fonts(|f| {
-            f.layout(
-                display_str,
-                FontId::proportional(measure_sz),
-                Color32::WHITE,
-                max_text_width,
-            )
-            .size()
-            .x
+        let bubble_style =
+            BubbleTextStyle::from_effect(msg.text_effect.as_ref(), Color32::WHITE, true);
+        let measure_font = if recalled_plain {
+            FontId::proportional(13.8)
+        } else {
+            bubble_style.font_id(bubble_style.base_size + 0.2)
+        };
+        let text_w = ui.fonts_mut(|f| {
+            f.layout(display_str, measure_font, Color32::WHITE, max_text_width)
+                .size()
+                .x
         });
-        text_w.max(quote_w).min(max_text_width).ceil() + 4.0
+        let sender_w = if show_group_sender {
+            ui.fonts_mut(|f| {
+                f.layout_no_wrap(
+                    truncate_chars(&msg.sender, 22).into_owned(),
+                    FontId::proportional(12.0),
+                    Color32::WHITE,
+                )
+                .size()
+                .x
+            }) + 8.0
+        } else {
+            0.0_f32
+        };
+        let marks_w = if !msg.reactions.is_empty() || msg.is_starred {
+            78.0_f32
+        } else {
+            0.0_f32
+        };
+        let ts_min_w = if show_timestamp && is_latest_outgoing && msg.is_outgoing {
+            96.0_f32
+        } else if show_timestamp {
+            44.0_f32
+        } else {
+            0.0_f32
+        };
+        text_w
+            .max(quote_w)
+            .max(sender_w)
+            .max(marks_w)
+            .max(ts_min_w)
+            .min(max_text_width)
+            .ceil()
+            + 4.0
     })
     .max(anti_recall_min_w)
     .max(quote_w)
@@ -7000,7 +7478,7 @@ pub(super) fn render_chat_bubble(
         } else {
             FontId::proportional(15.0)
         };
-        let text_w = ui.fonts(|f| {
+        let text_w = ui.fonts_mut(|f| {
             f.layout_no_wrap(label.to_string(), font.clone(), time_pill_fg)
                 .size()
                 .x
@@ -7008,7 +7486,7 @@ pub(super) fn render_chat_bubble(
         let w = (text_w + 18.0).max(60.0);
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 25.0), Sense::hover());
         ui.painter()
-            .rect_filled(rect, Rounding::same(12.5), time_pill_bg);
+            .rect_filled(rect, CornerRadius::same(12), time_pill_bg);
         ui.painter().text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
@@ -7067,18 +7545,18 @@ pub(super) fn render_chat_bubble(
                     } else {
                         Stroke::NONE
                     };
-                    let rounding = Rounding::same(10.0);
+                    let rounding = CornerRadius::same(12);
 
                     let mut card_action = None;
                     let mut quote_action = None;
                     let mut reaction_action = None;
-                    let fr = egui::Frame::none()
+                    let fr = egui::Frame::NONE
                         .fill(fill)
                         .stroke(stroke)
-                        .rounding(rounding)
-                        .inner_margin(Margin::symmetric(h_margin, v_margin))
+                        .corner_radius(rounding)
+                        .inner_margin(Margin::symmetric(h_margin.round() as i8, v_margin.round() as i8))
                         .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing = ui.ctx().style().spacing.item_spacing;
+                            ui.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
                             ui.set_min_width(content_width);
                             ui.set_max_width(content_width);
                             ui.with_layout(Layout::top_down(Align::Min), |ui| {
@@ -7336,7 +7814,7 @@ pub(super) fn render_chat_bubble(
             } else {
                 Stroke::new(1.0_f32, pal.bubble_in_border)
             };
-            let rounding = Rounding::same(10.0);
+            let rounding = CornerRadius::same(12);
 
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -7344,7 +7822,6 @@ pub(super) fn render_chat_bubble(
                 let mut quote_action = None;
                 let mut sender_action = None;
                 let mut reaction_action = None;
-
                 // Sender name sits above the bubble (accent orange, 15px semibold).
                 if show_group_sender {
                     let sender_resp = ui
@@ -7372,13 +7849,13 @@ pub(super) fn render_chat_bubble(
                     ui.add_space(4.0);
                 }
 
-                let fr = egui::Frame::none()
+                let fr = egui::Frame::NONE
                     .fill(fill)
                     .stroke(stroke)
-                    .rounding(rounding)
-                    .inner_margin(Margin::symmetric(h_margin, v_margin))
+                    .corner_radius(rounding)
+                    .inner_margin(Margin::symmetric((h_margin).round() as i8, (v_margin).round() as i8))
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = ui.ctx().style().spacing.item_spacing;
+                        ui.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
                         ui.set_min_width(content_width);
                         ui.set_max_width(content_width);
                         ui.with_layout(Layout::top_down(Align::Min), |ui| {
@@ -7614,6 +8091,12 @@ pub(super) enum BubbleAction {
         url: String,
         file_name: String,
     },
+    /// Prompt the user to choose a destination folder and save the file or media there.
+    SaveAs {
+        url: String,
+        file_name: String,
+        is_media: bool,
+    },
     PrintImage {
         url: String,
         fallback_url: Option<String>,
@@ -7679,7 +8162,7 @@ fn menu_item(ui: &mut egui::Ui, icon: &str, label: &str, text_color: Color32) ->
         if resp.hovered() {
             ui.painter().rect_filled(
                 rect,
-                Rounding::same(6.0),
+                CornerRadius::same(6),
                 ui.visuals().widgets.hovered.weak_bg_fill,
             );
         }
@@ -7715,7 +8198,7 @@ fn menu_text_item(ui: &mut egui::Ui, label: &str, text_color: Color32) -> egui::
         if resp.hovered() {
             ui.painter().rect_filled(
                 rect,
-                Rounding::same(6.0),
+                CornerRadius::same(6),
                 ui.visuals().widgets.hovered.weak_bg_fill,
             );
         }
@@ -7983,7 +8466,7 @@ pub(super) fn bubble_context_menu(
     let has_reactions = !msg.reaction_summaries.is_empty() || !msg.reactions.is_empty();
     let now_ms = crate::login::unix_now() * 1000;
     let metrics = compute_context_menu_metrics(msg, now_ms);
-    let screen = ui.ctx().screen_rect();
+    let screen = ui.ctx().content_rect();
     let menu_w = metrics.inner_w;
     let pos = clamp_context_menu_pos(menu_pos, screen, metrics.outer_w, metrics.outer_h);
 
@@ -7993,21 +8476,21 @@ pub(super) fn bubble_context_menu(
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
         .show(ui.ctx(), |ui| {
-            let frame_resp = egui::Frame::none()
+            let frame_resp = egui::Frame::NONE
                 .fill(if pal.is_dark {
                     Color32::from_rgb(33, 37, 43)
                 } else {
                     Color32::WHITE
                 })
                 .stroke(Stroke::new(1.0_f32, pal.border))
-                .rounding(Rounding::same(8.0))
+                .corner_radius(CornerRadius::same(8))
                 .shadow(egui::epaint::Shadow {
-                    offset: Vec2::new(0.0, 4.0),
-                    blur: 16.0,
-                    spread: 0.0,
+                    offset: [0, 4],
+                    blur: 16,
+                    spread: 0,
                     color: Color32::from_black_alpha(if pal.is_dark { 130 } else { 45 }),
                 })
-                .inner_margin(Margin::symmetric(10.0, 10.0))
+                .inner_margin(Margin::symmetric(10, 10))
                 .show(ui, |ui| {
                     ui.set_width(menu_w);
                     ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
@@ -8029,12 +8512,12 @@ pub(super) fn bubble_context_menu(
                             let btn_resp = if let Some(tex) = emoji_textures.get(key) {
                                 let img =
                                     egui::Image::new(tex).fit_to_exact_size(Vec2::splat(18.0));
-                                ui.add(egui::ImageButton::new(img).rounding(Rounding::same(4.0)))
+                                ui.add(egui::Button::image(img).corner_radius(CornerRadius::same(4)))
                             } else {
                                 ui.add(
                                     egui::Button::new(RichText::new(code).size(15.0))
                                         .fill(Color32::TRANSPARENT)
-                                        .rounding(Rounding::same(4.0)),
+                                        .corner_radius(CornerRadius::same(4)),
                                 )
                             };
                             let clicked = btn_resp.clicked();
@@ -8051,7 +8534,7 @@ pub(super) fn bubble_context_menu(
                                 )
                                 .fill(Color32::TRANSPARENT)
                                 .min_size(Vec2::splat(20.0))
-                                .rounding(Rounding::same(4.0)),
+                                .corner_radius(CornerRadius::same(4)),
                             );
                             let clear_clicked = clear_resp.clicked();
                             clear_resp.on_hover_text("Bỏ thả cảm xúc");
@@ -8085,7 +8568,9 @@ pub(super) fn bubble_context_menu(
                         close_menu = true;
                     }
 
+                    let is_file_or_media_card = is_zalo_file_or_video_message(msg);
                     if !vanished
+                        && !is_file_or_media_card
                         && menu_item(ui, lucide::COPY, "Sao chép tin nhắn", pal.text_primary)
                             .clicked()
                     {
@@ -8146,7 +8631,7 @@ pub(super) fn bubble_context_menu(
                     // dịch"; đang pending → disable; còn lại chọn nguồn
                     // ("Tự động" = heuristic; Latin ngoài en nên chọn tay vì
                     // MyMemory autodetect không đáng tin).
-                    if !vanished && !msg.text.trim().is_empty() {
+                    if !vanished && !is_file_or_media_card && !msg.text.trim().is_empty() {
                         if msg.translation.is_some() {
                             if menu_item(ui, lucide::GLOBE, "Ẩn bản dịch", pal.text_primary)
                                 .clicked()
@@ -8167,7 +8652,7 @@ pub(super) fn bubble_context_menu(
                                 // Keep the row highlighted while its flyout is open.
                                 ui.painter().rect_filled(
                                     resp.rect,
-                                    Rounding::same(6.0),
+                                    CornerRadius::same(6),
                                     ui.visuals().widgets.hovered.weak_bg_fill,
                                 );
                                 menu_item_paint(ui, resp.rect, lucide::GLOBE, "Dịch tin nhắn", pal.text_primary);
@@ -8194,14 +8679,16 @@ pub(super) fn bubble_context_menu(
                         }
                     }
 
-                    let pin_label = if msg.is_pinned {
-                        "Bỏ ghim tin nhắn"
-                    } else {
-                        "Ghim tin nhắn"
-                    };
-                    if menu_item(ui, lucide::PIN, pin_label, pal.text_primary).clicked() {
-                        action = Some(BubbleAction::TogglePin);
-                        close_menu = true;
+                    if !vanished || msg.is_pinned {
+                        let pin_label = if msg.is_pinned {
+                            "Bỏ ghim tin nhắn"
+                        } else {
+                            "Ghim tin nhắn"
+                        };
+                        if menu_item(ui, lucide::PIN, pin_label, pal.text_primary).clicked() {
+                            action = Some(BubbleAction::TogglePin);
+                            close_menu = true;
+                        }
                     }
 
                     let star_label = if msg.is_starred {
@@ -8276,6 +8763,16 @@ pub(super) fn bubble_context_menu(
                                 });
                                 close_menu = true;
                             }
+                            if menu_item(ui, lucide::FOLDER_OPEN, "Lưu thành…", pal.text_primary)
+                                .clicked()
+                            {
+                                action = Some(BubbleAction::SaveAs {
+                                    url: photo_open_target(msg, thumb_url),
+                                    file_name: msg.link_title.clone().unwrap_or_default(),
+                                    is_media: true,
+                                });
+                                close_menu = true;
+                            }
                         }
                     }
 
@@ -8287,11 +8784,6 @@ pub(super) fn bubble_context_menu(
                                 msg.text.trim(),
                                 msg.link_url.as_deref().unwrap_or_default(),
                             );
-                            let label = if resolved_name.chars().count() > 18 {
-                                format!("Lưu \"{}…\"", truncate_chars(&resolved_name, 16))
-                            } else {
-                                format!("Lưu \"{resolved_name}\"")
-                            };
                             if let Some(remote_url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
                                 if matches!(
                                     classify_attachment(msg),
@@ -8331,16 +8823,26 @@ pub(super) fn bubble_context_menu(
                                 {
                                     action = Some(BubbleAction::SaveMedia {
                                         url: url.to_string(),
-                                        file_name: resolved_name,
+                                        file_name: resolved_name.clone(),
                                     });
                                     close_menu = true;
                                 }
-                            } else if menu_item(ui, lucide::PAPERCLIP, &label, pal.text_primary)
+                            } else if menu_item(ui, lucide::DOWNLOAD, "Lưu về máy", pal.text_primary)
                                 .clicked()
                             {
                                 action = Some(BubbleAction::DownloadFile {
                                     url: url.to_string(),
+                                    file_name: resolved_name.clone(),
+                                });
+                                close_menu = true;
+                            }
+                            if menu_item(ui, lucide::FOLDER_OPEN, "Lưu thành…", pal.text_primary)
+                                .clicked()
+                            {
+                                action = Some(BubbleAction::SaveAs {
+                                    url: url.to_string(),
                                     file_name: resolved_name,
+                                    is_media,
                                 });
                                 close_menu = true;
                             }
@@ -8461,21 +8963,21 @@ pub(super) fn bubble_context_menu(
                 .order(egui::Order::Foreground)
                 .fixed_pos(fly_pos)
                 .show(ui.ctx(), |ui| {
-                    egui::Frame::none()
+                    egui::Frame::NONE
                         .fill(if pal.is_dark {
                             Color32::from_rgb(33, 37, 43)
                         } else {
                             Color32::WHITE
                         })
                         .stroke(Stroke::new(1.0_f32, pal.border))
-                        .rounding(Rounding::same(8.0))
+                        .corner_radius(CornerRadius::same(8))
                         .shadow(egui::epaint::Shadow {
-                            offset: Vec2::new(0.0, 4.0),
-                            blur: 16.0,
-                            spread: 0.0,
+                            offset: [0, 4],
+                            blur: 16,
+                            spread: 0,
                             color: Color32::from_black_alpha(if pal.is_dark { 130 } else { 45 }),
                         })
-                        .inner_margin(Margin::same(6.0))
+                        .inner_margin(Margin::same(6))
                         .show(ui, |ui| {
                             ui.set_width(FLY_W);
                             ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
@@ -8758,20 +9260,20 @@ pub(super) fn render_quote_block_with_media(
         0.0_f32
     };
     let inner_col_w = (max_w - 28.0 - thumb_reserved).max(60.0);
-    let frame = egui::Frame::none()
+    let frame = egui::Frame::NONE
         .fill(bg_col)
-        .rounding(Rounding::same(8.0))
-        .inner_margin(Margin::symmetric(8.0, 5.0))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(8, 5))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(3.0, 28.0), Sense::hover());
                 ui.painter()
-                    .rect_filled(bar_rect, Rounding::same(1.5), bar_col);
+                    .rect_filled(bar_rect, CornerRadius::same(2), bar_col);
                 if let Some(ref tex) = thumb_tex {
                     let thumb_img = egui::Image::new(tex)
                         .fit_to_exact_size(Vec2::splat(36.0))
                         .maintain_aspect_ratio(false)
-                        .rounding(Rounding::same(5.0))
+                        .corner_radius(CornerRadius::same(5))
                         .sense(Sense::hover());
                     let img_resp = ui.add(thumb_img);
                     if qv.is_video {
@@ -8793,11 +9295,12 @@ pub(super) fn render_quote_block_with_media(
                     }
                 } else if qv.is_media_quote {
                     let (box_r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
-                    ui.painter().rect_filled(box_r, Rounding::same(5.0), pal.bg_hover);
+                    ui.painter().rect_filled(box_r, CornerRadius::same(5), pal.bg_hover);
                     ui.painter().rect_stroke(
                         box_r,
-                        Rounding::same(5.0),
+                        CornerRadius::same(5),
                         Stroke::new(1.0_f32, pal.border),
+                        egui::StrokeKind::Middle,
                     );
                     let ic = if qv.is_video {
                         lucide::FILM
@@ -8867,7 +9370,7 @@ pub(super) fn render_hover_reaction_bar(
         d.get_temp::<(String, Pos2, usize)>(Id::new("active_bubble_context_menu"))
             .is_some()
     });
-    if ctx_menu_open || modal_open || ui.memory(|m| m.any_popup_open()) {
+    if ctx_menu_open || modal_open || egui::Popup::is_any_open(ui.ctx()) {
         ui.ctx().data_mut(|d| {
             d.remove::<String>(hover_id);
             d.remove::<(String, Rect, u64)>(hover_state_id);
@@ -8879,7 +9382,7 @@ pub(super) fn render_hover_reaction_bar(
     let bar_w = 236.0_f32;
     let bar_h = 32.0_f32;
 
-    let bounds = ui.clip_rect().intersect(ui.ctx().screen_rect());
+    let bounds = ui.clip_rect().intersect(ui.ctx().content_rect());
     let clip_right = bounds.right();
     let clip_left = bounds.left();
     let clip_top = bounds.top();
@@ -8984,17 +9487,21 @@ pub(super) fn render_hover_reaction_bar(
         .default_size(Vec2::new(bar_w, bar_h))
         .fixed_pos(Pos2::new(x, y))
         .show(ui.ctx(), |ui| {
-            egui::Frame::none()
-                .fill(pal.bg_elevated)
-                .stroke(Stroke::new(1.0_f32, pal.border))
-                .rounding(Rounding::same(16.0))
-                .shadow(egui::epaint::Shadow {
-                    offset: Vec2::new(0.0, 3.0),
-                    blur: 10.0,
-                    spread: 0.0,
-                    color: Color32::from_black_alpha(if pal.is_dark { 110 } else { 35 }),
+            egui::Frame::NONE
+                .fill(if pal.is_dark {
+                    Color32::from_rgb(33, 37, 43)
+                } else {
+                    Color32::WHITE
                 })
-                .inner_margin(Margin::symmetric(8.0, 4.0))
+                .stroke(Stroke::new(1.0_f32, pal.border))
+                .corner_radius(CornerRadius::same(8))
+                .shadow(egui::epaint::Shadow {
+                    offset: [0, 2],
+                    blur: 8,
+                    spread: 0,
+                    color: Color32::from_black_alpha(if pal.is_dark { 100 } else { 28 }),
+                })
+                .inner_margin(Margin::symmetric(5, 2))
                 .show(ui, |ui| {
                     ui.set_min_size(Vec2::new(220.0, 24.0));
                     ui.horizontal(|ui| {
@@ -9005,7 +9512,7 @@ pub(super) fn render_hover_reaction_bar(
                             if r_resp.hovered() {
                                 ui.painter().rect_filled(
                                     r_rect,
-                                    Rounding::same(6.0),
+                                    CornerRadius::same(6),
                                     pal.bg_hover,
                                 );
                             }
@@ -9052,8 +9559,7 @@ pub(super) fn render_hover_reaction_bar(
                         let (r_rect, r_resp) =
                             ui.allocate_exact_size(Vec2::new(27.0, 24.0), Sense::click());
                         if r_resp.hovered() {
-                            ui.painter()
-                                .rect_filled(r_rect, Rounding::same(6.0), pal.bg_hover);
+                            ui.painter().rect_filled(r_rect, CornerRadius::same(6), pal.bg_hover);
                         }
                         draw_lucide_icon(
                             ui.painter(),
@@ -9079,7 +9585,7 @@ pub(super) fn render_hover_reaction_bar(
                             ui.allocate_exact_size(Vec2::new(27.0, 24.0), Sense::click());
                         if s_resp.hovered() {
                             ui.painter()
-                                .rect_filled(s_rect, Rounding::same(6.0), pal.bg_hover);
+                                .rect_filled(s_rect, CornerRadius::same(6), pal.bg_hover);
                         }
                         draw_lucide_icon(
                             ui.painter(),
@@ -9098,6 +9604,38 @@ pub(super) fn render_hover_reaction_bar(
                             .clicked()
                         {
                             action = Some(BubbleAction::Forward);
+                        }
+
+                        // 3. More Options (`...` -> crisp vector dots, opens full message menu)
+                        let (m_rect, m_resp) =
+                            ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                        if m_resp.hovered() {
+                            ui.painter().rect_filled(m_rect, CornerRadius::same(6), pal.bg_hover);
+                        }
+                        let dot_col = if m_resp.hovered() {
+                            pal.text_primary
+                        } else {
+                            pal.text_secondary
+                        };
+                        let mc = m_rect.center();
+                        for dx in [-4.2_f32, 0.0, 4.2] {
+                            ui.painter()
+                                .circle_filled(Pos2::new(mc.x + dx, mc.y), 1.4, dot_col);
+                        }
+                        let menu_anchor = m_rect.left_bottom();
+                        if m_resp
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text("Thêm tùy chọn")
+                            .clicked()
+                        {
+                            let current_time = ui.ctx().input(|i| i.time);
+                            open_bubble_context_menu(
+                                ui.ctx(),
+                                msg_key.clone(),
+                                menu_anchor,
+                                idx,
+                                current_time,
+                            );
                         }
                     });
                 });
@@ -9185,7 +9723,7 @@ pub(super) fn render_reactions(
     items.sort_by(|a, b| b.1.cmp(&a.1));
     let total: u64 = items.iter().map(|(_, c)| *c).sum();
 
-    // Spec: pill height 25px, radius 100px (Rounding 12.5), Light #D9D9D9 / #605F5F,
+    // Spec: pill height 25px, radius 100px (CornerRadius 12.5), Light #D9D9D9 / #605F5F,
     // Dark #343A44 / #E6E9EE, plus a 25x25 round quick-heart button `[♡]` beside the count pill.
     let pill_h = 25.0_f32;
     let pill_bg = if pal.is_dark {
@@ -9210,7 +9748,7 @@ pub(super) fn render_reactions(
     };
     let count_text = total.to_string();
     let count_w = if total > 0 {
-        ui.fonts(|f| {
+        ui.fonts_mut(|f| {
             f.layout_no_wrap(count_text.clone(), FontId::proportional(12.0), pill_fg)
                 .size()
                 .x
@@ -9247,13 +9785,14 @@ pub(super) fn render_reactions(
         let star_rect = Rect::from_min_size(Pos2::new(start_x, top), Vec2::splat(pill_h));
         ui.painter().rect_filled(
             star_rect,
-            Rounding::same(12.5),
+            CornerRadius::same(12),
             pal.soft_tint(pal.reaction_star),
         );
         ui.painter().rect_stroke(
             star_rect,
-            Rounding::same(12.5),
+            CornerRadius::same(12),
             Stroke::new(1.0_f32, pal.reaction_star),
+            egui::StrokeKind::Middle,
         );
         draw_lucide_icon(
             ui.painter(),
@@ -9285,12 +9824,13 @@ pub(super) fn render_reactions(
         } else {
             pill_bg
         };
-        ui.painter().rect_filled(react_rect, Rounding::same(12.5), fill);
+        ui.painter().rect_filled(react_rect, CornerRadius::same(12), fill);
         if pal.is_dark {
             ui.painter().rect_stroke(
                 react_rect,
-                Rounding::same(12.5),
+                CornerRadius::same(12),
                 Stroke::new(1.0_f32, pal.border),
+                egui::StrokeKind::Middle,
             );
         }
         let cy = react_rect.center().y;
@@ -9379,12 +9919,13 @@ pub(super) fn render_reactions(
         pill_bg
     };
     ui.painter()
-        .rect_filled(quick_rect, Rounding::same(12.5), quick_bg);
+        .rect_filled(quick_rect, CornerRadius::same(12), quick_bg);
     if pal.is_dark {
         ui.painter().rect_stroke(
             quick_rect,
-            Rounding::same(12.5),
+            CornerRadius::same(12),
             Stroke::new(1.0_f32, pal.border),
+            egui::StrokeKind::Middle,
         );
     }
     draw_heart_outline(ui.painter(), quick_rect.center(), 12.0, heart_fg);
@@ -9430,13 +9971,13 @@ mod preview_tests {
 
         let render = |events, preview, error| {
             let mut action = None;
-            let output = ctx.run(
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     events,
                     ..Default::default()
                 },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                |ui| {
+                    egui::CentralPanel::default().show_inside(ui, |ui| {
                         action = render_doc_card(
                             ui,
                             &msg,
@@ -9452,6 +9993,7 @@ mod preview_tests {
                     });
                 },
             );
+            output.textures_delta.clear();
             (output, action)
         };
         let find_text = |output: &egui::FullOutput, text: &str| {
@@ -9534,31 +10076,33 @@ mod preview_tests {
             },
         };
         let mut first = false;
-        let _ = ctx.run(
+        let mut out = ctx.run_ui(
             egui::RawInput {
                 focused: true,
                 time: Some(50.0),
                 events: vec![ctrl_v(false)],
                 ..Default::default()
             },
-            |ctx| {
-                first = ctx.input(egui_paste_event_triggered);
+            |ui| {
+                first = ui.ctx().input(egui_paste_event_triggered);
             },
         );
+        out.textures_delta.clear();
         assert!(first, "initial Ctrl+V press must trigger");
 
         let mut repeated = true;
-        let _ = ctx.run(
+        let mut out = ctx.run_ui(
             egui::RawInput {
                 focused: true,
                 time: Some(50.4),
                 events: vec![ctrl_v(true)],
                 ..Default::default()
             },
-            |ctx| {
-                repeated = ctx.input(egui_paste_event_triggered);
+            |ui| {
+                repeated = ui.ctx().input(egui_paste_event_triggered);
             },
         );
+        out.textures_delta.clear();
         assert!(!repeated, "OS key-repeat Ctrl+V must not re-trigger paste");
     }
 
@@ -9578,17 +10122,18 @@ mod preview_tests {
             },
         };
         let mut triggered = false;
-        let _ = ctx.run(
+        let mut out = ctx.run_ui(
             egui::RawInput {
                 focused: true,
                 time: Some(60.0),
                 events: vec![cmd_v],
                 ..Default::default()
             },
-            |ctx| {
-                triggered = ctx.input(egui_paste_event_triggered);
+            |ui| {
+                triggered = ui.ctx().input(egui_paste_event_triggered);
             },
         );
+        out.textures_delta.clear();
         assert!(triggered, "macOS Cmd+V press must trigger clipboard paste");
     }
 
@@ -9631,8 +10176,8 @@ mod preview_tests {
 
         let ctx = egui::Context::default();
         let palette = ThemePalette::dark();
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| {
                 let _ = render_doc_card(
                     ui,
                     &ppt_msg,
@@ -9647,6 +10192,7 @@ mod preview_tests {
                 );
             });
         });
+        output.textures_delta.clear();
         let texts: Vec<String> = output
             .shapes
             .iter()
@@ -9723,8 +10269,8 @@ mod preview_tests {
 
         let render = |msg: &ChatMessage| {
             let mut texts = Vec::new();
-            let full = ctx.run(Default::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let mut full = ctx.run_ui(Default::default(), |ui| {
+                egui::CentralPanel::default().show_inside(ui, |ui| {
                     let st = HashMap::new();
                     let mut loading = HashSet::new();
                     let failed = HashMap::new();
@@ -9779,6 +10325,7 @@ mod preview_tests {
             for s in &full.shapes {
                 collect_text(&s.shape, &mut texts);
             }
+            full.textures_delta.clear();
             texts
         };
 

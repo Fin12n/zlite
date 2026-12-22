@@ -19,14 +19,18 @@ pub mod e2ee;
 pub mod e2ee_signal;
 /// E2EE dispatch over the live socket: bundle submit, INIT, per-device encryption, Sender Key distribution.
 pub mod e2ee_dispatch;
+/// Attachment downloads: idle-bounded, cancellable, resumable only when safe.
+pub mod download;
 pub mod endpoints;
 pub mod feed;
 pub mod gui;
 pub mod history_sync;
+pub mod hydrate_match;
 /// Location parsing, Web Mercator tile math, stitching, and cookieless tile fetching.
 pub mod location;
 pub mod logger;
 pub mod login;
+pub mod login_error;
 pub mod media;
 pub mod message_model;
 /// Exact quoted-message references in loaded conversations.
@@ -50,6 +54,7 @@ pub mod window_activate;
 /// Exit with `_exit` when the X server connection is lost, instead of hanging in Xlib.
 #[cfg(target_os = "linux")]
 pub mod x11_io_error;
+pub mod proxy_tunnel;
 pub mod socket;
 pub mod storage_manager;
 pub mod store;

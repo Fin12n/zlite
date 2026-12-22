@@ -1124,3 +1124,51 @@ pub fn play_notification_sound() {
             .spawn();
     }
 }
+
+/// Format the macOS Dock tile unread badge label (`None` when zero, `"99+"` above 99).
+#[must_use]
+pub fn format_dock_badge_label(unread_count: usize) -> Option<String> {
+    match unread_count {
+        0 => None,
+        1..=99 => Some(unread_count.to_string()),
+        _ => Some("99+".to_string()),
+    }
+}
+
+/// Sync the macOS Dock icon badge with the current unread message count.
+#[cfg(target_os = "macos")]
+pub fn set_macos_dock_badge(unread_count: usize) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static LAST_BADGE: AtomicUsize = AtomicUsize::new(usize::MAX);
+    if LAST_BADGE.load(Ordering::Relaxed) == unread_count {
+        return;
+    }
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        LAST_BADGE.store(unread_count, Ordering::Relaxed);
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        let dock_tile = app.dockTile();
+        match format_dock_badge_label(unread_count) {
+            Some(label) => {
+                let ns_label = objc2_foundation::NSString::from_str(&label);
+                dock_tile.setBadgeLabel(Some(&ns_label));
+            }
+            None => dock_tile.setBadgeLabel(None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod dock_badge_tests {
+    use super::format_dock_badge_label;
+
+    #[test]
+    fn dock_badge_label_formatting() {
+        assert_eq!(format_dock_badge_label(0), None);
+        assert_eq!(format_dock_badge_label(1), Some("1".to_string()));
+        assert_eq!(format_dock_badge_label(42), Some("42".to_string()));
+        assert_eq!(format_dock_badge_label(99), Some("99".to_string()));
+        assert_eq!(format_dock_badge_label(100), Some("99+".to_string()));
+        assert_eq!(format_dock_badge_label(999), Some("99+".to_string()));
+    }
+}

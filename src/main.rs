@@ -379,24 +379,8 @@ fn main() -> Result<()> {
         if let Some(icon) = gui::load_app_icon() {
             viewport = viewport.with_icon(std::sync::Arc::new(icon));
         }
-        let renderer = match std::env::var("CTDOZLITE_RENDERER")
-            .ok()
-            .as_deref()
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("glow") | Some("gl") | Some("opengl") => eframe::Renderer::Glow,
-            Some("wgpu") | Some("dx12") => eframe::Renderer::Wgpu,
-            _ if cfg!(target_os = "windows") => eframe::Renderer::Wgpu,
-            _ => eframe::Renderer::Glow,
-        };
         let native_options = eframe::NativeOptions {
             viewport,
-            renderer,
-            vsync: gui::native_vsync_enabled(
-                cfg!(target_os = "linux"),
-                std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()),
-            ),
             ..Default::default()
         };
 

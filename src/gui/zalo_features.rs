@@ -577,7 +577,7 @@ fn btn_primary(ui: &mut egui::Ui, label: impl Into<String>, pal: &ThemePalette) 
     )
     .fill(pal.primary)
     .stroke(Stroke::NONE)
-    .rounding(Rounding::same(7.0))
+    .corner_radius(CornerRadius::same(7))
     .min_size(Vec2::new(0.0, 30.0));
     ui.add(btn).on_hover_cursor(CursorIcon::PointingHand)
 }
@@ -594,7 +594,7 @@ fn btn_secondary(
     )
     .fill(pal.bg_input)
     .stroke(Stroke::new(1.0_f32, pal.border))
-    .rounding(Rounding::same(7.0))
+    .corner_radius(CornerRadius::same(7))
     .min_size(Vec2::new(0.0, 28.0));
     ui.add(btn).on_hover_cursor(CursorIcon::PointingHand)
 }
@@ -608,7 +608,7 @@ fn btn_danger(ui: &mut egui::Ui, label: impl Into<String>, pal: &ThemePalette) -
     )
     .fill(pal.soft_tint(pal.danger))
     .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.danger)))
-    .rounding(Rounding::same(7.0))
+    .corner_radius(CornerRadius::same(7))
     .min_size(Vec2::new(0.0, 28.0));
     ui.add(btn).on_hover_cursor(CursorIcon::PointingHand)
 }
@@ -628,7 +628,7 @@ impl ZaloGuiApp {
             return;
         }
 
-        let screen = ctx.screen_rect();
+        let screen = ctx.viewport_rect();
         let (title, default_w, default_h): (&str, f32, f32) = match &modal {
             ZaloFeatureModal::CreateGroup => ("Tạo nhóm trò chuyện mới", 480.0, 520.0),
             ZaloFeatureModal::GroupManage { group_name, .. } => {
@@ -660,7 +660,7 @@ impl ZaloGuiApp {
             .show(ctx, |ui| {
                 let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
                 ui.painter()
-                    .rect_filled(r, Rounding::ZERO, Color32::from_black_alpha(120));
+                    .rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha(120));
                 if resp.clicked() {
                     if let Some(pos) = resp.interact_pointer_pos() {
                         if !modal_rect.contains(pos) {
@@ -679,17 +679,17 @@ impl ZaloGuiApp {
             .fixed_size(Vec2::new(win_w, win_h))
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .frame(
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(pal.bg_elevated)
                     .stroke(Stroke::new(1.0_f32, pal.border))
-                    .rounding(Rounding::same(12.0))
+                    .corner_radius(CornerRadius::same(12))
                     .shadow(egui::Shadow {
-                        offset: Vec2::new(0.0, 10.0),
-                        blur: 24.0,
-                        spread: 0.0,
+                        offset: [0, 10],
+                        blur: 24,
+                        spread: 0,
                         color: Color32::from_black_alpha(if pal.is_dark { 110 } else { 45 }),
                     })
-                    .inner_margin(Margin::same(16.0)),
+                    .inner_margin(Margin::same(16)),
             )
             .show(ctx, |ui| {
                 ui.set_min_size(Vec2::new(win_w - 32.0, win_h - 32.0));
@@ -709,7 +709,7 @@ impl ZaloGuiApp {
                         )
                         .fill(Color32::TRANSPARENT)
                         .stroke(Stroke::NONE)
-                        .rounding(Rounding::same(6.0))
+                        .corner_radius(CornerRadius::same(6))
                         .min_size(Vec2::splat(28.0));
                         if ui
                             .add(cbtn)
@@ -1081,11 +1081,11 @@ impl ZaloGuiApp {
                                             } else {
                                                 "Thành viên"
                                             };
-                                            egui::Frame::none()
+                                            egui::Frame::NONE
                                                 .fill(pal.bg_input)
                                                 .stroke(Stroke::new(1.0_f32, pal.border))
-                                                .rounding(Rounding::same(8.0))
-                                                .inner_margin(Margin::symmetric(10.0, 6.0))
+                                                .corner_radius(CornerRadius::same(8))
+                                                .inner_margin(Margin::symmetric(10, 6))
                                                 .show(ui, |ui| {
                                                     ui.horizontal(|ui| {
                                                         ui.vertical(|ui| {
@@ -1416,11 +1416,11 @@ impl ZaloGuiApp {
                                 .take(40)
                                 .collect();
                             for (uid, uname) in friends {
-                                egui::Frame::none()
+                                egui::Frame::NONE
                                     .fill(pal.bg_input)
                                     .stroke(Stroke::new(1.0_f32, pal.border))
-                                    .rounding(Rounding::same(8.0))
-                                    .inner_margin(Margin::symmetric(10.0, 6.0))
+                                    .corner_radius(CornerRadius::same(8))
+                                    .inner_margin(Margin::symmetric(10, 6))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             ui.label(
@@ -1636,7 +1636,7 @@ impl ZaloGuiApp {
                                     do_search = true;
                                 }
                                 if ui
-                                    .add_sized([96.0, 30.0], egui::Button::new(RichText::new("Tìm GIF").size(12.2).color(pal.primary_fg)).fill(pal.primary).rounding(Rounding::same(7.0)))
+                                    .add_sized([96.0, 30.0], egui::Button::new(RichText::new("Tìm GIF").size(12.2).color(pal.primary_fg)).fill(pal.primary).corner_radius(CornerRadius::same(7)))
                                     .clicked()
                                 {
                                     do_search = true;
@@ -1687,13 +1687,14 @@ impl ZaloGuiApp {
                                             let painter = ui.painter_at(cell_rect);
                                             painter.rect_filled(
                                                 cell_rect,
-                                                Rounding::same(8.0),
+                                                CornerRadius::same(8),
                                                 pal.bg_input,
                                             );
                                             painter.rect_stroke(
                                                 cell_rect,
-                                                Rounding::same(8.0),
+                                                CornerRadius::same(8),
                                                 Stroke::new(1.0_f32, pal.border),
+                                                egui::StrokeKind::Middle,
                                             );
                                             let mut drew_thumb = false;
                                             if let Some(k) = tex_key.as_ref() {
@@ -1748,8 +1749,9 @@ impl ZaloGuiApp {
                                             if cell_resp.hovered() {
                                                 painter.rect_stroke(
                                                     cell_rect,
-                                                    Rounding::same(8.0),
+                                                    CornerRadius::same(8),
                                                     Stroke::new(1.4_f32, pal.primary),
+                                                    egui::StrokeKind::Middle,
                                                 );
                                             }
                                             let resp = cell_resp
@@ -1846,11 +1848,11 @@ impl ZaloGuiApp {
                                 );
                             } else {
                                 for row in rows {
-                                    egui::Frame::none()
+                                    egui::Frame::NONE
                                         .fill(pal.bg_input)
                                         .stroke(Stroke::new(1.0_f32, pal.border))
-                                        .rounding(Rounding::same(8.0))
-                                        .inner_margin(Margin::symmetric(10.0, 6.0))
+                                        .corner_radius(CornerRadius::same(8))
+                                        .inner_margin(Margin::symmetric(10, 6))
                                         .show(ui, |ui| {
                                             ui.horizontal(|ui| {
                                                 ui.vertical(|ui| {
@@ -1967,11 +1969,11 @@ impl ZaloGuiApp {
                                     } else {
                                         row.subtitle.clone()
                                     };
-                                    egui::Frame::none()
+                                    egui::Frame::NONE
                                         .fill(pal.bg_input)
                                         .stroke(Stroke::new(1.0_f32, pal.border))
-                                        .rounding(Rounding::same(8.0))
-                                        .inner_margin(Margin::symmetric(10.0, 6.0))
+                                        .corner_radius(CornerRadius::same(8))
+                                        .inner_margin(Margin::symmetric(10, 6))
                                         .show(ui, |ui| {
                                             ui.horizontal(|ui| {
                                                 ui.vertical(|ui| {

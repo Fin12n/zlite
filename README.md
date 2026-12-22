@@ -19,12 +19,19 @@ Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối 
 > [!CAUTION]
 > **Miễn trừ trách nhiệm:** Dự án chỉ phục vụ học tập & nghiên cứu tương thích giao thức (*Educational & Interoperability Research Only*), **hoàn toàn phi thương mại** (không thu phí, không quảng cáo, không thu thập dữ liệu) và **không liên kết với VNG / Zalo**. Chi tiết pháp lý & cam kết gỡ bỏ trong 72h xem tại mục [Pháp lý & Ghi công](#-pháp-lý--ghi-công).
 
-![Giao diện ctdozlite Native trên Windows](docs/assets/demo-windows.png)
+![Giao diện ctdozlite v0.1.9 Native trên Windows 11](ctdozlite_landing/assets/app-real.png)
+
+| Cài đặt (Dark Mode) | Cài đặt (Light Mode) | Gợi ý `:emoji` (`#318`) |
+| :---: | :---: | :---: |
+| ![Cài đặt Dark Mode](ctdozlite_landing/assets/shot-settings-dark.webp) | ![Cài đặt Light Mode](ctdozlite_landing/assets/shot-settings-light.webp) | ![Gợi ý emoji shortcode](ctdozlite_landing/assets/shot-emoji.webp) |
+| **Nhãn dán & Emoji nổi** | **In ảnh trực tiếp (`#277`)** | **Gọi Video ZRTP thuần Rust** |
+| ![Popover Nhãn dán và Emoji](ctdozlite_landing/assets/shot-stickers.webp) | ![Cửa sổ in ảnh trực tiếp](ctdozlite_landing/assets/shot-print.webp) | ![Cửa sổ gọi video ZRTP](ctdozlite_landing/assets/shot-call.webp) |
 
 ---
 
-## Có gì mới trong v0.1.9
+## Có gì mới trong v0.2.0-beta & v0.1.9
 
+- **Thử nghiệm ([`v0.2.0-beta`](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.2.0-beta) — `eframe`/`egui 0.38.1`):** Nâng cấp toàn bộ tầng GUI lên `egui 0.38.1` ([PR #340](https://github.com/ctdoteam1110/ctdozlite/pull/340), dựng chữ `harfrust`/`skrifa`, sửa IME Telex Linux upstream), thêm **macOS Dock unread badge** (`1..99`, `99+`) và nén RAM mạnh hơn (**~10,6 – 12,9 MB** Private WS khi chờ, tự trim về **~31 MB** sau thao tác). Nhánh cũ `egui 0.29` được bảo tồn tại [`legacy/egui-0.29`](https://github.com/ctdoteam1110/ctdozlite/tree/legacy/egui-0.29).
 - **Ổn định ([`v0.1.9`](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.9) — mới nhất cho mọi người dùng):**
   - **Tin nhắn thoại (Voice) native, Cài đặt mới, Nhãn dán/Emoji nổi & gợi ý `:emoji` shortcode (`#285`, [#318](https://github.com/ctdoteam1110/ctdozlite/pull/318)):** Ghi âm/gửi/phát tin thoại tốc độ `1x`–`2x`, giao diện Cài đặt theo nhóm thẻ, popover Nhãn dán & Emoji nổi và gợi ý `:emoji` kèm đồng bộ vòng đời bản nháp/trả lời.
   - **Sao chép ảnh clipboard (`#306`), lưới album mosaic (`#280`), zoom `±25%` ([#282](https://github.com/ctdoteam1110/ctdozlite/pull/282)) & Tiếng Việt / English (`#261`):** Copy ảnh bitmap/PNG bằng `Ctrl+C`, lưu toàn bộ album và chuyển ngôn ngữ bền vững qua restart.
@@ -32,11 +39,12 @@ Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối 
   - **Hoàn thiện desktop Linux Wayland/X11/GNOME ([#311](https://github.com/ctdoteam1110/ctdozlite/pull/311), [#312](https://github.com/ctdoteam1110/ctdozlite/pull/312), [#313](https://github.com/ctdoteam1110/ctdozlite/pull/313), [#316](https://github.com/ctdoteam1110/ctdozlite/pull/316), [#317](https://github.com/ctdoteam1110/ctdozlite/pull/317), [#323](https://github.com/ctdoteam1110/ctdozlite/pull/323), [#324](https://github.com/ctdoteam1110/ctdozlite/pull/324)) & nền tảng video native ([#320](https://github.com/ctdoteam1110/ctdozlite/pull/320)–[#322](https://github.com/ctdoteam1110/ctdozlite/pull/322)):** Theme "Hệ thống" theo OS, gom nhóm thông báo D-Bus + avatar, mở cửa sổ từ tray, Wayland `app_id`, chống treo khi thoát Wayland/mất X11 và tách crate thu/giải mã video native. Xem chi tiết tại [Changelog v0.1.9](CHANGELOG.md#019---2026-12-21).
 - *Các bản phát hành trước ([`v0.1.8`](CHANGELOG.md#018---2026-12-15) · [`v0.1.7`](CHANGELOG.md#017---2026-12-12) · [`v0.1.6`](CHANGELOG.md#016---2026-12-08)):* Nâng cấp gọi thoại/video OpenH264 native & in ảnh trực tiếp (`#277`), Pure-Rust Phone Sync V2 ([#274](https://github.com/ctdoteam1110/ctdozlite/pull/274)), mã hóa `session_vault`, SQLite v8 đa tài khoản và trình xem trước 40+ định dạng.
 
-## ⚡ Hiệu năng thực tế (`v0.1.4` → `v0.1.8`)
+## ⚡ Hiệu năng thực tế (`v0.1.4` → `v0.2.0-beta`)
 
 | Chỉ số (Windows 11) | Zalo PC (Electron) | `ctdozlite` (Rust Native) |
 | :--- | :--- | :--- |
-| **RAM khi chờ (Working Set)** | 1.800 – 1.975 MB | **~97 MB** *(v0.1.7 / v0.1.8; tiết kiệm >94%)* |
+| **RAM khi chờ (Private WS / Task Manager)** | 1.800 – 1.975 MB | **~10,6 – 12,9 MB** *(v0.2.0-beta `egui 0.38.1`; tự trim về ~31 MB sau thao tác, đỉnh ~96,7 MB khi lướt ảnh/chat — tiết kiệm >95%)* |
+| **RAM Total Working Set** | 1.800 – 1.975 MB | **~25,7 – 30 MB** khi chờ · **~70,7 MB** trung bình 30s *(v0.1.8: ~97 MB)* |
 | **Số tiến trình nền** | 7 tiến trình | **1 tiến trình duy nhất** |
 | **Kích thước binary** | ~136 MB | **~47,6 MB** *(~17,2 MB khi strip symbols)* |
 | **Khởi động cửa sổ** | 2,5 – 4,0 giây | **~0,04 – 0,15 giây** |

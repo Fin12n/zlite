@@ -173,42 +173,42 @@ impl ThemePalette {
         visuals.selection.bg_fill = self.bg_selected;
         visuals.selection.stroke = Stroke::new(1.5_f32, self.primary);
 
-        let r = Rounding::same(8.0);
+        let r = CornerRadius::same(8);
         visuals.widgets.noninteractive.bg_fill = self.bg_app;
         visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, self.border);
         visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, self.text_primary);
-        visuals.widgets.noninteractive.rounding = r;
+        visuals.widgets.noninteractive.corner_radius = r;
 
         visuals.widgets.inactive.bg_fill = self.bg_elevated;
         visuals.widgets.inactive.weak_bg_fill = self.bg_elevated;
         visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, self.border);
         visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, self.text_primary);
-        visuals.widgets.inactive.rounding = r;
+        visuals.widgets.inactive.corner_radius = r;
 
         visuals.widgets.hovered.bg_fill = self.bg_hover;
         visuals.widgets.hovered.weak_bg_fill = self.bg_hover;
         visuals.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, self.primary);
         visuals.widgets.hovered.fg_stroke = Stroke::new(1.2_f32, self.text_primary);
-        visuals.widgets.hovered.rounding = r;
+        visuals.widgets.hovered.corner_radius = r;
 
         visuals.widgets.active.bg_fill = self.bg_selected;
         visuals.widgets.active.weak_bg_fill = self.bg_selected;
         visuals.widgets.active.bg_stroke = Stroke::new(1.5_f32, self.primary);
         visuals.widgets.active.fg_stroke = Stroke::new(1.5_f32, self.text_primary);
-        visuals.widgets.active.rounding = r;
+        visuals.widgets.active.corner_radius = r;
 
         visuals.widgets.open.bg_fill = self.bg_hover;
         visuals.widgets.open.weak_bg_fill = self.bg_hover;
         visuals.widgets.open.bg_stroke = Stroke::new(1.2_f32, self.primary);
         visuals.widgets.open.fg_stroke = Stroke::new(1.2_f32, self.text_primary);
-        visuals.widgets.open.rounding = r;
+        visuals.widgets.open.corner_radius = r;
 
-        visuals.menu_rounding = Rounding::same(10.0);
+        visuals.menu_corner_radius = CornerRadius::same(10);
         visuals.window_stroke = Stroke::new(1.0_f32, self.border);
         visuals.popup_shadow = egui::epaint::Shadow {
-            offset: Vec2::new(0.0, 6.0),
-            blur: 18.0,
-            spread: 0.0,
+            offset: [0, 6],
+            blur: 18,
+            spread: 0,
             color: Color32::from_black_alpha(if self.is_dark { 130 } else { 32 }),
         };
 
@@ -230,7 +230,7 @@ impl ThemePalette {
         // never reverts widgets (Buttons, TextEdits) back to default Light visuals.
         ctx.set_theme(target_theme);
         ctx.set_style_of(target_theme, style.clone());
-        ctx.set_style(style);
+        ctx.set_global_style(style);
     }
 
     /// Load either the built-in dark/light palette or apply custom overrides from `theme.json` (#7).
@@ -478,19 +478,34 @@ pub(super) fn animate_bool_scaled(
 
 /// Shared styled `egui::Frame` wrapper for standard text inputs (`Radius-Ladder` 8px).
 pub(super) fn styled_input_frame(pal: &ThemePalette, focused: bool) -> egui::Frame {
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(pal.bg_input)
         .stroke(Stroke::new(
             if focused { 1.4_f32 } else { 1.0_f32 },
             if focused { pal.primary } else { pal.border },
         ))
-        .rounding(Rounding::same(8.0))
-        .inner_margin(Margin::symmetric(10.0, 6.0))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(10, 6))
 }
 
 /// Font family identifier for SemiBold headings/labels (backed by `BeVietnamPro-SemiBold.ttf`).
 pub(super) fn font_family_semibold() -> egui::FontFamily {
     egui::FontFamily::Name("semibold".into())
+}
+
+/// Font family identifier for `Aa` handwriting/script styles (`Young`, `Pangolin`).
+pub(super) fn font_family_textfx_script() -> egui::FontFamily {
+    egui::FontFamily::Name("textfx_script".into())
+}
+
+/// Font family identifier for `Aa` serif styles.
+pub(super) fn font_family_textfx_serif() -> egui::FontFamily {
+    egui::FontFamily::Name("textfx_serif".into())
+}
+
+/// Font family identifier for `Aa` pixel/monospace styles.
+pub(super) fn font_family_textfx_mono() -> egui::FontFamily {
+    egui::FontFamily::Name("textfx_mono".into())
 }
 
 pub(super) fn parse_hex_color(s: &str) -> Option<Color32> {
@@ -1081,7 +1096,7 @@ pub(super) fn draw_icon_feed(painter: &egui::Painter, center: Pos2, size: f32, c
     let h = (size * 0.82).max(10.0);
     let sw = (size * 0.085).clamp(1.3, 1.8);
     let card = Rect::from_center_size(center, Vec2::new(w, h));
-    painter.rect_stroke(card, Rounding::same(3.0), Stroke::new(sw, color));
+    painter.rect_stroke(card, CornerRadius::same(3), Stroke::new(sw, color), egui::StrokeKind::Middle);
     let pad_x = w * 0.20;
     let left = card.left() + pad_x;
     let right = card.right() - pad_x;
@@ -1179,8 +1194,8 @@ pub(super) fn draw_icon_pause(
     let gap = (size * 0.22).max(3.0);
     let b1 = Rect::from_center_size(Pos2::new(center.x - gap, center.y), Vec2::new(bar_w, bar_h));
     let b2 = Rect::from_center_size(Pos2::new(center.x + gap, center.y), Vec2::new(bar_w, bar_h));
-    painter.rect_filled(b1, Rounding::same(1.0), color);
-    painter.rect_filled(b2, Rounding::same(1.0), color);
+    painter.rect_filled(b1, CornerRadius::same(1), color);
+    painter.rect_filled(b2, CornerRadius::same(1), color);
 }
 
 /// Draw a crisp vector clock icon (avoids missing `🕒` glyph boxes).
@@ -1492,7 +1507,7 @@ pub(super) fn render_toggle_switch(
     } else {
         pal.border
     };
-    ui.painter().rect_filled(rect, Rounding::same(10.0), bg);
+    ui.painter().rect_filled(rect, CornerRadius::same(10), bg);
 
     let knob_radius = 7.0_f32;
     let knob_x = if *value {
@@ -1545,9 +1560,14 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
 
     /// 1. Embed official Lucide Icon Font (vector glyphs for all UI icons)
     const LUCIDE_BYTES: &[u8] = include_bytes!("../assets/fonts/lucide.ttf");
+    let mut lucide_font = egui::FontData::from_static(LUCIDE_BYTES);
+    lucide_font.tweak = egui::FontTweak {
+        y_offset_factor: 0.05,
+        ..Default::default()
+    };
     fonts.font_data.insert(
         "lucide_font".to_owned(),
-        egui::FontData::from_static(LUCIDE_BYTES),
+        std::sync::Arc::new(lucide_font),
     );
 
     // 2. Bundled Vietnamese sans-serif (Regular + SemiBold) so diacritics & bold headings
@@ -1556,11 +1576,11 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
     const BUNDLED_SANS_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/BeVietnamPro-SemiBold.ttf");
     fonts.font_data.insert(
         "bundled_sans".to_owned(),
-        egui::FontData::from_static(BUNDLED_SANS),
+        std::sync::Arc::new(egui::FontData::from_static(BUNDLED_SANS)),
     );
     fonts.font_data.insert(
         "bundled_sans_semibold".to_owned(),
-        egui::FontData::from_static(BUNDLED_SANS_SEMIBOLD),
+        std::sync::Arc::new(egui::FontData::from_static(BUNDLED_SANS_SEMIBOLD)),
     );
     use_bundled_emoji_font(&mut fonts);
 
@@ -1577,7 +1597,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 if let Ok(font_data) = std::fs::read(path) {
                     fonts.font_data.insert(
                         "selected_font".to_owned(),
-                        egui::FontData::from_owned(font_data),
+                        std::sync::Arc::new(egui::FontData::from_owned(font_data)),
                     );
                     selected_font_loaded = true;
                     break;
@@ -1596,7 +1616,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 if let Ok(font_data) = std::fs::read(path) {
                     fonts.font_data.insert(
                         "selected_font".to_owned(),
-                        egui::FontData::from_owned(font_data),
+                        std::sync::Arc::new(egui::FontData::from_owned(font_data)),
                     );
                     selected_font_loaded = true;
                     break;
@@ -1612,7 +1632,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 if let Ok(font_data) = std::fs::read(path) {
                     fonts.font_data.insert(
                         "selected_font".to_owned(),
-                        egui::FontData::from_owned(font_data),
+                        std::sync::Arc::new(egui::FontData::from_owned(font_data)),
                     );
                     selected_font_loaded = true;
                     break;
@@ -1626,11 +1646,11 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 include_bytes!("../assets/fonts/OpenSans-SemiBold.ttf");
             fonts.font_data.insert(
                 "selected_font".to_owned(),
-                egui::FontData::from_static(OPEN_SANS),
+                std::sync::Arc::new(egui::FontData::from_static(OPEN_SANS)),
             );
             fonts.font_data.insert(
                 "selected_font_semibold".to_owned(),
-                egui::FontData::from_static(OPEN_SANS_SEMIBOLD),
+                std::sync::Arc::new(egui::FontData::from_static(OPEN_SANS_SEMIBOLD)),
             );
             selected_font_loaded = true;
         }
@@ -1641,7 +1661,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
             if let Ok(font_data) = std::fs::read(font_choice.trim()) {
                 fonts.font_data.insert(
                     "selected_font".to_owned(),
-                    egui::FontData::from_owned(font_data),
+                    std::sync::Arc::new(egui::FontData::from_owned(font_data)),
                 );
                 selected_font_loaded = true;
             }
@@ -1670,7 +1690,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         if let Ok(font_data) = std::fs::read(path) {
             fonts.font_data.insert(
                 "vietnamese_font".to_owned(),
-                egui::FontData::from_owned(font_data),
+                std::sync::Arc::new(egui::FontData::from_owned(font_data)),
             );
             break;
         }
@@ -1693,7 +1713,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         if let Ok(font_data) = std::fs::read(path) {
             fonts
                 .font_data
-                .insert("cjk_font".to_owned(), egui::FontData::from_owned(font_data));
+                .insert("cjk_font".to_owned(), std::sync::Arc::new(egui::FontData::from_owned(font_data)));
             break;
         }
     }
@@ -1713,7 +1733,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         if let Ok(font_data) = std::fs::read(path) {
             fonts
                 .font_data
-                .insert("symbol_font".to_owned(), egui::FontData::from_owned(font_data));
+                .insert("symbol_font".to_owned(), std::sync::Arc::new(egui::FontData::from_owned(font_data)));
             break;
         }
     }
@@ -1779,6 +1799,70 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         semibold.push("symbol_font".to_owned());
     }
 
+    let load_os_font_first = |fonts: &mut egui::FontDefinitions, key: &str, paths: &[&str]| {
+        for p in paths {
+            if let Ok(bytes) = std::fs::read(p) {
+                fonts
+                    .font_data
+                    .insert(key.to_owned(), egui::FontData::from_owned(bytes).into());
+                return true;
+            }
+        }
+        false
+    };
+    let script_loaded = load_os_font_first(
+        &mut fonts,
+        "os_textfx_script",
+        &[
+            "C:/Windows/Fonts/segoepr.ttf",
+            "C:/Windows/Fonts/comic.ttf",
+            "/System/Library/Fonts/Supplemental/ChalkboardSE.ttc",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+        ],
+    );
+    let serif_loaded = load_os_font_first(
+        &mut fonts,
+        "os_textfx_serif",
+        &[
+            "C:/Windows/Fonts/georgia.ttf",
+            "C:/Windows/Fonts/times.ttf",
+            "/System/Library/Fonts/Supplemental/Georgia.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+        ],
+    );
+    let mono_fx_loaded = load_os_font_first(
+        &mut fonts,
+        "os_textfx_mono",
+        &[
+            "C:/Windows/Fonts/consola.ttf",
+            "/System/Library/Fonts/Menlo.ttc",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        ],
+    );
+
+    let has_vn = fonts.font_data.contains_key("vietnamese_font");
+    let has_cjk = fonts.font_data.contains_key("cjk_font");
+    for (fam, os_key, loaded) in [
+        (font_family_textfx_script(), "os_textfx_script", script_loaded),
+        (font_family_textfx_serif(), "os_textfx_serif", serif_loaded),
+        (font_family_textfx_mono(), "os_textfx_mono", mono_fx_loaded),
+    ] {
+        let entry = fonts.families.entry(fam).or_default();
+        if loaded {
+            entry.push(os_key.to_owned());
+        }
+        entry.push("bundled_sans".to_owned());
+        entry.push(EMOJI_FONT.to_owned());
+        if has_vn {
+            entry.push("vietnamese_font".to_owned());
+        }
+        if has_cjk {
+            entry.push("cjk_font".to_owned());
+        }
+        entry.push("lucide_font".to_owned());
+    }
+
     ctx.set_fonts(fonts);
 }
 
@@ -1797,7 +1881,7 @@ fn use_bundled_emoji_font(fonts: &mut egui::FontDefinitions) {
     fonts.font_data.remove(BUILTIN_EMOJI);
     fonts.font_data.insert(
         EMOJI_FONT.to_owned(),
-        egui::FontData::from_static(NOTO_EMOJI),
+        std::sync::Arc::new(egui::FontData::from_static(NOTO_EMOJI)),
     );
     for family in fonts.families.values_mut() {
         for name in family.iter_mut().filter(|name| *name == BUILTIN_EMOJI) {
@@ -1814,17 +1898,17 @@ pub(super) fn style_context_menu(ui: &mut egui::Ui, pal: &ThemePalette, width: f
     ui.spacing_mut().button_padding = Vec2::new(8.0, 4.0);
     ui.spacing_mut().interact_size.y = 28.0;
     let v = ui.visuals_mut();
-    let r = Rounding::same(6.0);
+    let r = CornerRadius::same(6);
     v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
     v.widgets.hovered.weak_bg_fill = pal.bg_hover;
     v.widgets.hovered.bg_stroke = Stroke::NONE;
-    v.widgets.hovered.rounding = r;
+    v.widgets.hovered.corner_radius = r;
     v.widgets.open.weak_bg_fill = pal.bg_selected;
     v.widgets.open.bg_stroke = Stroke::NONE;
-    v.widgets.open.rounding = r;
+    v.widgets.open.corner_radius = r;
     v.widgets.active.weak_bg_fill = pal.bg_selected;
     v.widgets.active.bg_stroke = Stroke::NONE;
-    v.widgets.active.rounding = r;
+    v.widgets.active.corner_radius = r;
 }
 
 pub(super) fn context_menu_item(
@@ -1842,7 +1926,7 @@ pub(super) fn context_menu_item(
         } else {
             pal.bg_hover
         };
-        ui.painter().rect_filled(rect, Rounding::same(6.0), fill);
+        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     }
     let text_col = if is_danger {
         pal.danger_text
@@ -1887,7 +1971,7 @@ pub(super) fn context_menu_color_dot_item(
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 26.0), Sense::click());
     if checked || resp.hovered() {
         let fill = if checked { pal.bg_selected } else { pal.bg_hover };
-        ui.painter().rect_filled(rect, Rounding::same(6.0), fill);
+        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     }
     ui.painter()
         .circle_filled(Pos2::new(rect.left() + 13.0, rect.center().y), 4.0, dot_col);
@@ -1946,7 +2030,7 @@ pub fn clickable_row_with_bg(
             bg_idx,
             egui::Shape::rect_filled(
                 resp.rect.expand2(Vec2::new(6.0, 2.0)),
-                Rounding::same(6.0),
+                CornerRadius::same(6),
                 hover_fill,
             ),
         );

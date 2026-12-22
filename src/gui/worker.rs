@@ -780,6 +780,13 @@ pub enum WorkerCmd {
         text: String,
         is_group: bool,
     },
+    /// Send a text message with rich [`crate::chat::TextEffect`] (`Aa` font/color/size).
+    SendStyledMessage {
+        to_id: String,
+        text: String,
+        is_group: bool,
+        text_effect: crate::chat::TextEffect,
+    },
     SendQuote {
         to_id: String,
         text: String,
@@ -983,6 +990,7 @@ pub enum WorkerCmd {
     },
     /// Reload pinned board items for one conversation (server is the source of truth).
     RefreshBoardPins {
+        epoch: u64,
         thread_id: String,
         is_group: bool,
     },
@@ -996,13 +1004,14 @@ pub enum WorkerCmd {
         poll_id: String,
         option_ids: Vec<i64>,
     },
-    /// Pin/unpin a single chat message through the group-board API (#119 follow-up).
+    /// Pin/unpin a single chat message through the group/friend board API (#119 follow-up).
     PinMessage {
+        epoch: u64,
         thread_id: String,
         is_group: bool,
         msg: crate::chat::ChatMessage,
         pin: bool,
-        /// Board topic id, required to unpin a previously pinned message.
+        /// Board topic id, required to unpin a previously pinned message (resolved from server if empty).
         topic_id: String,
     },
     MarkThreadUnread {
@@ -1433,11 +1442,24 @@ pub enum WorkerCmd {
     SetProxy {
         proxy_url: String,
     },
+    /// Answer with the proxy applied to the live session (`None` = direct), for short-lived
+    /// clients started outside the worker.
+    QueryAppliedProxy {
+        reply: std::sync::mpsc::SyncSender<Option<String>>,
+    },
+    /// Download an attachment for the account `origin` (checked against the live session
+    /// before the transfer starts).
     DownloadFile {
+        origin: crate::download::DownloadOrigin,
         url: String,
         file_name: String,
         download_dir: String,
         backup_scope: std::sync::Arc<BackupMediaScope>,
+    },
+    /// Stop the attachment download `id` (from `GuiEvent::DownloadStarted`) and remove its
+    /// partial file.
+    CancelDownload {
+        id: u64,
     },
     /// Save a photo or video into the configured user download directory
     /// (falling back to [`crate::account_manager::os_downloads_dir`]);
@@ -1506,6 +1528,18 @@ static BACKUP_RUNNING: std::sync::atomic::AtomicBool =
 
 pub(crate) static WORKER_TX: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<WorkerCmd>> =
     std::sync::OnceLock::new();
+
+/// The proxy applied to the live session (`Some(None)` = direct), asked from the worker.
+/// `None` when the worker does not answer in time: the caller must then not connect at all.
+/// Blocks; call it only from a background thread, never from the UI thread.
+pub(super) fn applied_proxy_blocking() -> Option<Option<String>> {
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    WORKER_TX
+        .get()?
+        .send(WorkerCmd::QueryAppliedProxy { reply })
+        .ok()?;
+    answer.recv_timeout(Duration::from_secs(10)).ok()
+}
 
 static QR_LOGIN_ACTIVE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -2302,7 +2336,7 @@ async fn forget_lock_and_sign_out_all_in(
     abort_pending_login_tasks(current_qr_task, current_password_task);
     clear_thread_and_legacy_caches_in(data_dir);
     call_bridge.end_call();
-    crate::account_manager::set_active_uin("");
+    activate_account("");
     reset_archived_chat_version();
     {
         let mut s = session.lock().await;
@@ -2857,7 +2891,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                     let s = session.lock().await.clone();
                     if let Some(li) = s.login.as_ref() {
                         if !li.uin.is_empty() {
-                            crate::account_manager::set_active_uin(&li.uin);
+                            activate_account(&li.uin);
                             let account = li.uin.clone();
                             let cloud_id = li.send2me_id.clone();
                             let epoch = crate::account_manager::account_epoch();
@@ -3401,6 +3435,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         let mut ws_rx: Option<
                             tokio::sync::mpsc::UnboundedReceiver<crate::socket::WsEvent>,
                         > = None;
+                        let mut ws_status: Option<
+                            tokio::sync::watch::Receiver<crate::socket::LinkStatus>,
+                        > = None;
+                        // Credentials the server refused over AUTHEN wait out a cooldown
+                        // before a new socket; the HTTP path still decides about expiry.
+                        let mut ws_refused: Option<crate::socket::RefusedCredentials> = None;
                         let mut ws_sek = String::new();
                         let mut ws_uin = String::new();
                         loop {
@@ -3413,12 +3453,19 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .map(|l| l.uin.as_str())
                                     .unwrap_or_default()
                                     .to_string();
+                                let refused = ws_refused
+                                    .as_ref()
+                                    .is_some_and(|r| r.holds_now(&cur_uin, &cur_sek));
                                 if !cur_sek.is_empty()
+                                    && !refused
                                     && (ws_rx.is_none() || ws_sek != cur_sek || ws_uin != cur_uin)
                                 {
                                     ws_sek = cur_sek;
                                     ws_uin = cur_uin;
-                                    ws_rx = Some(crate::socket::spawn(s_snap.clone()));
+                                    let (rx, status) =
+                                        crate::socket::spawn_with_status(s_snap.clone());
+                                    ws_rx = Some(rx);
+                                    ws_status = Some(status);
                                     // E2EE: register our Signal bundle once the
                                     // socket is up (mirrors Zalo PC initialize:
                                     // GET_KEY_ID then SUBMIT_BUNDLE when stale).
@@ -3697,7 +3744,27 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             }
                                         }
                                         Ok(None) => {
+                                            let rejected = ws_status.as_ref().is_some_and(|st| {
+                                                matches!(
+                                                    *st.borrow(),
+                                                    crate::socket::LinkStatus::AuthRejected { .. }
+                                                )
+                                            });
+                                            if rejected {
+                                                let next = crate::socket::RefusedCredentials::after_refusal_now(
+                                                    ws_refused.as_ref(),
+                                                    &ws_uin,
+                                                    &ws_sek,
+                                                );
+                                                crate::logger::log_sync(&format!(
+                                                    "WS session refused by the server (strike {}), waiting {}s before reconnecting",
+                                                    next.strikes(),
+                                                    crate::socket::auth_rejection_cooldown(next.strikes()).as_secs()
+                                                ));
+                                                ws_refused = Some(next);
+                                            }
                                             ws_rx = None;
+                                            ws_status = None;
                                             tokio::time::sleep(Duration::from_secs(2)).await;
                                         }
                                         Err(_) => {}
@@ -3707,6 +3774,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             } else {
                                 ws_rx = None;
+                                ws_status = None;
                                 ws_sek.clear();
                                 ws_uin.clear();
                                 tokio::time::sleep(Duration::from_secs(3)).await;
@@ -4118,7 +4186,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 &mut current_password_task,
                             );
                             let _ = std::fs::remove_file("session.json");
-                            crate::account_manager::set_active_uin("");
+                            activate_account("");
                             reset_worker_session_state(&session, &poll_state, &ctrl_poll_state)
                                 .await;
                             let _ = gui_tx.send(GuiEvent::LoggedOut);
@@ -4177,7 +4245,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     let name = s.login.as_ref().map(|l| l.display_name.clone()).unwrap_or_default();
                                     let ava = s.login.as_ref().and_then(|l| if l.avatar.is_empty() { None } else { Some(l.avatar.clone()) });
                                     let send2me_id = s.login.as_ref().map(|l| l.send2me_id.clone()).unwrap_or_default();
-                                    crate::account_manager::set_active_uin(&uin);
+                                    activate_account(&uin);
                                     let epoch = crate::account_manager::account_epoch();
                                     reset_archived_chat_version();
                                     drop(s);
@@ -4300,11 +4368,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             egui_ctx.request_repaint();
                         }
                         WorkerCmd::RefreshBoardPins {
+                            epoch,
                             thread_id,
                             is_group,
                         } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
+                            let ctx = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
                                 let result =
@@ -4314,10 +4384,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     Err(e) => (Vec::new(), Some(e.to_string())),
                                 };
                                 let _ = gui_tx_clone.send(GuiEvent::BoardPinsUpdated {
+                                    epoch,
                                     thread_id,
                                     topics,
                                     error,
                                 });
+                                ctx.request_repaint();
                             });
                         }
                         WorkerCmd::FetchPoll { poll_id } => {
@@ -4377,6 +4449,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::PinMessage {
+                            epoch,
                             thread_id,
                             is_group,
                             msg,
@@ -4385,38 +4458,26 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
+                            let ctx = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
                                 let result = if pin {
                                     crate::chat::pin_message(&s, &thread_id, is_group, &msg).await
                                 } else {
-                                    crate::chat::unpin_message(&s, &thread_id, is_group, &topic_id)
-                                        .await
+                                    crate::chat::unpin_message_for_msg(
+                                        &s, &thread_id, is_group, &topic_id, &msg,
+                                    )
+                                    .await
                                 };
                                 match result {
                                     Ok(v) => {
-                                        // The server answers with the board topic; keep its id so a
-                                        // later unpin targets the right item. `data` may be a JSON
-                                        // object or a JSON string, depending on the endpoint.
-                                        let data = match v.get("data") {
-                                            Some(serde_json::Value::String(txt)) => {
-                                                serde_json::from_str::<serde_json::Value>(txt)
-                                                    .unwrap_or(serde_json::Value::Null)
-                                            }
-                                            Some(other) => other.clone(),
-                                            None => serde_json::Value::Null,
+                                        let topic = if pin {
+                                            crate::chat::extract_created_topic_id(&v)
+                                        } else {
+                                            String::new()
                                         };
-                                        let pick = |val: &serde_json::Value| {
-                                            val.as_str()
-                                                .map(str::to_string)
-                                                .or_else(|| val.as_i64().map(|n| n.to_string()))
-                                        };
-                                        let topic = pick(&data)
-                                            .or_else(|| data.pointer("/topic/id").and_then(pick))
-                                            .or_else(|| data.pointer("/id").and_then(pick))
-                                            .or_else(|| data.pointer("/topicId").and_then(pick))
-                                            .unwrap_or_default();
                                         let _ = gui_tx_clone.send(GuiEvent::MessagePinResult {
+                                            epoch,
                                             thread_id,
                                             msg_id: msg.id.clone(),
                                             pin,
@@ -4426,6 +4487,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                     Err(e) => {
                                         let _ = gui_tx_clone.send(GuiEvent::MessagePinResult {
+                                            epoch,
                                             thread_id,
                                             msg_id: msg.id.clone(),
                                             pin,
@@ -4434,6 +4496,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         });
                                     }
                                 }
+                                ctx.request_repaint();
                             });
                         }
                         WorkerCmd::PinThread {
@@ -4719,7 +4782,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 continue;
                             }
                             QR_LOGIN_ACTIVE.store(true, std::sync::atomic::Ordering::SeqCst);
-                            crate::account_manager::set_active_uin("");
+                            activate_account("");
                             reset_archived_chat_version();
                             if let Some(task) = current_qr_task.take() {
                                 task.abort();
@@ -4832,7 +4895,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                             .as_ref()
                                                             .map(|l| l.uin.clone())
                                                             .unwrap_or_default();
-                                                        crate::account_manager::set_active_uin(&uin);
+                                                        activate_account(&uin);
                                                         let login_epoch =
                                                             crate::account_manager::account_epoch();
                                                         reset_archived_chat_version();
@@ -6655,6 +6718,62 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             });
                         }
+                        WorkerCmd::SendStyledMessage {
+                            to_id,
+                            text,
+                            is_group,
+                            text_effect,
+                        } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let client_id = crate::chat::next_client_message_id();
+                                let res = if is_group {
+                                    crate::chat::send_group_message_with_client_id_and_effect(
+                                        &s,
+                                        &to_id,
+                                        &text,
+                                        client_id,
+                                        Some(&text_effect),
+                                    )
+                                    .await
+                                } else {
+                                    crate::chat::send_message_with_client_id_and_effect(
+                                        &s,
+                                        &to_id,
+                                        &text,
+                                        client_id,
+                                        Some(&text_effect),
+                                    )
+                                    .await
+                                };
+                                match res {
+                                    Ok(resp) => {
+                                        let msg_id = extract_msg_id(&resp);
+                                        let _ = gui_tx_clone.send(GuiEvent::StyledMessageSent {
+                                            client_message_id: client_id.to_string(),
+                                            thread_id: to_id,
+                                            text,
+                                            msg_id,
+                                            text_effect,
+                                        });
+                                        ctx_clone.request_repaint();
+                                    }
+                                    Err(e) => {
+                                        let err_s = e.to_string();
+                                        crate::logger::log_error("gui::send_styled_message", &err_s);
+                                        let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            thread_id: to_id,
+                                            text,
+                                            error: err_s,
+                                        });
+                                        ctx_clone.request_repaint();
+                                    }
+                                }
+                            });
+                        }
                         WorkerCmd::SendMessage {
                             to_id,
                             text,
@@ -7356,9 +7475,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         } => {
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
+                            let session_clone = session.clone();
                             tokio::spawn(async move {
+                                let proxy = session_clone.lock().await.proxy_url.clone();
                                 let fetched = if crate::chat::is_allowed_zinstant_url(&url) {
-                                    fetch_and_parse_zinstant_card(&url, &base_card).await
+                                    fetch_and_parse_zinstant_card(&url, &base_card, proxy.as_deref()).await
                                 } else {
                                     None
                                 };
@@ -8601,7 +8722,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             }
                             current_password_task = Some(tokio::spawn(async move {
                                 let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(
-                                    "Đang xác thực tài khoản…".into(),
+                                    crate::login_error::AUTHENTICATING_STATUS.into(),
                                 ));
                                 ctx_clone.request_repaint();
                                 let mut s = session_clone.lock().await;
@@ -8626,7 +8747,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     .as_ref()
                                                     .map(|l| l.uin.clone())
                                                     .unwrap_or_default();
-                                                crate::account_manager::set_active_uin(&uin);
+                                                activate_account(&uin);
                                                 let login_epoch =
                                                     crate::account_manager::account_epoch();
                                                 reset_archived_chat_version();
@@ -8747,8 +8868,14 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         }
                                     }
                                     Err(e) => {
-                                        let _ = gui_tx_clone
-                                            .send(GuiEvent::LoginFailed(e.to_string()));
+                                        let failure =
+                                            crate::login_error::LoginFailure::classify(&e);
+                                        crate::logger::log_error(
+                                            "gui::login_password",
+                                            &failure.log_line(),
+                                        );
+                                        crate::logger::log_login_failure(&failure.log_line());
+                                        let _ = gui_tx_clone.send(GuiEvent::LoginFailed(failure));
                                         ctx_clone.request_repaint();
                                     }
                                 }
@@ -11389,6 +11516,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             });
                         }
+                        WorkerCmd::QueryAppliedProxy { reply } => {
+                            let session_clone = session.clone();
+                            tokio::spawn(async move {
+                                let proxy = session_clone.lock().await.proxy_url.clone();
+                                let _ = reply.try_send(proxy);
+                            });
+                        }
                         WorkerCmd::SetProxy { proxy_url } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
@@ -11396,10 +11530,16 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             tokio::spawn(async move {
                                 let res = {
                                     let mut s = session_clone.lock().await;
+                                    let before = s.proxy_url.clone();
                                     let r = s
                                         .set_proxy(Some(&proxy_url))
                                         .map_err(|e| e.to_string());
                                     if r.is_ok() {
+                                        // The running socket still uses the old route: end it so
+                                        // the supervisor reconnects through the new proxy.
+                                        if s.proxy_url != before {
+                                            crate::socket::revoke_active_owner();
+                                        }
                                         let _ = s.save_to_file("session.json");
                                     }
                                     r
@@ -11409,6 +11549,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::DownloadFile {
+                            origin,
                             url,
                             file_name,
                             download_dir,
@@ -11430,21 +11571,35 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 });
                                 continue;
                             }
+                            let (ticket, mut cancel) =
+                                DownloadTicket::start(origin, file_name.clone(), gui_tx.clone());
                             let session_clone = session.clone();
-                            let gui_tx_clone = gui_tx.clone();
-                            let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
-                                let client = session_clone.lock().await.http.clone();
-                                let res = download_attachment_with_original_name(
-                                    &client,
-                                    &url,
-                                    &file_name,
-                                    &download_dir,
+                                let res = match download_client_for(
+                                    &session_clone,
+                                    &ticket.origin,
+                                    &mut cancel,
                                 )
-                                .await;
-                                let _ = gui_tx_clone.send(GuiEvent::FileDownloaded(res));
-                                ctx_clone.request_repaint();
+                                .await
+                                {
+                                    Ok(client) => {
+                                        download_attachment_with_original_name(
+                                            client,
+                                            &url,
+                                            &file_name,
+                                            &download_dir,
+                                            cancel,
+                                            ticket.reporter(),
+                                        )
+                                        .await
+                                    }
+                                    Err(e) => Err(e),
+                                };
+                                ticket.finish(res);
                             });
+                        }
+                        WorkerCmd::CancelDownload { id } => {
+                            DOWNLOADS.cancel(id);
                         }
                         WorkerCmd::SaveMedia {
                             url,
@@ -11559,7 +11714,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     ctx_clone.request_repaint();
                                     return;
                                 }
-                                let client = session_clone.lock().await.http.clone();
+                                let client = session_clone.lock().await.trusted_download_client().clone();
                                 let result = save_media_to_downloads(
                                     &client,
                                     &url,
@@ -11707,19 +11862,40 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
-                                let client = { session_clone.lock().await.clone().http };
-                                let res = download_preview_bytes(&client, &url).await;
+                                let req = {
+                                    let s = session_clone.lock().await;
+                                    s.build_trusted_download_request(
+                                        &url,
+                                        std::time::Duration::from_secs(60),
+                                    )
+                                };
+                                let res = match req {
+                                    Ok(rb) => download_preview_bytes(rb).await,
+                                    Err(_) => Err(
+                                        "Từ chối xem trước URL ngoài hệ thống Zalo.".to_string(),
+                                    ),
+                                };
                                 match res {
                                     Ok(bytes) => {
                                         let ext = crate::chat::attachment_file_extension(&file_name);
                                         let extracted = tokio::task::spawn_blocking(move || {
                                             let text_res =
                                                 crate::doc_preview::extract_text(&bytes, &ext);
-                                            let page_pngs = crate::doc_preview::render_visual_pages(
-                                                &bytes,
-                                                &ext,
-                                                crate::doc_preview::MAX_PREVIEW_PAGES,
-                                            );
+                                            let skip_visual = text_res
+                                                .as_ref()
+                                                .err()
+                                                .is_some_and(|e| {
+                                                    e.contains("File quá lớn để xem trước")
+                                                });
+                                            let page_pngs = if skip_visual {
+                                                Vec::new()
+                                            } else {
+                                                crate::doc_preview::render_visual_pages(
+                                                    &bytes,
+                                                    &ext,
+                                                    crate::doc_preview::MAX_PREVIEW_PAGES,
+                                                )
+                                            };
                                             let thumb = page_pngs.first().and_then(|png| {
                                                 let dyn_img = image::load_from_memory(png).ok()?;
                                                 let small = if dyn_img.width() > 360 || dyn_img.height() > 480 {
@@ -12309,16 +12485,188 @@ pub(crate) async fn stream_response_to_unique_file(
     Ok((final_name, dest_path))
 }
 
+/// Cancel switches of the attachment downloads in flight.
+static DOWNLOADS: crate::download::Registry = crate::download::Registry::new();
+
+/// Make `uin` the active account (empty when signed out). The session behind it is being
+/// replaced or cleared, so every attachment download in flight is cancelled first.
+fn activate_account(uin: &str) {
+    DOWNLOADS.cancel_all();
+    crate::account_manager::set_active_uin(uin);
+}
+
+/// One attachment download as the worker tracks it. Dropping it (normal end, or the task
+/// being aborted) unregisters the download and tells the GUI, stamped with the account
+/// that asked for it, so the notice never outlives the transfer.
+struct DownloadTicket {
+    registration: crate::download::Registration,
+    origin: crate::download::DownloadOrigin,
+    gui_tx: GuiTx,
+    result: Option<Result<(String, String), String>>,
+}
+
+impl DownloadTicket {
+    fn start(
+        origin: crate::download::DownloadOrigin,
+        file_name: String,
+        gui_tx: GuiTx,
+    ) -> (Self, tokio::sync::watch::Receiver<bool>) {
+        let (registration, cancel) = DOWNLOADS.register();
+        let _ = gui_tx.send(GuiEvent::DownloadStarted {
+            id: registration.id(),
+            origin: origin.clone(),
+            file_name,
+        });
+        (
+            Self {
+                registration,
+                origin,
+                gui_tx,
+                result: None,
+            },
+            cancel,
+        )
+    }
+
+    fn reporter(&self) -> DownloadReporter {
+        DownloadReporter {
+            id: self.registration.id(),
+            origin: self.origin.clone(),
+            gui_tx: self.gui_tx.clone(),
+        }
+    }
+
+    fn finish(mut self, result: Result<(String, String), String>) {
+        self.result = Some(result);
+    }
+}
+
+impl Drop for DownloadTicket {
+    fn drop(&mut self) {
+        let _ = self.gui_tx.send(GuiEvent::DownloadFinished {
+            id: self.registration.id(),
+            origin: self.origin.clone(),
+            result: self.result.take(),
+        });
+    }
+}
+
+/// Sends progress of one download to the GUI (`GuiTx::send` also wakes the GUI).
+struct DownloadReporter {
+    id: u64,
+    origin: crate::download::DownloadOrigin,
+    gui_tx: GuiTx,
+}
+
+impl DownloadReporter {
+    fn report(&self, received: u64, total: Option<u64>) {
+        let _ = self.gui_tx.send(GuiEvent::DownloadProgress {
+            id: self.id,
+            origin: self.origin.clone(),
+            received,
+            total,
+        });
+    }
+}
+
+/// [`crate::download::Fetch`] over the session's download client. Errors drop the URL
+/// (`without_url`), so a signed link never reaches a toast or a log.
+struct HttpFetch {
+    client: reqwest::Client,
+    url: String,
+}
+
+impl crate::download::Fetch for HttpFetch {
+    fn fetch(
+        &mut self,
+        resume: Option<crate::download::Resume>,
+    ) -> crate::download::FetchFuture<'_> {
+        let mut req = self.client.get(&self.url);
+        if let Some(r) = resume {
+            req = req
+                .header(reqwest::header::RANGE, crate::download::range_header(r.from))
+                .header(reqwest::header::IF_RANGE, r.etag);
+        }
+        Box::pin(async move {
+            let resp = req.send().await.map_err(|e| e.without_url().to_string())?;
+            let header = |name: reqwest::header::HeaderName| {
+                resp.headers()
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned)
+            };
+            let head = crate::download::Head {
+                status: resp.status().as_u16(),
+                content_length: resp.content_length(),
+                accept_ranges: header(reqwest::header::ACCEPT_RANGES),
+                etag: header(reqwest::header::ETAG),
+                content_range: header(reqwest::header::CONTENT_RANGE),
+            };
+            let body: crate::download::Body =
+                Box::pin(futures_util::stream::unfold(resp, |mut r| async move {
+                    match r.chunk().await {
+                        Ok(Some(bytes)) => Some((Ok(crate::download::Chunk::new(bytes)), r)),
+                        Ok(None) => None,
+                        Err(e) => Some((Err(e.without_url().to_string()), r)),
+                    }
+                }));
+            Ok(crate::download::Reply { head, body })
+        })
+    }
+}
+
+/// Take the download client of the live session, only while it still belongs to `origin`,
+/// checked under the session lock. Waiting for the lock ends at once on cancel.
+async fn download_client_for(
+    session: &tokio::sync::Mutex<Session>,
+    origin: &crate::download::DownloadOrigin,
+    cancel: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<reqwest::Client, String> {
+    let s = tokio::select! {
+        biased;
+        _ = crate::download::cancelled(cancel) => {
+            return Err(crate::download::DownloadError::Cancelled.to_string());
+        }
+        s = session.lock() => s,
+    };
+    if *cancel.borrow() {
+        return Err(crate::download::DownloadError::Cancelled.to_string());
+    }
+    let session_uin = s.login.as_ref().map(|l| l.uin.as_str());
+    if !crate::download::session_still_owns(
+        origin,
+        session_uin,
+        &crate::account_manager::active_uin(),
+        crate::account_manager::account_epoch(),
+    ) {
+        crate::logger::log_error(
+            "worker::download",
+            "warning: dropped attachment download: account changed",
+        );
+        return Err("Tài khoản đã đổi, đã dừng tải tập tin.".into());
+    }
+    s.download_client().map_err(|_| {
+        crate::logger::log_error("worker::download", "download client could not be built");
+        "Không tạo được kết nối tải tập tin.".to_string()
+    })
+}
+
 /// Download a Zalo file attachment (`share.file` / `chat.file` / `/renewMedia`) and save it
 /// directly inside the resolved user download directory using the sender's original filename
-/// instead of `renewMedia.doc` (#74), streaming directly to disk without buffering the whole
-/// file in RAM.
+/// instead of `renewMedia.doc` (#74). The transfer itself is [`crate::download::download`]:
+/// idle-bounded, cancellable, resumable only when safe, and leaving no file behind on
+/// failure.
 async fn download_attachment_with_original_name(
-    client: &reqwest::Client,
+    client: reqwest::Client,
     url: &str,
     file_name: &str,
     download_dir: &str,
+    mut cancel: tokio::sync::watch::Receiver<bool>,
+    reporter: DownloadReporter,
 ) -> Result<(String, String), String> {
+    if !crate::endpoints::is_trusted_zalo_download_url(url) {
+        return Err("Từ chối tải tập tin từ URL ngoài hệ thống Zalo.".to_string());
+    }
     let dl_dir = download_dir.to_owned();
     let target_dir = tokio::task::spawn_blocking(move || {
         crate::storage_manager::ensure_writable_download_dir(&dl_dir)
@@ -12327,18 +12675,15 @@ async fn download_attachment_with_original_name(
     .map_err(|e| format!("Lỗi tác vụ kiểm tra thư mục tải về: {e}"))??;
 
     let clean_name = crate::chat::resolve_attachment_file_name(Some(file_name), file_name, url);
-    let mut resp = client
-        .get(url)
-        .send()
+    let mut fetch = HttpFetch {
+        client,
+        url: url.to_owned(),
+    };
+    let mut on_progress = |n: u64, total: Option<u64>| reporter.report(n, total);
+    crate::download::download(&mut fetch, target_dir, clean_name, &mut cancel, &mut on_progress)
         .await
-        .map_err(|e| format!("Không thể tải tập tin: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("Máy chủ trả về mã HTTP {}", resp.status()));
-    }
-
-    let (final_name, dest_path) =
-        stream_response_to_unique_file(&mut resp, target_dir, clean_name).await?;
-    Ok((final_name, dest_path.display().to_string()))
+        .map(|(name, path)| (name, path.display().to_string()))
+        .map_err(|e| e.to_string())
 }
 
 /// Download a photo or video and save it directly into the resolved user download directory,
@@ -12416,6 +12761,9 @@ async fn save_media_to_dir(
     hint: &str,
     target_dir: std::path::PathBuf,
 ) -> Result<(String, String), String> {
+    if !crate::endpoints::is_trusted_zalo_download_url(url) {
+        return Err("Từ chối tải media từ URL ngoài hệ thống Zalo.".to_string());
+    }
     let mut resp = client
         .get(url)
         .send()
@@ -12445,9 +12793,11 @@ async fn save_media_to_dir(
 async fn fetch_and_parse_zinstant_card(
     url: &str,
     base: &crate::chat::OaRichCard,
+    proxy_url: Option<&str>,
 ) -> Option<crate::chat::OaRichCard> {
     const MAX_ZINSTANT_HTML_BYTES: usize = 512 * 1024;
-    let client = reqwest::Client::builder()
+    let client = crate::session::proxied_client_builder(proxy_url)
+        .ok()?
         .timeout(Duration::from_secs(10))
         .build()
         .ok()?;
@@ -12478,11 +12828,9 @@ async fn fetch_and_parse_zinstant_card(
 }
 
 async fn download_preview_bytes(
-    client: &reqwest::Client,
-    url: &str,
+    request: reqwest::RequestBuilder,
 ) -> Result<Vec<u8>, String> {
-    let mut resp = client
-        .get(url)
+    let mut resp = request
         .send()
         .await
         .map_err(|e| format!("Không thể tải tập tin: {e}"))?;
@@ -12493,7 +12841,7 @@ async fn download_preview_bytes(
         .content_length()
         .is_some_and(|len| len > crate::doc_preview::MAX_PREVIEW_BYTES as u64)
     {
-        return Err("File quá lớn để xem trước (>10MB), hãy tải về.".to_string());
+        return Err("File quá lớn để xem trước (>64MB), hãy tải về.".to_string());
     }
     let cap = resp
         .content_length()
@@ -12506,7 +12854,7 @@ async fn download_preview_bytes(
         .map_err(|e| format!("Lỗi đọc dữ liệu tập tin: {e}"))?
     {
         if buf.len().saturating_add(chunk.len()) > crate::doc_preview::MAX_PREVIEW_BYTES {
-            return Err("File quá lớn để xem trước (>10MB), hãy tải về.".to_string());
+            return Err("File quá lớn để xem trước (>64MB), hãy tải về.".to_string());
         }
         buf.extend_from_slice(&chunk);
     }

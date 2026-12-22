@@ -11809,7 +11809,8 @@ impl ZaloGuiApp {
                                             let resp = ui.scope(|ui| {
                                                 if hide_vi_preedit_sel {
                                                     ui.visuals_mut().selection.bg_fill = Color32::TRANSPARENT;
-                                                    ui.visuals_mut().selection.stroke = Stroke::NONE;
+                                                    ui.visuals_mut().selection.stroke =
+                                                        ui.visuals().widgets.noninteractive.fg_stroke;
                                                 }
                                                 if vis_lines <= 1 {
                                                     ui.allocate_ui_with_layout(

@@ -227,10 +227,7 @@ fn image_rect(galley: &Galley, origin: Pos2, placement: &Placement) -> Option<Re
         .filter(|g| g.advance_width > 0.0)
         .map(|g| g.logical_rect())
         .reduce(|a, b| a.union(b))?;
-    // Size by the replaced glyphs' ink height, not by the advance cell: the
-    // bundled Noto Emoji advance is 1.27em, so filling the cell makes
-    // consecutive emoji touch/overprint neighbours. Ink height is ~1em for
-    // emoji glyphs in both bundled and fallback fonts.
+    // Size by glyph ink height (~1em), not the 1.27em advance cell, so consecutive emoji do not touch.
     let ink_height = glyphs
         .iter()
         .filter(|g| g.advance_width > 0.0 && !g.uv_rect.is_nothing())
@@ -247,9 +244,7 @@ fn image_rect(galley: &Galley, origin: Pos2, placement: &Placement) -> Option<Re
     if side <= 0.0 {
         side = fit;
     }
-    // Glyph positions are relative to their row in egui 0.38
-    // (`PlacedRow.pos` is the row's offset within the galley); without it,
-    // emoji on wrapped lines past the first paint over the first line.
+    // Glyph coords are row-relative in egui 0.38; add PlacedRow.pos or wrapped lines paint over line 1.
     Some(
         Rect::from_center_size(span.center(), egui::vec2(side, side))
             .translate(origin.to_vec2() + row.pos.to_vec2()),

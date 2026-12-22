@@ -1750,9 +1750,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         prop.insert(0, "bundled_sans".to_owned());
         prop.insert(1, "lucide_font".to_owned());
     }
-    // egui 0.38 only lists its emoji fallback when `monochrome_emoji_fonts` is
-    // enabled; without it, emoji fall through to an invisible .notdef glyph
-    // (0.5em advance) and colour emoji images are sized from that wrong cell.
+    // egui 0.38 omits the emoji fallback without `monochrome_emoji_fonts`; register it explicitly.
     if !prop.iter().any(|f| f == EMOJI_FONT) {
         prop.push(EMOJI_FONT.to_owned());
     }

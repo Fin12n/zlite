@@ -6470,6 +6470,16 @@ impl ZaloGuiApp {
                 let central_rect = ui.max_rect();
                 ui.set_clip_rect(central_rect);
                 ui.set_max_width(central_rect.width());
+                if let Some(ambient) = self.active_ambient_spec() {
+                    let focused = ui.ctx().input(|i| i.focused);
+                    super::theme::paint_ambient_effect(
+                        ui,
+                        central_rect,
+                        ambient,
+                        self.settings.animations_enabled,
+                        focused,
+                    );
+                }
                 let header_narrow = central_rect.width() < 460.0;
                 let header_compact = central_rect.width() < 560.0;
                 let mut cancel_download = None;

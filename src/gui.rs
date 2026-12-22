@@ -2510,6 +2510,10 @@ pub fn format_windows_tray_notification(
     }
 }
 
+fn default_theme_plugin_id() -> String {
+    crate::theme_plugin::DEFAULT_THEME_ID.to_string()
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(crate) struct AppSettings {
@@ -2536,6 +2540,10 @@ pub(crate) struct AppSettings {
     friend_src_group: bool,
     friend_src_card: bool,
     pub(crate) theme_mode: String, // "light" | "dark" | "system"
+    #[serde(default = "default_theme_plugin_id")]
+    pub(crate) active_theme_id: String,
+    #[serde(default = "settings_default_true")]
+    pub(crate) theme_effects_enabled: bool,
     pub(crate) use_avatar_as_wallpaper: bool,
     pub(crate) font_family: String,
     pub(crate) font_scale: f32,
@@ -2656,6 +2664,8 @@ impl Default for AppSettings {
             friend_src_group: true,
             friend_src_card: true,
             theme_mode: "dark".into(),
+            active_theme_id: default_theme_plugin_id(),
+            theme_effects_enabled: true,
             use_avatar_as_wallpaper: false,
             font_family: "default".into(),
             font_scale: 1.0,
@@ -3268,6 +3278,7 @@ pub struct ZaloGuiApp {
     dark_mode: bool,
     theme_dirty: bool,
     cached_palette: ThemePalette,
+    theme_registry: crate::theme_plugin::ThemeRegistry,
 
     is_logged_in: bool,
     user_name: String,
@@ -3787,7 +3798,11 @@ impl ZaloGuiApp {
         crate::os_theme::set_change_callback(Box::new(move || repaint_ctx.request_repaint()));
         crate::os_theme::set_system_active(loaded_settings.theme_mode == "system");
         let dark_mode = resolve_dark_mode(&loaded_settings.theme_mode, &cc.egui_ctx);
-        let mut initial_palette = ThemePalette::load_with_custom_override(dark_mode);
+        let theme_registry = crate::theme_plugin::ThemeRegistry::load(std::path::Path::new("themes"));
+        let active_manifest = theme_registry
+            .find_or_default(&loaded_settings.active_theme_id)
+            .map(|e| &e.manifest);
+        let mut initial_palette = ThemePalette::load_for_plugin(dark_mode, active_manifest);
         initial_palette.apply_custom_colors(
             loaded_settings.custom_primary_color.as_deref(),
             loaded_settings.custom_accent_color.as_deref(),
@@ -3892,6 +3907,7 @@ impl ZaloGuiApp {
             dark_mode,
             theme_dirty: false,
             cached_palette: initial_palette,
+            theme_registry,
             is_logged_in,
             user_name,
             user_uin,
@@ -5098,7 +5114,11 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn refresh_cached_palette(&mut self) {
-        let mut pal = ThemePalette::load_with_custom_override(self.dark_mode);
+        let active_manifest = self
+            .theme_registry
+            .find_or_default(&self.settings.active_theme_id)
+            .map(|e| &e.manifest);
+        let mut pal = ThemePalette::load_for_plugin(self.dark_mode, active_manifest);
         pal.apply_custom_colors(
             self.settings.custom_primary_color.as_deref(),
             self.settings.custom_accent_color.as_deref(),
@@ -5106,6 +5126,19 @@ impl ZaloGuiApp {
             self.settings.custom_bubble_in_bg.as_deref(),
         );
         self.cached_palette = pal;
+    }
+
+    /// Return the active plugin's ambient effect specification when seasonal effects are enabled.
+    pub(super) fn active_ambient_spec(&self) -> Option<&crate::theme_plugin::AmbientSpec> {
+        if !self.settings.theme_effects_enabled {
+            return None;
+        }
+        let spec = &self
+            .theme_registry
+            .find_or_default(&self.settings.active_theme_id)?
+            .manifest
+            .ambient;
+        (spec.kind != crate::theme_plugin::AmbientKind::None && spec.density > 0).then_some(spec)
     }
 
     fn palette(&self) -> ThemePalette {

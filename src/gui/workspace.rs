@@ -6470,12 +6470,13 @@ impl ZaloGuiApp {
                 let central_rect = ui.max_rect();
                 ui.set_clip_rect(central_rect);
                 ui.set_max_width(central_rect.width());
-                if let Some(ambient) = self.active_ambient_spec() {
+                if let Some((ambient, decorations)) = self.active_theme_scene() {
                     let focused = ui.ctx().input(|i| i.focused);
-                    super::theme::paint_ambient_effect(
+                    super::theme::paint_theme_scene(
                         ui,
                         central_rect,
                         ambient,
+                        decorations,
                         self.settings.animations_enabled,
                         focused,
                     );

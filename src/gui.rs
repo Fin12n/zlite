@@ -5128,17 +5128,23 @@ impl ZaloGuiApp {
         self.cached_palette = pal;
     }
 
-    /// Return the active plugin's ambient effect specification when seasonal effects are enabled.
-    pub(super) fn active_ambient_spec(&self) -> Option<&crate::theme_plugin::AmbientSpec> {
+    /// Return the active plugin's ambient spec and decorative scene elements when effects are enabled.
+    pub(super) fn active_theme_scene(
+        &self,
+    ) -> Option<(
+        &crate::theme_plugin::AmbientSpec,
+        &[crate::theme_plugin::DecorationSpec],
+    )> {
         if !self.settings.theme_effects_enabled {
             return None;
         }
-        let spec = &self
+        let m = &self
             .theme_registry
             .find_or_default(&self.settings.active_theme_id)?
-            .manifest
-            .ambient;
-        (spec.kind != crate::theme_plugin::AmbientKind::None && spec.density > 0).then_some(spec)
+            .manifest;
+        let has_ambient = m.ambient.kind != crate::theme_plugin::AmbientKind::None && m.ambient.density > 0;
+        let has_decor = !m.decorations.is_empty();
+        (has_ambient || has_decor).then_some((&m.ambient, m.decorations.as_slice()))
     }
 
     fn palette(&self) -> ThemePalette {

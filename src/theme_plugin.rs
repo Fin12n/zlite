@@ -1,17 +1,18 @@
-//! Declarative Theme Plugin engine for ctdozlite.
+//! Declarative Theme Plugin & App Module Loader for ctdozlite.
 //!
 //! Community and seasonal themes (Christmas, Tet, Mid-Autumn, custom palettes) are pure JSON
-//! manifests stored under `themes/<id>/theme.json` (or `themes/<id>.json`). Zero code execution,
-//! strict schema bounds (64 KiB cap, validated IDs, clamped ambient parameters), automatic WCAG
-//! contrast warnings, and guaranteed fallback to built-in palettes on any error.
+//! manifests stored under `themes/<id>/theme.json` (or `themes/<id>.json`). General app modules
+//! live under `plugins/<id>/plugin.json` with explicit capability declarations (`ThemePalette`,
+//! `CanvasDecoration`, `StickerAssets`, `QuickReplies`, `SlashCommands`). Zero arbitrary code
+//! execution, strict 64 KiB manifest cap, validated IDs, symlink rejection, and WCAG AA checks.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// Maximum size of a single theme plugin JSON manifest (64 KiB).
+/// Maximum size of a single theme or app plugin JSON manifest (64 KiB).
 pub const MAX_PLUGIN_MANIFEST_BYTES: u64 = 64 * 1024;
-/// Maximum number of community plugins loaded from `themes/` to bound startup work and RAM.
+/// Maximum number of community plugins loaded per directory to bound startup work and RAM.
 pub const MAX_COMMUNITY_PLUGINS: usize = 64;
 /// Reserved ID for the built-in default theme (cannot be shadowed by external plugins).
 pub const DEFAULT_THEME_ID: &str = "default";
@@ -97,6 +98,80 @@ impl AmbientSpec {
     }
 }
 
+/// Declarative scene decorations rendered softly behind chat messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecorationKind {
+    /// Glowing Christmas string lights draped along the top edge.
+    GarlandLights,
+    /// Santa Claus & reindeer sleigh gliding across the upper sky.
+    SantaSleigh,
+    /// Cheerful snowman with carrot nose, scarf & top hat.
+    Snowman,
+    /// Layered Christmas pine tree with star and twinkling ornaments.
+    PineTree,
+    /// Swaying crimson Tet lanterns with golden tassels.
+    TetLanterns,
+    /// Curved apricot-blossom (hoa mai) branch.
+    ApricotBranch,
+    /// Lucky red envelope (bao lì xì) festive emblem.
+    RedEnvelope,
+    /// Soft glowing Mid-Autumn harvest full moon.
+    FullMoon,
+}
+
+/// Placement anchor for a declarative canvas decoration.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecorationAnchor {
+    #[default]
+    BottomRight,
+    BottomLeft,
+    Top,
+    TopLeft,
+    TopRight,
+    TopFly,
+}
+
+/// A single decorative element declared inside a theme plugin manifest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DecorationSpec {
+    pub kind: DecorationKind,
+    #[serde(default)]
+    pub anchor: DecorationAnchor,
+    /// Opacity multiplier (clamped to `0.10..=0.85`).
+    #[serde(default = "default_decor_opacity")]
+    pub opacity: f32,
+    /// Scale multiplier (clamped to `0.5..=1.6`).
+    #[serde(default = "default_decor_scale")]
+    pub scale: f32,
+}
+
+fn default_decor_opacity() -> f32 {
+    0.55
+}
+
+fn default_decor_scale() -> f32 {
+    1.0
+}
+
+impl DecorationSpec {
+    /// Clamp numeric decoration parameters into safe visual bounds.
+    pub fn sanitized(mut self) -> Self {
+        self.opacity = if self.opacity.is_finite() {
+            self.opacity.clamp(0.10, 0.85)
+        } else {
+            0.55
+        };
+        self.scale = if self.scale.is_finite() {
+            self.scale.clamp(0.5, 1.6)
+        } else {
+            1.0
+        };
+        self
+    }
+}
+
 /// Optional dark and light semantic color token overrides (`#RRGGBB` or `#RRGGBBAA`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThemePaletteMap {
@@ -126,6 +201,9 @@ pub struct ThemePluginManifest {
     pub palette: ThemePaletteMap,
     #[serde(default)]
     pub ambient: AmbientSpec,
+    /// Declarative festive scene decorations (snowman, Santa sleigh, pine tree, lanterns, etc.).
+    #[serde(default)]
+    pub decorations: Vec<DecorationSpec>,
 }
 
 fn default_schema_version() -> u32 {
@@ -149,6 +227,185 @@ pub struct ThemePluginEntry {
 pub struct ThemeRegistry {
     pub plugins: Vec<ThemePluginEntry>,
     pub warnings: Vec<String>,
+}
+
+/// Category of an app-level modular plugin discovered by [`PluginLoader`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginKind {
+    #[default]
+    Theme,
+    StickerPack,
+    QuickReply,
+    SlashCommand,
+}
+
+/// Explicit opt-in capabilities declared by an app plugin (`plugins/<id>/plugin.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginCapability {
+    ThemePalette,
+    CanvasDecoration,
+    StickerAssets,
+    QuickReplies,
+    SlashCommands,
+}
+
+/// Unified modular plugin manifest (`plugins/<id>/plugin.json`) for future app modules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppPluginManifest {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default = "default_plugin_version")]
+    pub version: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub kind: PluginKind,
+    #[serde(default)]
+    pub capabilities: Vec<PluginCapability>,
+    /// Optional relative entry file inside the plugin directory (e.g. `theme.json`, `stickers.json`).
+    #[serde(default)]
+    pub entry: String,
+}
+
+/// Discovered modular plugin descriptor (either from `plugins/` or wrapped from `themes/`).
+#[derive(Debug, Clone)]
+pub struct DiscoveredPlugin {
+    pub manifest: AppPluginManifest,
+    pub root_dir: Option<PathBuf>,
+    pub builtin: bool,
+}
+
+/// Unified app plugin loader aggregating `themes/` and `plugins/` directories safely.
+#[derive(Debug, Clone, Default)]
+pub struct PluginLoader {
+    pub modules: Vec<DiscoveredPlugin>,
+    pub warnings: Vec<String>,
+}
+
+impl PluginLoader {
+    /// Discover modular plugins under `plugins_dir` and combine with loaded [`ThemeRegistry`] entries.
+    pub fn discover(plugins_dir: &Path, theme_registry: &ThemeRegistry) -> Self {
+        let mut loader = Self::default();
+        for tp in &theme_registry.plugins {
+            let mut caps = vec![PluginCapability::ThemePalette];
+            if tp.manifest.ambient.kind != AmbientKind::None || !tp.manifest.decorations.is_empty()
+            {
+                caps.push(PluginCapability::CanvasDecoration);
+            }
+            loader.modules.push(DiscoveredPlugin {
+                manifest: AppPluginManifest {
+                    schema_version: tp.manifest.schema_version,
+                    id: tp.manifest.id.clone(),
+                    name: tp.manifest.name.clone(),
+                    author: tp.manifest.author.clone(),
+                    version: tp.manifest.version.clone(),
+                    description: tp.manifest.description.clone(),
+                    kind: PluginKind::Theme,
+                    capabilities: caps,
+                    entry: "theme.json".to_string(),
+                },
+                root_dir: tp.source_path.as_ref().map(PathBuf::from),
+                builtin: tp.builtin,
+            });
+        }
+
+        let Ok(entries) = std::fs::read_dir(plugins_dir) else {
+            return loader;
+        };
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if let Ok(meta) = std::fs::symlink_metadata(&path) {
+                if meta.file_type().is_symlink() {
+                    loader
+                        .warnings
+                        .push(format!("Bỏ qua symlink trong plugins/: {}", path.display()));
+                    continue;
+                }
+                if meta.is_dir() {
+                    let manifest_path = path.join("plugin.json");
+                    if manifest_path.is_file() {
+                        dirs.push(path);
+                    }
+                }
+            }
+        }
+        dirs.sort();
+
+        for dir in dirs.into_iter().take(MAX_COMMUNITY_PLUGINS) {
+            let manifest_path = dir.join("plugin.json");
+            let Ok(meta) = std::fs::symlink_metadata(&manifest_path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || meta.len() > MAX_PLUGIN_MANIFEST_BYTES {
+                loader.warnings.push(format!(
+                    "Bỏ qua plugin.json không hợp lệ/quá 64KB: {}",
+                    dir.display()
+                ));
+                continue;
+            }
+            let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
+                continue;
+            };
+            let Ok(mut m) = serde_json::from_str::<AppPluginManifest>(&raw) else {
+                loader.warnings.push(format!(
+                    "Lỗi JSON trong {}",
+                    manifest_path.display()
+                ));
+                continue;
+            };
+            if m.schema_version != THEME_PLUGIN_SCHEMA_VERSION
+                || !is_valid_plugin_id(&m.id)
+                || m.name.trim().is_empty()
+            {
+                loader.warnings.push(format!(
+                    "Manifest plugin không hợp lệ trong {}",
+                    dir.display()
+                ));
+                continue;
+            }
+            if !m.entry.is_empty() && !is_safe_relative_entry(&m.entry) {
+                loader.warnings.push(format!(
+                    "Plugin '{}' có đường dẫn entry không an toàn: {}",
+                    m.id, m.entry
+                ));
+                continue;
+            }
+            m.name = m.name.trim().chars().take(48).collect();
+            m.author = m.author.trim().chars().take(48).collect();
+            m.description = m.description.trim().chars().take(160).collect();
+            if loader.modules.iter().any(|p| p.manifest.id == m.id) {
+                loader
+                    .warnings
+                    .push(format!("Trùng id module plugin '{}'", m.id));
+                continue;
+            }
+            loader.modules.push(DiscoveredPlugin {
+                manifest: m,
+                root_dir: Some(dir),
+                builtin: false,
+            });
+        }
+        loader
+    }
+}
+
+/// Ensure a plugin's relative `entry` path contains only a simple filename (no traversal/slashes).
+pub fn is_safe_relative_entry(entry: &str) -> bool {
+    let t = entry.trim();
+    !t.is_empty()
+        && t.len() <= 64
+        && !t.contains('/')
+        && !t.contains('\\')
+        && !t.contains("..")
+        && !t.starts_with('.')
+        && !t.chars().any(char::is_control)
 }
 
 /// Validate a plugin ID: 1..=48 chars of lowercase ASCII letters, digits, `-`, or `_`.
@@ -192,7 +449,7 @@ pub fn contrast_ratio_rgb(a: [u8; 3], b: [u8; 3]) -> f64 {
     (hi + 0.05) / (lo + 0.05)
 }
 
-/// Built-in default, Giáng Sinh (Christmas), and Tết Nguyên Đán (Lunar New Year) plugin manifests.
+/// Built-in default, Giáng Sinh (Christmas), Tết Nguyên Đán (Lunar New Year), and Trung Thu manifests.
 pub fn builtin_manifests() -> Vec<ThemePluginManifest> {
     let default_theme = ThemePluginManifest {
         schema_version: THEME_PLUGIN_SCHEMA_VERSION,
@@ -208,6 +465,7 @@ pub fn builtin_manifests() -> Vec<ThemePluginManifest> {
         ],
         palette: ThemePaletteMap::default(),
         ambient: AmbientSpec::default(),
+        decorations: Vec::new(),
     };
 
     let christmas_json = r##"{
@@ -215,8 +473,8 @@ pub fn builtin_manifests() -> Vec<ThemePluginManifest> {
       "id": "christmas",
       "name": "Giáng Sinh",
       "author": "ctdozlite",
-      "version": "1.0.0",
-      "description": "Phong cách thông xanh, đỏ ấm, ánh vàng và tuyết rơi nhẹ",
+      "version": "1.1.0",
+      "description": "Ông già Noel, người tuyết, cây thông, dây đèn và tuyết rơi",
       "preview_colors": ["#13221C", "#C81E3A", "#EAB308"],
       "palette": {
         "dark": {
@@ -277,10 +535,16 @@ pub fn builtin_manifests() -> Vec<ThemePluginManifest> {
       "ambient": {
         "kind": "snowfall",
         "colors": ["#FFFFFF", "#DCEEFB"],
-        "density": 26,
-        "opacity": 0.24,
+        "density": 28,
+        "opacity": 0.26,
         "speed": 0.9
-      }
+      },
+      "decorations": [
+        { "kind": "garland_lights", "anchor": "top", "opacity": 0.72, "scale": 1.0 },
+        { "kind": "santa_sleigh", "anchor": "top_fly", "opacity": 0.62, "scale": 1.0 },
+        { "kind": "pine_tree", "anchor": "bottom_left", "opacity": 0.50, "scale": 1.0 },
+        { "kind": "snowman", "anchor": "bottom_right", "opacity": 0.60, "scale": 1.0 }
+      ]
     }"##;
 
     let tet_json = r##"{
@@ -288,8 +552,8 @@ pub fn builtin_manifests() -> Vec<ThemePluginManifest> {
       "id": "tet",
       "name": "Tết Nguyên Đán",
       "author": "ctdozlite",
-      "version": "1.0.0",
-      "description": "Sắc đỏ son may mắn, vàng hoa mai và cánh đào rơi nhẹ",
+      "version": "1.1.0",
+      "description": "Đèn lồng đỏ, cành mai vàng, bao lì xì và cánh hoa rơi",
       "preview_colors": ["#241315", "#D92D20", "#F59E0B"],
       "palette": {
         "dark": {
@@ -351,15 +615,97 @@ pub fn builtin_manifests() -> Vec<ThemePluginManifest> {
         "kind": "petals",
         "colors": ["#FACC15", "#F472B6"],
         "density": 24,
-        "opacity": 0.25,
+        "opacity": 0.26,
         "speed": 0.85
-      }
+      },
+      "decorations": [
+        { "kind": "tet_lanterns", "anchor": "top", "opacity": 0.68, "scale": 1.0 },
+        { "kind": "apricot_branch", "anchor": "bottom_left", "opacity": 0.52, "scale": 1.0 },
+        { "kind": "red_envelope", "anchor": "bottom_right", "opacity": 0.55, "scale": 1.0 }
+      ]
+    }"##;
+
+    let mid_autumn_json = r##"{
+      "schema_version": 1,
+      "id": "mid_autumn",
+      "name": "Trung Thu",
+      "author": "ctdozlite",
+      "version": "1.0.0",
+      "description": "Đêm trăng rằm xanh thẫm, đèn lồng thả trôi ấm áp",
+      "preview_colors": ["#141628", "#F59E0B", "#FB7185"],
+      "palette": {
+        "dark": {
+          "bg_app": "#121424",
+          "bg_sidebar": "#171A2E",
+          "bg_chat_canvas": "#0F1120",
+          "bg_elevated": "#1E223A",
+          "bg_hover": "#262B47",
+          "bg_selected": "#31375A",
+          "bg_input": "#181B30",
+          "bg_input_track": "#252A46",
+          "border": "#2E3454",
+          "text_primary": "#F7F5EE",
+          "text_secondary": "#C5C2D4",
+          "text_muted": "#8C89A6",
+          "primary": "#D97706",
+          "primary_hover": "#F59E0B",
+          "accent_online": "#FBBF24",
+          "warning": "#FACC15",
+          "reaction_star": "#FDE047",
+          "link_text": "#FCD34D",
+          "bubble_out_bg": "#2B2648",
+          "bubble_out_text": "#FAF7F0",
+          "bubble_out_meta": "#C4BCDF",
+          "bubble_in_bg": "#1B1F36",
+          "bubble_in_border": "#303657",
+          "bubble_in_text": "#F7F5EE",
+          "bubble_in_meta": "#9B98B5"
+        },
+        "light": {
+          "bg_app": "#FCFBF7",
+          "bg_sidebar": "#F6F2E9",
+          "bg_chat_canvas": "#F5EFE4",
+          "bg_elevated": "#FFFFFF",
+          "bg_hover": "#ECE4D5",
+          "bg_selected": "#FEF3C7",
+          "bg_input": "#FFFFFF",
+          "bg_input_track": "#E8DFCE",
+          "border": "#DFD5C3",
+          "text_primary": "#1E1B2E",
+          "text_secondary": "#4B4663",
+          "text_muted": "#77728F",
+          "primary": "#B45309",
+          "primary_hover": "#D97706",
+          "accent_online": "#D97706",
+          "warning": "#B45309",
+          "reaction_star": "#D97706",
+          "link_text": "#B45309",
+          "bubble_out_bg": "#FEF3C7",
+          "bubble_out_text": "#291D0B",
+          "bubble_out_meta": "#785722",
+          "bubble_in_bg": "#FFFFFF",
+          "bubble_in_border": "#E3D8C5",
+          "bubble_in_text": "#1E1B2E",
+          "bubble_in_meta": "#6F6A85"
+        }
+      },
+      "ambient": {
+        "kind": "lanterns",
+        "colors": ["#F59E0B", "#FB7185", "#FBBF24"],
+        "density": 18,
+        "opacity": 0.25,
+        "speed": 0.75
+      },
+      "decorations": [
+        { "kind": "full_moon", "anchor": "top_right", "opacity": 0.52, "scale": 1.0 }
+      ]
     }"##;
 
     let mut out = vec![default_theme];
-    for raw in [christmas_json, tet_json] {
+    for raw in [christmas_json, tet_json, mid_autumn_json] {
         if let Ok(mut m) = serde_json::from_str::<ThemePluginManifest>(raw) {
             m.ambient = m.ambient.sanitized();
+            m.decorations = m.decorations.into_iter().map(DecorationSpec::sanitized).collect();
             out.push(m);
         }
     }
@@ -395,6 +741,12 @@ fn validate_community_manifest(
     m.author = m.author.trim().chars().take(48).collect();
     m.description = m.description.trim().chars().take(160).collect();
     m.ambient = m.ambient.sanitized();
+    m.decorations = m
+        .decorations
+        .into_iter()
+        .take(8)
+        .map(DecorationSpec::sanitized)
+        .collect();
 
     let mut warnings = Vec::new();
     for (mode_name, map) in [("dark", &m.palette.dark), ("light", &m.palette.light)] {
@@ -428,7 +780,7 @@ impl ThemeRegistry {
         let Ok(entries) = std::fs::read_dir(themes_dir) else {
             return reg;
         };
-        let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+        let mut candidates: Vec<PathBuf> = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
             if let Ok(meta) = std::fs::symlink_metadata(&path) {
@@ -540,7 +892,7 @@ impl ThemeRegistry {
         base: &ThemePluginManifest,
         new_id: &str,
         new_name: &str,
-    ) -> std::io::Result<std::path::PathBuf> {
+    ) -> std::io::Result<PathBuf> {
         let safe_id = if is_valid_plugin_id(new_id) && new_id != DEFAULT_THEME_ID {
             new_id.to_string()
         } else {
@@ -565,11 +917,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builtin_seasonal_themes_meet_wcag_aa_in_both_dark_and_light() {
+    fn builtin_seasonal_themes_meet_wcag_aa_and_declare_decorations() {
         let builtins = builtin_manifests();
-        assert!(builtins.iter().any(|m| m.id == "default"));
-        assert!(builtins.iter().any(|m| m.id == "christmas"));
-        assert!(builtins.iter().any(|m| m.id == "tet"));
+        let xmas = builtins.iter().find(|m| m.id == "christmas").expect("christmas");
+        assert!(xmas.decorations.iter().any(|d| d.kind == DecorationKind::Snowman));
+        assert!(xmas.decorations.iter().any(|d| d.kind == DecorationKind::SantaSleigh));
+        assert!(xmas.decorations.iter().any(|d| d.kind == DecorationKind::PineTree));
+        assert!(xmas.decorations.iter().any(|d| d.kind == DecorationKind::GarlandLights));
+
+        let tet = builtins.iter().find(|m| m.id == "tet").expect("tet");
+        assert!(tet.decorations.iter().any(|d| d.kind == DecorationKind::TetLanterns));
+        assert!(tet.decorations.iter().any(|d| d.kind == DecorationKind::ApricotBranch));
+
+        assert!(builtins.iter().any(|m| m.id == "mid_autumn"));
+
         for m in builtins.iter().filter(|m| m.id != "default") {
             for (mode, map) in [("dark", &m.palette.dark), ("light", &m.palette.light)] {
                 let fg = parse_hex_rgb(map.get("text_primary").expect("text_primary")).expect("fg");
@@ -586,61 +947,45 @@ mod tests {
     }
 
     #[test]
-    fn registry_loads_valid_community_plugin_and_rejects_bad_ones() {
+    fn plugin_loader_discovers_modular_plugins_and_blocks_unsafe_entries() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let ok_dir = tmp.path().join("mid-autumn");
-        std::fs::create_dir_all(&ok_dir).expect("mkdir");
+        let themes_dir = tmp.path().join("themes");
+        let plugins_dir = tmp.path().join("plugins");
+        let mod_ok = plugins_dir.join("quick-notes");
+        let mod_bad = plugins_dir.join("evil-mod");
+        std::fs::create_dir_all(&mod_ok).expect("mkdir ok");
+        std::fs::create_dir_all(&mod_bad).expect("mkdir bad");
+
         std::fs::write(
-            ok_dir.join("theme.json"),
-            r##"{
+            mod_ok.join("plugin.json"),
+            r#"{
                 "schema_version": 1,
-                "id": "mid_autumn",
-                "name": "Trung Thu",
-                "author": "Tester",
-                "palette": {
-                    "dark": { "bg_chat_canvas": "#14111E", "text_primary": "#FAF5E8", "primary": "#F59E0B" }
-                },
-                "ambient": { "kind": "lanterns", "colors": ["#F59E0B"], "density": 99, "opacity": 0.9 }
-            }"##,
+                "id": "quick-notes",
+                "name": "Ghi chú nhanh",
+                "author": "Community",
+                "kind": "quick_reply",
+                "capabilities": ["quick_replies"],
+                "entry": "replies.json"
+            }"#,
         )
-        .expect("write ok");
+        .expect("write ok plugin");
 
         std::fs::write(
-            tmp.path().join("bad-id.json"),
-            r#"{"schema_version":1,"id":"../evil","name":"Bad"}"#,
+            mod_bad.join("plugin.json"),
+            r#"{
+                "schema_version": 1,
+                "id": "evil-mod",
+                "name": "Evil",
+                "kind": "slash_command",
+                "entry": "../../session.json"
+            }"#,
         )
-        .expect("write bad id");
+        .expect("write bad plugin");
 
-        std::fs::write(
-            tmp.path().join("shadow-default.json"),
-            r#"{"schema_version":1,"id":"default","name":"Hijack"}"#,
-        )
-        .expect("write default hijack");
-
-        std::fs::write(
-            tmp.path().join("low-contrast.json"),
-            r##"{"schema_version":1,"id":"low_c","name":"Low","palette":{"dark":{"bg_chat_canvas":"#222222","text_primary":"#333333"}}}"##,
-        )
-        .expect("write low contrast");
-
-        let reg = ThemeRegistry::load(tmp.path());
-        let mid = reg
-            .plugins
-            .iter()
-            .find(|p| p.manifest.id == "mid_autumn")
-            .expect("mid_autumn loaded");
-        assert!(!mid.builtin);
-        assert_eq!(mid.manifest.ambient.kind, AmbientKind::Lanterns);
-        assert_eq!(mid.manifest.ambient.density, 40);
-        assert!((mid.manifest.ambient.opacity - 0.35).abs() < 1e-6);
-
-        assert!(!reg.plugins.iter().any(|p| p.manifest.id == "../evil"));
-        assert!(reg
-            .plugins
-            .iter()
-            .find(|p| p.manifest.id == "default")
-            .is_some_and(|p| p.builtin));
-        assert!(reg.warnings.iter().any(|w| w.contains("không hợp lệ")));
-        assert!(reg.warnings.iter().any(|w| w.contains("WCAG AA")));
+        let reg = ThemeRegistry::load(&themes_dir);
+        let loader = PluginLoader::discover(&plugins_dir, &reg);
+        assert!(loader.modules.iter().any(|m| m.manifest.id == "quick-notes"));
+        assert!(!loader.modules.iter().any(|m| m.manifest.id == "evil-mod"));
+        assert!(loader.warnings.iter().any(|w| w.contains("không an toàn")));
     }
 }

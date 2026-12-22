@@ -5101,6 +5101,7 @@ impl ZaloGuiApp {
                                                                         preview_colors: Vec::new(),
                                                                         palette: Default::default(),
                                                                         ambient: Default::default(),
+                                                                        decorations: Vec::new(),
                                                                     })
                                                             });
                                                         match crate::theme_plugin::ThemeRegistry::export_template(

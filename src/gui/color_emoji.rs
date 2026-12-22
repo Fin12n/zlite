@@ -247,7 +247,13 @@ fn image_rect(galley: &Galley, origin: Pos2, placement: &Placement) -> Option<Re
     if side <= 0.0 {
         side = fit;
     }
-    Some(Rect::from_center_size(span.center(), egui::vec2(side, side)).translate(origin.to_vec2()))
+    // Glyph positions are relative to their row in egui 0.38
+    // (`PlacedRow.pos` is the row's offset within the galley); without it,
+    // emoji on wrapped lines past the first paint over the first line.
+    Some(
+        Rect::from_center_size(span.center(), egui::vec2(side, side))
+            .translate(origin.to_vec2() + row.pos.to_vec2()),
+    )
 }
 
 #[derive(Default)]
@@ -396,3 +402,4 @@ fn paint_hit(
     }
     text.galley = Arc::new(galley);
 }
+

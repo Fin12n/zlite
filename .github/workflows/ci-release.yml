@@ -327,7 +327,7 @@ jobs:
     name: macOS (Apple Silicon arm64 + Intel x86_64 + Universal .dmg)
     needs: [prepare, test]
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full-package')
-    runs-on: macos-latest
+    runs-on: macos-26
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       MACOSX_DEPLOYMENT_TARGET: "11.0"

@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-15, windows-latest]
+        os: [ubuntu-22.04, macos-26, windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
@@ -55,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-15, windows-latest]
+        os: [ubuntu-22.04, macos-26, windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'

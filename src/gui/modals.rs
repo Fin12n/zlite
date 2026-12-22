@@ -8299,9 +8299,9 @@ impl ZaloGuiApp {
             }
         }
         if let Some(id) = action_cancel {
-            let _ = crate::scheduler::cancel_scheduled_message(&sched_db, id);
+            let cancelled = crate::scheduler::cancel_scheduled_message(&sched_db, id);
             self.refresh_scheduled_items();
-            self.show_toast("Đã hủy tin nhắn hẹn giờ");
+            self.show_toast(crate::scheduler::cancel_result_message(&cancelled));
         }
         if let Some(item) = action_edit {
             self.input_message = item.text;
@@ -8309,16 +8309,20 @@ impl ZaloGuiApp {
             self.schedule_custom_input = crate::scheduler::format_schedule_time(item.deliver_at);
         }
         if let Some(item) = action_send_now {
-            let _ = crate::scheduler::cancel_scheduled_message(&sched_db, item.id);
+            let taken_back = crate::scheduler::cancel_scheduled_message(&sched_db, item.id);
             self.refresh_scheduled_items();
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::SendMessage {
-                    to_id: item.thread_id,
-                    text: item.text,
-                    is_group: item.is_group,
-                });
+            if matches!(taken_back, Ok(true)) {
+                if let Some(tx) = WORKER_TX.get() {
+                    let _ = tx.send(WorkerCmd::SendMessage {
+                        to_id: item.thread_id,
+                        text: item.text,
+                        is_group: item.is_group,
+                    });
+                }
+                self.show_toast("Đang gửi ngay tin nhắn hẹn giờ…");
+            } else {
+                self.show_toast(crate::scheduler::cancel_result_message(&taken_back));
             }
-            self.show_toast("Đang gửi ngay tin nhắn hẹn giờ…");
         }
         if !open {
             self.schedule_modal_open = false;

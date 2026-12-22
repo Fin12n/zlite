@@ -141,8 +141,6 @@ async fn ensure_bundle_registered_inner(s: &Session) -> Result<()> {
             }
             submit_bundle(s).await
         }
-        // err == -1 (no key registered): submit. Any other failure (socket
-        // not ready yet) also falls through to a submit attempt.
         _ => submit_bundle(s).await,
     }
 }
@@ -196,7 +194,6 @@ async fn encrypt_for_recipient(
     }
     let mut out = Vec::new();
     for bundle in &bundles {
-        // Detect whether a session already exists so we know to INIT.
         let existed = with_store(&uin, |st| {
             let id = st.load_or_create_identity(&uin)?;
             Ok(st.session_exists(&id, uid, bundle.device_id))
@@ -268,7 +265,7 @@ async fn submit_e2ee(s: &Session, is_group: bool, action: &str, params: &Value) 
     let host = hosts
         .first()
         .cloned()
-        .unwrap_or_else(|| "https://tt-chat3-wpa.api.zaloapp.com".to_string());
+        .unwrap_or_else(|| crate::endpoints::TT_CHAT3_WPA.to_string());
     let url = format!("{host}{path}?{}", s.common_params());
     let resp = s.post_form(&url, format!("params={enc}")).await?;
     let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
@@ -295,7 +292,6 @@ async fn send_e2ee_1to1_inner(
     if targets.is_empty() {
         bail!("không mã hoá được cho thiết bị nào của {to_id}");
     }
-    // INIT_SESSION for fresh sessions (before the message itself).
     for t in &targets {
         if t.fresh_session {
             send_init_session(s, to_id, t.device_id).await.ok();
@@ -346,8 +342,6 @@ async fn send_e2ee_group_inner(
 
     let skdm = with_store(&uin, |st| st.create_sender_key_distribution(&clean_grid, &uin))?;
 
-    // Distribute SKDM: encrypt it per member device (1-1 session) and send
-    // INIT_SESSION_GROUP with that payload.
     let mut seen: HashSet<String> = HashSet::new();
     for member in member_uids {
         if member == &uin || !seen.insert(member.clone()) {
@@ -385,8 +379,6 @@ async fn send_e2ee_group_inner(
         }
     }
 
-    // Encrypt fields with our sender key and submit (first param object
-    // carries clientId, per sendMsgE2ee group layout).
     for (i, f) in fields.iter().enumerate() {
         let framed = with_store(&uin, |st| st.encrypt_group_message(&clean_grid, &uin, f))?;
         let mut params = json!({

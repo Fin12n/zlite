@@ -6698,7 +6698,6 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
     raw_items.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| b.0.cmp(&a.0)));
 
     // Keep at most 2 stickers from the same pack in the first pass so suggestions show diverse characters,
-    // then fill up to 24 items if needed for Sticker Picker search grids.
     let mut pack_counts: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
     let mut out = Vec::with_capacity(24);
     let mut deferred = Vec::new();
@@ -7570,8 +7569,6 @@ pub(crate) async fn send_quote_message_with_client_id(
 
     let qmsg_text = quote_preview_text(quoted);
 
-    // E2EE first for 1-1 quotes (cmd 16003). Field order mirrors
-    // `sendMsgQuote`'s P vector: [text, stylesJson, attachJson, senderName, fromUid, ...mentionUids].
     if !is_group && crate::socket::is_connected() {
         let fields: Vec<Vec<u8>> = vec![
             text.as_bytes().to_vec(),
@@ -7685,7 +7682,6 @@ pub(crate) async fn send_quote_message_with_client_id(
     match quote_res {
         Ok(r) => Ok(r),
         Err(err) => {
-            // The plain message still goes out, but the reply link is lost; leave a trace.
             crate::logger::log_error(
                 "chat::send_quote",
                 &format!("quote failed, sending without reply link: {err}"),
@@ -7807,14 +7803,12 @@ pub async fn forward_message_with_client_id(
             .await;
         }
     }
-    // Clean text if message was previously marked as recalled
     let clean_text = if let Some(stripped) = msg.text.strip_prefix("[Đã thu hồi] ") {
         stripped
     } else {
         &msg.text
     };
 
-    // Prioritize rich-link card forwarding before photo CDN downloads
     let is_rich_link = (msg.kind == crate::message_model::MessageKind::Link
         || msg.kind == crate::message_model::MessageKind::WebContent)
         && msg.link_url.is_some()
@@ -7844,7 +7838,6 @@ pub async fn forward_message_with_client_id(
         }
     }
 
-    // Forward photo if message contains a photo CDN URL
     if let Some(photo_url) = msg
         .link_url
         .as_deref()
@@ -7916,7 +7909,6 @@ pub fn text_emoticons_to_emoji(text: &str) -> std::borrow::Cow<'_, str> {
     let mut out = String::with_capacity(text.len());
     let mut changed = false;
     let mut convert_words = |segment: &str, out: &mut String| {
-        // `split_inclusive` keeps each separator so spacing and line breaks are preserved.
         for piece in segment.split_inclusive(char::is_whitespace) {
             let token = piece.trim_end_matches(char::is_whitespace);
             match emoji_for(token) {
@@ -7929,8 +7921,6 @@ pub fn text_emoticons_to_emoji(text: &str) -> std::borrow::Cow<'_, str> {
             }
         }
     };
-    // Code is left verbatim so a code block's Copy button returns the original text:
-    // skip fenced ``` blocks and `inline code` spans.
     let mut in_fence = false;
     for line in text.split_inclusive('\n') {
         if line.trim_start().starts_with("```") {
@@ -7991,8 +7981,6 @@ pub fn is_clear_reaction(emoji_or_code: &str) -> bool {
 fn reaction_target_ids(msg: &ChatMessage, now: u64) -> (Value, u64) {
     let is_local_id =
         msg.id.is_empty() || msg.id.starts_with("out_") || msg.id.starts_with("local_");
-    // When `id` is the client id (a merged row that kept its bare cliMsgId), use the wire
-    // server id even if the wire client id is missing; `server_message_id` would return `id`.
     let wire_server = wire_identity(msg.wire_ref.server_id.as_ref());
     let id_is_client = !msg.client_message_id.is_empty() && msg.id == msg.client_message_id;
     let server = if id_is_client {

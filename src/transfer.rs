@@ -31,7 +31,7 @@ fn zimsg_url(s: &Session, path_and_query: &str) -> String {
     let host = candidates
         .first()
         .map(String::as_str)
-        .unwrap_or("https://zimsg.zaloapp.com");
+        .unwrap_or(crate::endpoints::ZIMSG);
     format!("{}{}", host.trim_end_matches('/'), path_and_query)
 }
 

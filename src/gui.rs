@@ -40,19 +40,9 @@ pub(crate) mod worker;
 pub(crate) mod workspace;
 mod zalo_features;
 
-/// UI-agnostic repaint notifier so Tokio workers can wake either `eframe` or `GPUI`.
-#[derive(Clone)]
-pub struct RepaintWakeup(pub std::sync::Arc<dyn Fn() + Send + Sync>);
+pub use crate::repaint_wakeup::RepaintWakeup;
 
 impl RepaintWakeup {
-    pub fn new<F: Fn() + Send + Sync + 'static>(f: F) -> Self {
-        Self(std::sync::Arc::new(f))
-    }
-
-    pub fn request_repaint(&self) {
-        (self.0)();
-    }
-
     /// Wrap an egui context so worker/media code can request repaints through
     /// the UI-agnostic wakeup used by the local GPUI-bound helpers.
     pub fn from_ctx(ctx: &egui::Context) -> Self {
@@ -11353,9 +11343,6 @@ impl ZaloGuiApp {
                 _ => false,
             }) || i.key_down(Key::Space);
 
-            // Check whether Enter, non-space punctuation/navigation, or a mouse click
-            // occurred in the same frame so we only auto-append a trailing space when
-            // Spacebar triggered the macOS Vietnamese Telex IME commit (#71).
             let enter_pressed = i.events.iter().any(|e| {
                 matches!(
                     e,
@@ -11421,7 +11408,6 @@ impl ZaloGuiApp {
             }
 
             if ime_space_commit {
-                // Prevent duplicate space insertion if winit also forwarded a Space event in the same frame.
                 i.events.retain(|e| {
                     !matches!(e, egui::Event::Text(s) if s == " ")
                         && !matches!(
@@ -11436,8 +11422,6 @@ impl ZaloGuiApp {
             }
 
             if self.ime_is_cjk && (self.ime_active || ime_commit_in_frame) {
-                // Suppress Enter key events during CJK IME composition/commit so pressing Enter
-                // to accept an IME candidate does not blur TextEdit or send prematurely (#71).
                 i.events.retain(|e| {
                     !matches!(
                         e,
@@ -11450,7 +11434,6 @@ impl ZaloGuiApp {
             }
         });
 
-        // No timer repaint: the worker owns the poll timer and every GuiTx send wakes the UI.
 
         let pal = self.palette();
 
@@ -11518,7 +11501,6 @@ impl ZaloGuiApp {
             self.render_chat_workspace(ui, &pal);
         }
 
-        // Auto-notification modal for new GitHub Releases (works on both Login & Chat screens)
         if !self.app_locked {
             self.render_update_notification_modal(ctx, &pal);
         }
@@ -11720,8 +11702,6 @@ impl ZaloGuiApp {
         let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
             return;
         };
-        // Keep the top-right window control buttons (Close / Max / Min / Theme / Lock)
-        // clickable even right up to the top-right corner of the frameless window.
         let reserve_w = title_bar_controls_reserve_width(title_bar_shows_lock_button(
             self.app_locked,
             self.is_logged_in || self.has_saved_credentials_cached,
@@ -12183,7 +12163,6 @@ impl ZaloGuiApp {
                     });
                 });
 
-                // 3. Interactive drag / double-click region covering everything left of the control buttons
                 let drag_rect = Rect::from_min_max(
                     bar_rect.min,
                     Pos2::new((buttons_left_x - 2.0).max(bar_rect.left() + 40.0), bar_rect.max.y),
@@ -12936,9 +12915,6 @@ impl ZaloGuiApp {
                                     .show(ui, |ui| {
                                         ui.image((tex.id(), Vec2::splat(metrics.qr_img_side)));
                                     });
-                                // Display-only centre logo. Keep it well inside QR
-                                // error-correction capacity; the underlying QR image
-                                // and payload are unchanged.
                                 if let Some(logo) = &self.app_logo_texture {
                                     let logo_side = (metrics.qr_img_side * 0.18).clamp(28.0, 44.0);
                                     let backing_side = logo_side + 8.0;
@@ -13472,12 +13448,9 @@ impl ZaloGuiApp {
         &mut self,
         activity: crate::background_accounts::BackgroundActivity,
     ) {
-        // The listener of an account that just became active may still flush one event.
         if activity.uin == self.user_uin {
             return;
         }
-        // Mute state is evaluated by the listener from that account's own thread list;
-        // `settings.muted_threads` describes the active account and must not apply here.
         let unread = activity.incoming.max(1);
         let banners: Vec<(String, String, Option<String>)> = activity
             .banners
@@ -13680,8 +13653,6 @@ impl ZaloGuiApp {
     fn report_file_download(&mut self, res: Result<(String, String), String>) {
         match res {
             Ok((fname, path)) => {
-                // The toast's "Mở thư mục" button reveals the file on demand (#102)
-                // instead of popping the file manager up after every download.
                 self.show_toast_with_reveal(
                     format!("✅ Đã lưu tập tin \"{fname}\" tại {path}"),
                     path,
@@ -13900,7 +13871,6 @@ fn detect_windows_os_dark_mode() -> Option<bool> {
     let val_name = to_wide("AppsUseLightTheme");
     let mut val: u32 = 1;
     let mut size: u32 = std::mem::size_of::<u32>() as u32;
-    // SAFETY: Stack pointers (`val`, `size`) and null-terminated UTF-16 buffers stay valid across synchronous Win32 API call.
     let rc = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -14229,7 +14199,6 @@ impl ZaloGuiApp {
     fn hides_to_tray(&self) -> bool {
         #[cfg(target_os = "linux")]
         {
-            // winit cannot hide a window on Wayland (set_visible is a no-op), so X must quit there.
             self.settings.close_to_tray
                 && self.tray.is_some()
                 && tray::host_online()

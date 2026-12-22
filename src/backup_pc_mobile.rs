@@ -118,7 +118,7 @@ pub async fn upload_backup_chunk(
     let host = candidates
         .first()
         .map(String::as_str)
-        .unwrap_or("https://bkpc2mb.zaloapp.com");
+        .unwrap_or(crate::endpoints::BKPC2MB);
     let url = format!("{}/api/backuppc2mb/upload?{}", host.trim_end_matches('/'), s.common_params());
     let resp = s
         .post_multipart_fields(

@@ -1738,8 +1738,6 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         }
     }
 
-    // If a custom or system font is selected, place it at index 0.
-    // Index 1 (or 0 for default) is bundled_sans, guaranteeing full Vietnamese diacritic coverage.
     let prop = fonts
         .families
         .entry(egui::FontFamily::Proportional)
@@ -1874,7 +1872,6 @@ const EMOJI_FONT: &str = "noto_emoji";
 /// The bundled font also maps the U+FE0F variation selector to an empty glyph;
 /// before, every "❤️" sent from a phone ended in a `◻`.
 fn use_bundled_emoji_font(fonts: &mut egui::FontDefinitions) {
-    // Static Regular instance of google/fonts `ofl/notoemoji/NotoEmoji[wght].ttf`,
     /// with the layout tables dropped because egui does no shaping.
     const NOTO_EMOJI: &[u8] = include_bytes!("../assets/fonts/NotoEmoji-Regular.ttf");
     const BUILTIN_EMOJI: &str = "NotoEmoji-Regular";

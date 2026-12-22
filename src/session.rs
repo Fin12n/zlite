@@ -516,10 +516,10 @@ impl Domains {
             push_unique_host(&mut list, &self.group);
         }
         if canonical == "backuppcmobile" {
-            push_unique_host(&mut list, "https://bkpc2mb.zaloapp.com");
+            push_unique_host(&mut list, crate::endpoints::BKPC2MB);
         }
         if canonical == "zimsg" {
-            push_unique_host(&mut list, "https://zimsg.zaloapp.com");
+            push_unique_host(&mut list, crate::endpoints::ZIMSG);
         }
         list
     }
@@ -1991,13 +1991,9 @@ impl Session {
             bail!("HTTP {status} from {} ({} bytes)", url_host_and_path(url), text.len());
         }
         if text.trim().is_empty() {
-            // Long-polling endpoints (`p4-msg-chat.zaloapp.com`) return HTTP 200 with an empty body `""`
-            // on keepalive timeout (`if ("" === e.data) return void this.processEmptyData()`).
             return Ok(serde_json::json!({ "error_code": 0, "data": null }));
         }
         let v: Value = serde_json::from_str(&text).unwrap_or_else(|_| {
-            // Encrypted responses arrive as a bare base64 blob, not JSON. Hand the raw
-            // text back so callers can decrypt it instead of failing here.
             Value::String(text.clone())
         });
         let code = v.get("error_code").and_then(|c| c.as_i64()).unwrap_or(0);
@@ -2041,8 +2037,6 @@ impl Session {
                     if self.verbose {
                         eprintln!("  data decrypted ({} bytes)", pt.len());
                     }
-                    // The decrypted payload is itself a full response envelope with its
-                    // own error_code — propagate it instead of masking as success.
                     inner
                 }
                 Err(e) => {

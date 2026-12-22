@@ -111,11 +111,6 @@ pub fn calculate_agreement(priv_key: &[u8; 32], pub_key: &[u8]) -> Result<[u8; 3
         .map_err(|e| anyhow!("ECDH agreement failed: {e}"))
 }
 
-// --- XEdDSA -------------------------------------------------------------------
-// Identity keys are Montgomery (X25519) keys; libsignal signs with the
-// Edwards form of the same secret (the `curve25519_sign` in
-// libsignal-protocol.static.js converts the seed to an Ed25519 key pair).
-// We use curve25519-dalek's Montgomery↔Edwards conversion + ed25519-dalek.
 
 /// XEdDSA signing with a clamped Montgomery scalar.
 ///
@@ -126,7 +121,6 @@ pub fn calculate_agreement(priv_key: &[u8; 32], pub_key: &[u8]) -> Result<[u8; 3
 /// Ed25519: `r = H(prefix ‖ M)` with `prefix = H(priv)[32..64]`, `H = SHA-512`.
 pub fn xedsa_sign(priv_key: &[u8; 32], pub_key33: &[u8], message: &[u8]) -> Result<[u8; 64]> {
     let _ = pub_key33; // public form is derivable from the scalar; kept for API symmetry
-    // a = clamped scalar reduced mod L (same point: B has order L).
     let mut clamped = *priv_key;
     clamped[0] &= 248;
     clamped[31] &= 127;
@@ -161,8 +155,6 @@ pub fn xedsa_sign(priv_key: &[u8; 32], pub_key33: &[u8], message: &[u8]) -> Resu
     let mut sig = [0u8; 64];
     sig[..32].copy_from_slice(&r_enc);
     sig[32..64].copy_from_slice(&s.to_bytes());
-    // Carry A's sign bit in the top bit (XEdDSA convention; S < L so bit 255
-    // of the encoding is otherwise always zero).
     sig[63] = (sig[63] & 0x7f) | (a_enc[31] & 0x80);
     Ok(sig)
 }
@@ -175,7 +167,6 @@ pub fn xedsa_verify(pub_key33: &[u8], message: &[u8], signature: &[u8]) -> Resul
         .map_err(|e| anyhow!("XEdDSA verify failed: {e}"))
 }
 
-// --- HKDF (libsignal hand-rolled HMAC expand, == RFC 5869 with T(1..3)) -----
 
 fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key length");
@@ -220,7 +211,6 @@ fn hkdf3(ikm: &[u8], salt: &[u8; 32], info: &[u8]) -> ([u8; 32], [u8; 32], [u8; 
     (a, b, c)
 }
 
-// --- Symmetric message-key encryption (AES-256-CBC + truncated HMAC) --------
 
 #[derive(Clone, Copy)]
 struct MessageKeys {
@@ -282,7 +272,6 @@ fn message_mac(
     mac[0..8].try_into().unwrap()
 }
 
-// --- Minimal proto2 codec (only the fields libsignal uses) -------------------
 
 fn write_varint(out: &mut Vec<u8>, mut v: u64) {
     loop {
@@ -441,7 +430,6 @@ fn decode_prekey(bytes: &[u8]) -> Result<PreKeyFields> {
     })
 }
 
-// --- Storage (SQLite tables created idempotently) ---------------------------
 
 pub struct E2eeStore {
     conn: Connection,
@@ -564,7 +552,6 @@ impl E2eeStore {
         Ok(())
     }
 
-    // -- identity / prekeys ----------------------------------------------------
 
     /// Load the persisted identity, generating + storing a fresh one on first
     /// use (same deterministic seed rule as Zalo PC:
@@ -670,7 +657,6 @@ impl E2eeStore {
         Ok(())
     }
 
-    // -- session persistence (JSON; private keys as base64) --------------------
 
     fn save_session(&mut self, remote: &str, s: &SessionState) -> Result<()> {
         let receiving: Vec<(String, serde_json::Value)> = s
@@ -785,56 +771,8 @@ impl E2eeStore {
         }))
     }
 
-    // -- X3DH (SessionBuilder.processPreKey / processV3) ------------------------
 
-    #[allow(dead_code)]
-    fn x3dh_material(
-        initiator: bool,
-        ik_priv: &[u8; 32],
-        spk_pub: &[u8; 33],
-        opk_pub_opt: Option<&[u8; 33]>,
-        remote_ik_pub: &[u8; 33],
-        base_priv: &[u8; 32],
-        signed_priv: Option<&[u8; 32]>,
-        opk_priv: Option<&[u8; 32]>,
-    ) -> Result<Vec<u8>> {
-        // Mirror libsignal initSession:
-        //   initiator (e=true):  DH1=ECDHE(spk_pub, ik_priv) @32
-        //                        DH2=ECDHE(ik_pub,  base_priv) @64
-        //                        DH3=ECDHE(spk_pub, base_priv) @96
-        //                        DH4=ECDHE(opk_pub, base_priv) @128 (if opk present)
-        //   responder (e=false): DH1=ECDHE(ik_pub, spk_priv) @64
-        //                        DH2=ECDHE(base_pub, ik_priv) @32
-        //                        DH3=ECDHE(base_pub, spk_priv) @96
-        //                        DH4=ECDHE(base_pub, opk_priv) @128 (if opk present)
-        // Prefix: 32 x 0xFF.
-        let len = if opk_pub_opt.is_some() { 160 } else { 128 };
-        let mut km = vec![0u8; len];
-        for b in km.iter_mut().take(32) {
-            *b = 0xFF;
-        }
-        if initiator {
-            let dh1 = calculate_agreement(ik_priv, spk_pub)?;
-            km[32..64].copy_from_slice(&dh1);
-            let dh2 = calculate_agreement(base_priv, remote_ik_pub)?;
-            km[64..96].copy_from_slice(&dh2);
-            let dh3 = calculate_agreement(base_priv, spk_pub)?;
-            km[96..128].copy_from_slice(&dh3);
-            if let Some(opk_pub) = opk_pub_opt {
-                let dh4 = calculate_agreement(base_priv, opk_pub)?;
-                km[128..160].copy_from_slice(&dh4);
-            }
-        } else {
-            // The responder branch is never used (process_v3 builds its own
-            // material inline where the sender base *public* key is known);
-            // keep the slots but fail loudly instead of computing garbage.
-            let _ = (ik_priv, spk_pub, opk_pub_opt, remote_ik_pub, base_priv, signed_priv, opk_priv);
-            bail!("responder X3DH material is built in process_v3");
-        }
-        Ok(km)
-    }
 
-    // -- Public API -------------------------------------------------------------
 
     /// Ensure a session with `remote_uid.device` exists, creating it via X3DH
     /// from `bundle` when missing. Returns the remote registration id.
@@ -873,9 +811,6 @@ impl E2eeStore {
         if std::env::var("E2EE_DEBUG").is_ok() {
             eprintln!("init root={}", km.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(""));
         }
-        // Initiator (libsignal initSession e=true + calculateSendingRatchet):
-        // fresh ratchet pair, one ratchet step with DH(spk_pub, ratchet_priv),
-        // root becomes output[0], sending chain key is output[1].
         let ratchet = KeyPair::generate()?;
         let dh_ratchet = calculate_agreement(&ratchet.priv_key, &bundle.signed_pre_key_pub)?;
         let (new_root, chain_key) = ratchet_step(root_key, &dh_ratchet);
@@ -888,7 +823,6 @@ impl E2eeStore {
         sess.sending = Some(ChainState { counter: -1, key: chain_key, message_keys: HashMap::new() });
         let prekey_id = bundle.pre_keys.first().map(|(id, _)| *id);
         sess.trusted = true;
-        // Pending prekey info lives in the session JSON via extension key.
         self.save_session(&remote, &sess)?;
         self.save_pending_prekey(
             &remote,
@@ -902,8 +836,6 @@ impl E2eeStore {
     }
 
     fn save_pending_prekey(&mut self, remote: &str, ppk: PendingPreKey) -> Result<()> {
-        // Stored inside the session row by re-saving alongside a marker key.
-        // Simplest robust approach: separate table.
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS e2ee_pending_prekey(remote TEXT PRIMARY KEY, signed_id INTEGER, base_pub TEXT, prekey_id INTEGER)",
             [],
@@ -962,10 +894,6 @@ impl E2eeStore {
             .sending
             .as_mut()
             .ok_or_else(|| anyhow!("no sending chain for {remote}"))?;
-        // libsignal: fill(counter+1) leaves a key at index counter+1 (first
-        // message counter 0) and advances chain.counter to that index... in
-        // JS the stored key index is the *old* counter+1 while counter becomes
-        // old+1, so first message: key[0], counter=0 after fill to 0.
         let target = (chain.counter).max(-1) + 1;
         fill_message_keys(chain, target as u32)?;
         let counter = target as u32;
@@ -1046,7 +974,6 @@ impl E2eeStore {
         remote: &str,
         pkf: &PreKeyFields,
     ) -> Result<SessionState> {
-        // Mirror SessionBuilder.processV3: load our signed prekey (+ one-time).
         let signed_priv = self
             .load_prekey(pkf.signed_pre_key_id, true)?
             .ok_or_else(|| anyhow!("missing signed prekey {}", pkf.signed_pre_key_id))?;
@@ -1054,34 +981,7 @@ impl E2eeStore {
             Some(pid) => self.load_prekey(pid, false)?,
             None => None,
         };
-        // X3DH material must be byte-identical on both sides. libsignal's
-        // initSession writes, for the responder (e=false):
-        //   u[32..64]  = r[0] = ECDHE(o, a.privKey)  with o = basePub, a = our IK
-        //   u[64..96]  = r[1] = ECDHE(n, r_priv)     with n = sender IK, r = our signed prekey
-        //   u[96..128] = r[2] = ECDHE(o, r_priv)
-        // i.e. slot order [DH2, DH1, DH3] — but the initiator's slots are
-        // [DH1, DH2, DH3]. The HKDF input therefore differs unless... wait,
-        // that cannot be: both sides must derive the same SK. Re-reading the
-        // JS: initiator writes r[0]@32, r[1]@64, r[2]@96 where
-        // r = ECDHE(o,a.priv)[DH(spkPub, ikPriv)=DH1],
-        //     ECDHE(n,r_priv)[DH(ikPub, basePriv)=DH2],
-        //     ECDHE(o,r_priv)[DH(spkPub, basePriv)=DH3];
-        // responder writes r[0]@32 = ECDHE(o=basePub, a.priv=ourIKPriv) = DH2',
-        //     r[1]@64 = ECDHE(n=senderIKPub, r_priv=ourSPKPriv) = DH1',
-        //     r[2]@96 = ECDHE(o, r_priv) = DH3'.
-        // Since DH1==DH1', DH2==DH2', DH3==DH3' as *values*, the slots must
-        // hold the same value sequence [DH1, DH2, DH3] on both sides for SK
-        // to match — the responder's swapped writes achieve exactly that
-        // when its r[0] holds DH2'... no: responder r[0]@32 = DH2 value.
-        // Slot @32 therefore holds DH2 on the responder but DH1 on the
-        // initiator. That is libsignal's actual layout — and it works
-        // because Zalo's HKDF input is *defined* by this asymmetric layout
-        // and both implementations follow it verbatim. We must match the
-        // JS byte-for-byte, asymmetries included.
         let mut km = vec![0xFFu8; 32];
-        // Same DH *values* in the same slots as the initiator:
-        //   @32 DH1 = DH(senderIKPub, ourSPKPriv)
-        //   @64 DH2 = DH(basePub, ourIKPriv)
         let dh1 = calculate_agreement(&signed_priv.priv_key, &pkf.identity_key)?;
         let dh2 = calculate_agreement(&identity.key_pair.priv_key, &pkf.base_key)?;
         km.extend_from_slice(&dh1); // @32
@@ -1093,13 +993,6 @@ impl E2eeStore {
             km.extend_from_slice(&dh4); // @128
         }
         let (root_key, _a, _b) = hkdf3(&km, &[0u8; 32], b"ZaloText");
-        // Responder (libsignal initSession !e): keep rootKey = HKDF output
-        // a[0] untouched and create NO receiving chain yet.
-        // decrypt_whisper_with_session will find the sender ephemeral key
-        // (the X3DH base key) unknown and run maybe_step_ratchet, which
-        // derives HKDF(DH(signed_priv, base_pub), rootKey, "ZaloRatchet") —
-        // exactly the initiator's calculateSendingRatchet step. Taking a
-        // step here as well would desync by one round.
         let new_root = root_key;
         let chain_key = root_key;
         let mut sess = SessionState {
@@ -1108,20 +1001,12 @@ impl E2eeStore {
             root_key: new_root,
             ratchet_pub: signed_priv.pub_key,
             ratchet_priv: signed_priv.priv_key,
-            // libsignal responder: lastRemoteEphemeralKey = o = i = sender's
-            // base key... but the *chain* the sender encrypts under is keyed
-            // by their *ratchet* ephemeral (a fresh pair), whose public key
-            // rides in WhisperMessage.ephemeralKey. The first decrypt must
-            // therefore step with that key (maybeStepRatchet), which it will
-            // because no receiving chain exists yet — provided we do NOT
-            // claim a chain for the base key here.
             last_remote_ephemeral: Some(pkf.base_key),
             previous_counter: 0,
             sending: None,
             receiving: HashMap::new(),
             trusted: true,
         };
-        // No receiving chain yet (see above): maybe_step_ratchet creates it.
         let _ = chain_key;
         if let Some(pid) = pkf.pre_key_id {
             self.remove_prekey(pid)?;
@@ -1147,7 +1032,6 @@ impl E2eeStore {
         let proto = &framed_body[1..framed_body.len() - 8];
         let mac_bytes = &framed_body[framed_body.len() - 8..];
         let wf = decode_whisper(proto)?;
-        // Ratchet step if this ephemeral key is new for us.
         let eph_key = b64e(&wf.ephemeral_key);
         if !sess.receiving.contains_key(&eph_key) {
             self.maybe_step_ratchet(&mut sess, &wf)?;
@@ -1177,9 +1061,6 @@ impl E2eeStore {
     }
 
     fn maybe_step_ratchet(&mut self, sess: &mut SessionState, wf: &WhisperFields) -> Result<()> {
-        // Drain the previous receiving chain, then derive a new receiving
-        // chain from the sender's new ephemeral key, then generate a fresh
-        // sending ratchet (mirrors libsignal maybeStepRatchet).
         if let Some(last) = sess.last_remote_ephemeral {
             let last_b64 = b64e(&last);
             if last != wf.ephemeral_key {
@@ -1206,7 +1087,6 @@ impl E2eeStore {
             b64e(&wf.ephemeral_key),
             ChainState { counter: -1, key: recv_key, message_keys: HashMap::new() },
         );
-        // New sending ratchet.
         if sess.sending.as_ref().is_some_and(|c| c.counter >= 0) {
             sess.previous_counter = sess.sending.as_ref().map(|c| c.counter as u32).unwrap_or(0);
         }
@@ -1221,7 +1101,6 @@ impl E2eeStore {
         Ok(())
     }
 
-    // -- Sender Key (group) -----------------------------------------------------
 
     fn sender_key_name(group_uid: &str, sender_uid: &str, device: u32) -> String {
         format!("{group_uid}:{sender_uid}.{device}")
@@ -1383,7 +1262,6 @@ impl E2eeStore {
         let mut framed = vec![MSG_TYPE_SENDERKEY];
         framed.extend_from_slice(&to_sign);
         framed.extend_from_slice(&sig);
-        // Advance chain.
         st.chain_key = hmac_sha256(&st.chain_key, &[0x02]);
         st.iteration = st.iteration.wrapping_add(1);
         self.save_sender_key(&name, &st)?;
@@ -1405,7 +1283,6 @@ impl E2eeStore {
         let mut st = self
             .load_sender_key(&name)?
             .ok_or_else(|| anyhow!("no sender key state for {name}"))?;
-        // Strip type byte; last 64 bytes are the signature over version||proto.
         let signed = &framed[1..framed.len() - 64];
         let sig_bytes = &framed[framed.len() - 64..];
         xedsa_verify(&st.signing_pub, signed, sig_bytes)
@@ -1428,7 +1305,6 @@ impl E2eeStore {
         if iteration < st.iteration && !st.message_keys.contains_key(&iteration) {
             bail!("sender key iteration {iteration} already consumed");
         }
-        // Advance chain to the target iteration, caching skipped keys.
         while st.iteration <= iteration {
             let mat = hmac_sha256(&st.chain_key, &[0x01]);
             if st.iteration == iteration {
@@ -1492,9 +1368,6 @@ fn ratchet_step(root_key: [u8; 32], dh: &[u8; 32]) -> ([u8; 32], [u8; 32]) {
 }
 
 fn fill_message_keys(chain: &mut ChainState, target_counter: u32) -> Result<()> {
-    // libsignal: fillMessageKeys(chain, T) stores a key at `counter+1` and
-    // increments, repeating until `counter == T`. Comparisons must be signed:
-    // a fresh chain has counter = -1, which as u32 would wrap to u32::MAX.
     if chain.counter >= target_counter as i64 {
         return Ok(());
     }

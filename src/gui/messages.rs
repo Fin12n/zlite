@@ -7273,9 +7273,6 @@ pub(super) fn render_chat_bubble(
                 })
                 .unwrap_or(false);
             if is_link_text_card {
-                // Img+Text sample: landscape media spans the full 385px design width;
-                // portrait thumbs (Shorts/TikTok/Reels) narrow the bubble to keep
-                // the video's true aspect instead of cropping into a landscape box.
                 let thumb_tex_size = msg.link_thumb.as_deref().and_then(|u| {
                     sticker_textures
                         .get(&crate::gui::thumb_cache_key(u))
@@ -7438,7 +7435,6 @@ pub(super) fn render_chat_bubble(
     };
     let max_inner_w = (ui.available_width() - h_margin * 2.0 - 16.0).max(0.0);
     let content_width = content_width.min(max_inner_w);
-    // Minimum bubble width (design token 140px) and derived inner content width.
     let raw_total_bubble_w = content_width + h_margin * 2.0;
     let total_bubble_w = if has_sticker || is_frameless_photo || is_frameless_video {
         raw_total_bubble_w
@@ -7460,7 +7456,6 @@ pub(super) fn render_chat_bubble(
     } else {
         ""
     };
-    // Time pill (adapts to Light/Dark theme: #717171 on Light, #383F4A on Dark).
     let time_pill_bg = if pal.is_dark {
         Color32::from_rgb(56, 63, 74)
     } else {
@@ -7472,7 +7467,6 @@ pub(super) fn render_chat_bubble(
         Color32::WHITE
     };
     let render_time_pill = |ui: &mut egui::Ui, label: &str| {
-        // Sample: 60x25 pill, white 15px semibold text centered.
         let font = if semibold_family_available(ui) {
             FontId::new(15.0, crate::gui::theme::font_family_semibold())
         } else {
@@ -7506,8 +7500,6 @@ pub(super) fn render_chat_bubble(
             ui.spacing_mut().item_spacing.y = 0.0;
             let bubble_action: Option<BubbleAction> = ui
                 .horizontal(|ui| {
-                    // Zero horizontal spacing before the bubble so `left_pad + total_bubble_w`
-                    // never ratchets `ScrollArea` wider across frames.
                     ui.spacing_mut().item_spacing.x = 0.0;
                     let left_pad = (ui.available_width() - total_bubble_w - 4.0).max(0.0);
                     if left_pad > 0.0 {
@@ -7661,7 +7653,6 @@ pub(super) fn render_chat_bubble(
                         .or(quote_action)
                         .or(card_action)
                         .or(hover_action)
-                        // Album tiles open their own menus; a row-wide one would target photo 1.
                         .or_else(|| {
                             if album.len() >= 2 {
                                 None
@@ -7682,8 +7673,6 @@ pub(super) fn render_chat_bubble(
                 })
                 .inner;
 
-            // Footer below bubble, constrained to bubble width so the reaction pill is
-            // right-aligned to the bubble edge and the time pill is left-aligned beneath it.
             let bubble_bottom = ui.cursor().min.y;
             let has_drop = drop_reactions && has_react_badge;
             let footer_action: Option<BubbleAction> = if has_drop || show_out_time_pill {
@@ -7780,7 +7769,6 @@ pub(super) fn render_chat_bubble(
                 Color32::from_rgb(154, 90, 34)
             };
 
-            // Sender avatar (40px on first message of a consecutive cluster).
             if !prev_same_sender {
                 let (av_rect, _) = ui.allocate_exact_size(Vec2::new(40.0, 40.0), Sense::hover());
                 paint_user_avatar(
@@ -7794,7 +7782,6 @@ pub(super) fn render_chat_bubble(
                     loading_stickers,
                 );
             } else {
-                // Match avatar (40px) + item_spacing (4px) so consecutive bubbles line up.
                 ui.add_space(44.0);
             }
 
@@ -7822,7 +7809,6 @@ pub(super) fn render_chat_bubble(
                 let mut quote_action = None;
                 let mut sender_action = None;
                 let mut reaction_action = None;
-                // Sender name sits above the bubble (accent orange, 15px semibold).
                 if show_group_sender {
                     let sender_resp = ui
                         .horizontal(|ui| {
@@ -8011,7 +7997,6 @@ pub(super) fn render_chat_bubble(
                     .or(card_action)
                     .or(hover_action)
                     .or(footer_action)
-                    // Album tiles open their own menus; a row-wide one would target photo 1.
                     .or_else(|| {
                         if album.len() >= 2 {
                             None
@@ -8494,7 +8479,6 @@ pub(super) fn bubble_context_menu(
                 .show(ui, |ui| {
                     ui.set_width(menu_w);
                     ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
-                    // No outlines on anything inside the menu; hover shows a soft fill.
                     {
                         let w = &mut ui.visuals_mut().widgets;
                         w.inactive.bg_stroke = Stroke::NONE;
@@ -8503,7 +8487,6 @@ pub(super) fn bubble_context_menu(
                         w.active.bg_stroke = Stroke::NONE;
                     }
 
-                    // Tin đã biến mất: vô hiệu mọi thao tác media/link (chỉ cho xoá).
                     let vanished =
                         msg.text.trim() == crate::chat::VANISH_EXPIRED_TEXT;
                     ui.horizontal(|ui| {
@@ -8628,9 +8611,6 @@ pub(super) fn bubble_context_menu(
                             }
                         }
                     }
-                    // dịch"; đang pending → disable; còn lại chọn nguồn
-                    // ("Tự động" = heuristic; Latin ngoài en nên chọn tay vì
-                    // MyMemory autodetect không đáng tin).
                     if !vanished && !is_file_or_media_card && !msg.text.trim().is_empty() {
                         if msg.translation.is_some() {
                             if menu_item(ui, lucide::GLOBE, "Ẩn bản dịch", pal.text_primary)
@@ -8649,7 +8629,6 @@ pub(super) fn bubble_context_menu(
                                 .data(|d| d.get_temp(translate_sub_key).unwrap_or(false));
                             let resp = menu_item(ui, lucide::GLOBE, "Dịch tin nhắn", pal.text_primary);
                             if sub_open && !resp.hovered() {
-                                // Keep the row highlighted while its flyout is open.
                                 ui.painter().rect_filled(
                                     resp.rect,
                                     CornerRadius::same(6),
@@ -8668,7 +8647,6 @@ pub(super) fn bubble_context_menu(
                                 action = Some(BubbleAction::TranslateFrom("auto"));
                                 close_menu = true;
                             }
-                            // Hover opens the source-language flyout beside the menu.
                             if resp.hovered() {
                                 translate_hovered = true;
                                 ui.ctx().data_mut(|d| {
@@ -8776,7 +8754,6 @@ pub(super) fn bubble_context_menu(
                         }
                     }
 
-                    // 7. Nếu là file / video / voice: Lưu tập tin (+ Nghe thoại cho voice)
                     if !vanished && is_zalo_file_or_video_message(msg) {
                         if let Some(url) = attachment_download_target(msg) {
                             let resolved_name = crate::chat::resolve_attachment_file_name(
@@ -8799,8 +8776,6 @@ pub(super) fn bubble_context_menu(
                                     close_menu = true;
                                 }
                             }
-                            // Photos and videos go to the OS Downloads folder; other files keep
-                            // the configurable per-account download folder.
                             let att_kind = classify_attachment(msg);
                             let is_media = matches!(
                                 att_kind,
@@ -8851,7 +8826,6 @@ pub(super) fn bubble_context_menu(
 
                     ui.separator();
 
-                    // recall + gửi mới (hạn chế: bên kia thấy thu hồi + tin mới).
                     {
                         if crate::chat::can_edit_message(msg, now_ms)
                             && menu_item(ui, lucide::SLIDERS, "Sửa", pal.text_primary).clicked()
@@ -9119,7 +9093,6 @@ pub(super) fn resolve_quote_view(
         }
     }
 
-    // The quote strip is a single-line preview, so line breaks collapse to spaces here.
     let final_text = sanitize_message_markers(text.as_deref()?)
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -9365,7 +9338,6 @@ pub(super) fn render_hover_reaction_bar(
         .ctx()
         .data(|d| d.get_temp::<bool>(Id::new("chat_overlay_modal_open")))
         .unwrap_or(false);
-    // Suppress hover bar if any context menu is open
     let ctx_menu_open: bool = ui.ctx().data(|d| {
         d.get_temp::<(String, Pos2, usize)>(Id::new("active_bubble_context_menu"))
             .is_some()
@@ -9378,7 +9350,6 @@ pub(super) fn render_hover_reaction_bar(
         return None;
     }
 
-    // Design spec: 236x32, radius 16, padding 4x8, 6 reactions (20px) + Reply + Share.
     let bar_w = 236.0_f32;
     let bar_h = 32.0_f32;
 
@@ -9419,7 +9390,6 @@ pub(super) fn render_hover_reaction_bar(
     };
 
     let bar_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(bar_w, bar_h));
-    // The unified hover zone covers both the message bubble and the floating bar + 10px buffer
     let hover_zone = bubble_rect.union(bar_rect).expand2(Vec2::new(10.0, 10.0));
 
     let msg_key = format!("{}_{}", msg.id, msg.ts);
@@ -9438,9 +9408,6 @@ pub(super) fn render_hover_reaction_bar(
     let in_bubble = pointer_hits_chat
         && pointer_pos.is_some_and(|p| bubble_rect.expand2(Vec2::new(4.0, 4.0)).contains(p));
 
-    // Active hover state: (message key, bar rect, frame it was last shown). The bar floats over the
-    // previous message, so without the rect a neighbour's bubble under the bar stole the hover and
-    // the bar vanished as soon as the pointer reached it.
     let frame_now = ui.ctx().cumulative_pass_nr();
     let active_state: Option<(String, Rect, u64)> = ui.ctx().data(|d| d.get_temp(hover_state_id));
     let active_key: Option<String> = ui.ctx().data(|d| d.get_temp(hover_id));
@@ -9555,7 +9522,6 @@ pub(super) fn render_hover_reaction_bar(
                         );
                         ui.add_space(4.0);
 
-                        // Reply
                         let (r_rect, r_resp) =
                             ui.allocate_exact_size(Vec2::new(27.0, 24.0), Sense::click());
                         if r_resp.hovered() {
@@ -9580,7 +9546,6 @@ pub(super) fn render_hover_reaction_bar(
                             action = Some(BubbleAction::Reply);
                         }
 
-                        // Share
                         let (s_rect, s_resp) =
                             ui.allocate_exact_size(Vec2::new(27.0, 24.0), Sense::click());
                         if s_resp.hovered() {
@@ -9606,7 +9571,6 @@ pub(super) fn render_hover_reaction_bar(
                             action = Some(BubbleAction::Forward);
                         }
 
-                        // 3. More Options (`...` -> crisp vector dots, opens full message menu)
                         let (m_rect, m_resp) =
                             ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
                         if m_resp.hovered() {
@@ -9688,7 +9652,6 @@ pub(super) fn render_reactions(
     pal: &ThemePalette,
     emoji_textures: &HashMap<String, TextureHandle>,
 ) -> Option<BubbleAction> {
-    // Pin badge display parked until server-side pinning is fully integrated (avoid showing mock data).
     let has_pin = false;
     let has_star = msg.is_starred;
     let has_react = !msg.reactions.is_empty() || !msg.reaction_summaries.is_empty();
@@ -9719,12 +9682,9 @@ pub(super) fn render_reactions(
             }
         }
     }
-    // Most used first, so the pill shows the dominant icons.
     items.sort_by(|a, b| b.1.cmp(&a.1));
     let total: u64 = items.iter().map(|(_, c)| *c).sum();
 
-    // Spec: pill height 25px, radius 100px (CornerRadius 12.5), Light #D9D9D9 / #605F5F,
-    // Dark #343A44 / #E6E9EE, plus a 25x25 round quick-heart button `[♡]` beside the count pill.
     let pill_h = 25.0_f32;
     let pill_bg = if pal.is_dark {
         Color32::from_rgb(52, 58, 68)
@@ -9775,7 +9735,6 @@ pub(super) fn render_reactions(
 
     let avail_w = ui.available_width();
     let (row_rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, pill_h), Sense::hover());
-    // Sample: the pill group sits 11px inside the bubble's right edge.
     let start_x = (row_rect.right() - 11.0 - pills_w).max(row_rect.left());
     let top = row_rect.top();
 
@@ -9876,7 +9835,6 @@ pub(super) fn render_reactions(
         pill_resp
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_ui(|ui| {
-                // Per-reaction breakdown with the real icons instead of plain text.
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
                     for (emoji, count) in &items {
@@ -9900,7 +9858,6 @@ pub(super) fn render_reactions(
             });
     }
 
-    // Quick-react outline heart pill (25x25 circle, #D9D9D9, black heart outline).
     let quick_rect = Rect::from_min_size(
         Pos2::new(start_x + star_w + star_gap + react_w + quick_gap, top),
         Vec2::splat(pill_h),

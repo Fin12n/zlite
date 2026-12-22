@@ -218,7 +218,6 @@ pub(super) fn render_poll_card(
                     );
                     match state {
                         Some(st) if st.detail.is_some() => {
-                            // Clone so the body can take `&mut` state for its draft row.
                             let d = st.detail.clone().unwrap_or_default();
                             if let Some(a) =
                                 render_poll_body(ui, &d, st, my_uid, names, pal, now_ms, inner_w)
@@ -465,7 +464,6 @@ fn render_poll_body(
                 .color(pal.text_muted),
         );
     }
-    // Owner / add-option actions (only while the poll is still open).
     let is_mine = !d.creator.is_empty() && d.creator == my_uid;
     let poll_open = block.is_none() && !d.closed;
     if poll_open && !st.voting && (is_mine || d.allow_add_new_option || d.creator.is_empty()) {

@@ -35,9 +35,6 @@ fn require_login(s: &Session) -> Result<()> {
     Ok(())
 }
 
-// ============================================================================
-// A (P1) — Account Settings & Privacy
-// ============================================================================
 
 /// Fetch account/privacy settings (`GET auth /api/setting/me`, cmd `12113`).
 pub async fn fetch_settings(s: &Session) -> Result<Value> {
@@ -90,9 +87,6 @@ pub async fn update_account_language(s: &Session, lang: &str) -> Result<Value> {
     reject_nonzero(dec, "update_account_language")
 }
 
-// ============================================================================
-// B (P1) — Multi-Undo, GIF Search, Board CRUD
-// ============================================================================
 
 /// Undo multiple messages in a 1-1 or group thread
 /// (`POST /api/message/multi_undo` cmd `12115` / `POST /api/group/multi_undomsg` cmd `12116`).
@@ -255,9 +249,6 @@ pub async fn remove_oneone_board_item(
     reject_nonzero(dec, "remove_oneone_board_item")
 }
 
-// ============================================================================
-// C (P1) — Quick Message, Conversation Labels, AutoDelete, Archived Chats
-// ============================================================================
 
 /// Fetch quick message shortcuts (`GET quick_message /api/quickmessage/list`, cmd `12025`).
 pub async fn fetch_quick_messages(s: &Session, version: i64) -> Result<Value> {
@@ -456,9 +447,6 @@ pub async fn update_archived_chats(
     reject_nonzero(dec, "update_archived_chats")
 }
 
-// ============================================================================
-// D (P1) — Group Admins, Owner Transfer, Disperse, Pending/Blocked, Settings
-// ============================================================================
 
 /// Add or remove group deputies/admins
 /// (`GET group /api/group/admins/add` cmd `11814` / `remove` cmd `11815`).

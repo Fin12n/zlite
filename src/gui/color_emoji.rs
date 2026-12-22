@@ -345,11 +345,6 @@ impl ColorEmoji {
             let Some(oldest) = self.texture_order.pop_front() else {
                 break;
             };
-            // `paint()` runs at the very end of `App::update`, after this
-            // frame's text shapes have already been turned into images that
-            // reference these texture IDs. Dropping a TextureHandle here
-            // frees the GPU texture before `Queue::submit` and panics with
-            // "Texture ... has been destroyed". Park it for later frames.
             if let Some(Some(old)) = self.textures.remove(oldest) {
                 crate::gui::park_retired_texture(old);
             }

@@ -36,9 +36,6 @@ fn reject_nonzero(resp: Value, op: &str) -> Result<Value> {
     Ok(resp)
 }
 
-// ============================================================================
-// P2 — Linked Devices, AI Features, Important Messages, Effects
-// ============================================================================
 
 /// Fetch linked devices (`GET authen_extra /api/devices/linked`, cmd `15302`).
 pub async fn fetch_linked_devices(s: &Session) -> Result<Value> {
@@ -122,9 +119,6 @@ pub async fn fetch_message_effects(s: &Session, effect_ids: &[i64]) -> Result<Va
     reject_nonzero(dec, "fetch_message_effects")
 }
 
-// ============================================================================
-// P2 — Group Invitation Box & Community
-// ============================================================================
 
 /// List pending group invitations (`GET group /api/group/inv-box/list`, cmd `12170`).
 pub async fn fetch_group_inv_box(s: &Session, page: u32, per_page: u32) -> Result<Value> {
@@ -176,9 +170,6 @@ pub async fn upgrade_group_to_community(s: &Session, group_id: &str) -> Result<V
     reject_nonzero(dec, "upgrade_group_to_community")
 }
 
-// ============================================================================
-// P2 — Friends+ (Requested, Recommends, Close Friends) & LAN
-// ============================================================================
 
 /// Fetch sent friend requests (`GET friend /api/friend/requested/list`, cmd `12203`).
 pub async fn fetch_requested_friends(s: &Session) -> Result<Value> {
@@ -248,9 +239,6 @@ pub async fn fetch_lan_friends(s: &Session) -> Result<Value> {
     reject_nonzero(dec, "fetch_lan_friends")
 }
 
-// ============================================================================
-// P3 — Zalo Business / OA (Catalog, Products, AutoReply, OA Block)
-// ============================================================================
 
 /// Fetch business catalogs (`POST catalog /api/prodcatalog/catalog/list`, cmd `12038`).
 pub async fn fetch_catalogs(s: &Session, params: &Value) -> Result<Value> {

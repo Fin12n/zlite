@@ -622,7 +622,7 @@ impl MediaHandle {
         local_port: u16,
         is_video: bool,
         gui_tx: Option<crate::gui::GuiTx>,
-        egui_ctx: Option<crate::gui::RepaintWakeup>,
+        egui_ctx: Option<crate::repaint_wakeup::RepaintWakeup>,
     ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let mic_muted = Arc::new(AtomicBool::new(false));
@@ -1977,7 +1977,7 @@ fn spawn_camera_capture_thread(
     want_keyframe: Arc<AtomicBool>,
     cam_au_tx: std::sync::mpsc::SyncSender<Vec<u8>>,
     gui_tx: Option<crate::gui::GuiTx>,
-    egui_ctx: Option<crate::gui::RepaintWakeup>,
+    egui_ctx: Option<crate::repaint_wakeup::RepaintWakeup>,
 ) {
     thread::spawn(move || {
         use std::io::Read;
@@ -2384,7 +2384,7 @@ pub(crate) type VideoFrameTx = crate::gui::GuiTx;
 
 fn emit_sticker_image_ready(
     gui_tx: &VideoFrameTx,
-    egui_ctx: &crate::gui::RepaintWakeup,
+    egui_ctx: &crate::repaint_wakeup::RepaintWakeup,
     key: String,
     image: eframe::egui::ColorImage,
 ) {
@@ -2405,7 +2405,7 @@ fn run_local_preview_decoder(
     stop: Arc<AtomicBool>,
     rx: std::sync::mpsc::Receiver<Vec<u8>>,
     gui_tx: VideoFrameTx,
-    egui_ctx: crate::gui::RepaintWakeup,
+    egui_ctx: crate::repaint_wakeup::RepaintWakeup,
 ) {
     let Ok(mut decoder) = ctdozlite_native_video_codec::VideoDecoder::new() else {
         crate::voip_log::line("LPDEC", "native OpenH264 local preview init failed");
@@ -2559,7 +2559,7 @@ fn run_media_loop(
     slot_idx: u16,
     is_video: bool,
     gui_tx: Option<crate::gui::GuiTx>,
-    egui_ctx: Option<crate::gui::RepaintWakeup>,
+    egui_ctx: Option<crate::repaint_wakeup::RepaintWakeup>,
 ) {
     let primary_video_queue = Arc::new(ctdozlite_native_video_ingress::decode_queue::DecodeQueue::default());
     let video_synced = primary_video_queue.synced.clone();
@@ -3641,7 +3641,7 @@ fn run_h264_native_decoder(
     stop: Arc<AtomicBool>,
     queue: Arc<ctdozlite_native_video_ingress::decode_queue::DecodeQueue>,
     gui_tx: VideoFrameTx,
-    egui_ctx: crate::gui::RepaintWakeup,
+    egui_ctx: crate::repaint_wakeup::RepaintWakeup,
     tex_key: String,
 ) {
     let Ok(mut decoder) = ctdozlite_native_video_codec::VideoDecoder::new() else {

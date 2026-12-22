@@ -13396,8 +13396,6 @@ impl ZaloGuiApp {
                                         self.dismissed_sticker_suggest_for.clear();
                                         self.composer_sticker_selected = None;
                                         response.request_focus();
-                                        // WaveA3: đang sửa → recall cũ + gửi mới.
-                                        // Hết hạn/khác text rỗng → hủy sửa, gửi như thường.
                                         let editing = self.editing_message.take();
                                         let quoted = self.replying_to.take();
                                         if let Some(tx) = WORKER_TX.get() {
@@ -13479,7 +13477,6 @@ impl ZaloGuiApp {
                                 });
                         });
 
-                    // 4a. Floating suggest popovers (`egui::Area`, rendered AFTER composer bar)
                     let mut click_chosen_mention = None;
                     let mut click_chosen_emoji: Option<String> = None;
                     if !mention_candidates.is_empty() {
@@ -13852,7 +13849,6 @@ impl ZaloGuiApp {
                     .strong(),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                // 2 tab nhỏ: Danh sách / Soạn thảo.
                 let list_btn = egui::Button::new(
                     RichText::new("Danh sách").size(10.5).color(if self.script_tab == 0 {
                         pal.primary_hover
@@ -13900,7 +13896,6 @@ impl ZaloGuiApp {
             self.render_script_editor(ui, pal, &tid);
             return;
         }
-        // ── List scripts của thread (nạp off-UI-thread qua GuiEvent, cache theo thread) ──
         if !self.script_list_cache.contains_key(&tid) && !self.script_loading_threads.contains(&tid) {
             self.script_loading_threads.insert(tid.clone());
             let tid_bg = tid.clone();
@@ -14003,7 +13998,6 @@ impl ZaloGuiApp {
         let mut run_req: Option<crate::thread_script::ThreadScript> = None;
         for s in &scripts {
             ui.horizontal(|ui| {
-                // Toggle bật/tắt.
                 let mut on = s.enabled;
                 if ui.checkbox(&mut on, "").changed() {
                     toggle_req = Some((s.id, on));
@@ -14286,7 +14280,6 @@ impl ZaloGuiApp {
                 );
             }
         });
-        // Gợi ý trigger đầy đủ cho on_interval_N (UX viết tay dạng rút gọn vẫn parse được).
         if self.script_trigger_draft.starts_with("on_interval_") {
             ui.label(
                 RichText::new("Gợi ý: dùng Trigger = on_interval + ô phút bên cạnh.")
@@ -15338,7 +15331,6 @@ impl ZaloGuiApp {
         }
     }
 
-    // ── Chat Folders (WaveA3) ─────────────────────────────────────
     /// `true` khi thread lọt qua rule của folder đang active ("": mọi thread).
     pub(super) fn thread_passes_active_folder(&self, t: &crate::chat::Thread) -> bool {
         let name = self.settings.active_chat_folder.trim();
@@ -15376,7 +15368,6 @@ impl ZaloGuiApp {
         if !f.matches_label(&t.id, &self.settings.thread_labels) {
             return false;
         }
-        // Có ít nhất 1 rule loại trừ pass → lọt.
         f.only_direct || f.only_groups || f.only_unread || !f.labels.is_empty()
     }
 
@@ -15446,7 +15437,6 @@ impl ZaloGuiApp {
         );
         resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
     }
-    // ── Message reminders (WaveA1) ──────────────────────────────────
     /// Mở picker nhanh sau menu "Nhắc tôi về tin này".
     pub(super) fn open_remind_picker(&mut self, thread_id: &str, m: &crate::chat::ChatMessage) {
         let preview: String = m.text.chars().take(140).collect();
@@ -15490,7 +15480,6 @@ impl ZaloGuiApp {
 
     /// Render picker nhanh + modal quản lý reminder. Gọi cuối `render_chat_workspace`.
     pub(super) fn render_reminder_ui(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        // Toast reminder tới giờ: banner click được → nhảy tới tin (tái dùng QuoteJump).
         if !self.reminder_due_pending.is_empty() {
             let items = self.reminder_due_pending.clone();
             let first = &items[0];
@@ -15560,7 +15549,6 @@ impl ZaloGuiApp {
                         });
                 });
         }
-        // Picker nhanh: +15m / +1h / tối nay 21h / mai 8h / tuỳ chọn.
         let mut save_at: Option<i64> = None;
         let mut save_err: Option<String> = None;
         let now_sec = crate::login::unix_now() as i64;
@@ -15645,7 +15633,6 @@ impl ZaloGuiApp {
             }
             let _ = ctx;
         }
-        // Modal quản lý list reminder (xem/xoá/nhảy tới).
         if self.reminder_modal_open {
             let mut close = false;
             let mut jump: Option<(String, String)> = None;

@@ -68,6 +68,15 @@ pub const FRIEND_BOARD: &str = "https://friendboard-wpa.chat.zalo.me";
 /// Legacy board host (`apiBoardDomain`); kept as a fallback for `/api/board/pin`.
 pub const BOARD: &str = "https://board-wpa.chat.zalo.me";
 
+/// PC-to-mobile backup host (`bkpc2mb`).
+pub const BKPC2MB: &str = "https://bkpc2mb.zaloapp.com";
+
+/// Bank-transfer host (`zimsg`, `/api/transfer/*`).
+pub const ZIMSG: &str = "https://zimsg.zaloapp.com";
+
+/// Alternate chat host used as the `tt-chat3-wpa` fallback.
+pub const TT_CHAT3_WPA: &str = "https://tt-chat3-wpa.api.zaloapp.com";
+
 /// Base URL for OpenStreetMap raster Slippy Map tiles (`/{z}/{x}/{y}.png`).
 pub const OSM_TILE_BASE: &str = "https://tile.openstreetmap.org";
 

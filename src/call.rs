@@ -2355,7 +2355,7 @@ impl CallBridge {
     pub fn spawn(
         session: Arc<Mutex<Session>>,
         gui_tx: crate::gui::GuiTx,
-        egui_ctx: crate::gui::RepaintWakeup,
+        egui_ctx: crate::repaint_wakeup::RepaintWakeup,
     ) -> Self {
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<CallEngineCmd>();
         let active_call: Arc<Mutex<Option<PureRustCallState>>> = Arc::new(Mutex::new(None));

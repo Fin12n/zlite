@@ -221,7 +221,6 @@ pub(crate) fn extract_gif_urls(val: &Value) -> Vec<String> {
                 }
             }
             Value::Object(obj) => {
-                // Prefer rendition objects ("downsized", "original", ...) holding a url.
                 for key in ["downsized", "original", "fixed_width", "preview_gif"] {
                     if let Some(r) = obj.get(key) {
                         if let Some(u) = r.get("url").or_else(|| r.get("mp4")).and_then(Value::as_str) {
@@ -270,7 +269,6 @@ fn extract_group_link_str(val: &Value) -> Option<String> {
 pub(super) struct ZaloFeatureHub {
     pub(super) active_modal: Option<ZaloFeatureModal>,
 
-    // Caches populated from Worker events
     pub(super) media_store_data: Option<(String, i32, Value)>,
     pub(super) group_link: Option<(String, Value)>,
     pub(super) blocked_friends: Option<Value>,
@@ -295,13 +293,11 @@ pub(super) struct ZaloFeatureHub {
     pub(super) transfer_cards: Option<Value>,
     pub(super) resolved_sender_uids: HashMap<String, HashSet<String>>,
 
-    // Interactive Feed drafts
     pub(super) feed_post_draft: String,
     pub(super) feed_post_privacy: i32,
     pub(super) feed_comment_drafts: HashMap<String, String>,
     pub(super) feed_liked_ids: HashSet<String>,
 
-    // Form buffers for modals
     pub(super) search_filter: String,
     pub(super) selected_uids: HashSet<String>,
     pub(super) group_name_input: String,
@@ -529,9 +525,6 @@ impl ZaloFeatureHub {
     }
 
     pub(super) fn sync_screen_frame_texture(&mut self, ctx: &egui::Context) {
-        // Route retired previews through the shared two-frame queue rather
-        // than clearing them here: this runs during `App::update`, and any
-        // drop here would free a texture that this frame's mesh may reference.
         for old in self.retired_screen_previews.drain(..) {
             crate::gui::park_retired_texture(old);
         }
@@ -553,8 +546,6 @@ impl ZaloFeatureHub {
                     img,
                     TextureOptions::LINEAR,
                 ));
-                // Park the outgoing handle instead of dropping it: the mesh
-                // built last frame still references it until submit.
                 if let Some(old) = self.call_screen_preview.replace(tex) {
                     self.retired_screen_previews.push(old);
                 }
@@ -693,7 +684,6 @@ impl ZaloGuiApp {
             )
             .show(ctx, |ui| {
                 ui.set_min_size(Vec2::new(win_w - 32.0, win_h - 32.0));
-                // Modal Header
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(title)
@@ -815,7 +805,7 @@ impl ZaloGuiApp {
                             ui.horizontal(|ui| {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.zf.group_join_link_input)
-                                        .hint_text("https://zalo.me/g/...")
+                                        .hint_text("Dán liên kết nhóm…")
                                         .desired_width(300.0),
                                 );
                                 if btn_secondary(ui, "Tham gia ngay", pal).clicked()
@@ -1677,8 +1667,6 @@ impl ZaloGuiApp {
                                     ui.horizontal(|ui| {
                                         for (idx, url) in chunk.iter().enumerate() {
                                             let n = urls.iter().position(|u| u == url).unwrap_or(idx) + 1;
-                                            // Thumbnail = first frame of the GIF, loaded through
-                                            // the same HD texture cache as photo previews.
                                             let tex_key = self.request_hd_texture(url);
                                             let (cell_rect, cell_resp) = ui.allocate_exact_size(
                                                 Vec2::new(150.0, 64.0),

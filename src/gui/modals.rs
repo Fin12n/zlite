@@ -14861,7 +14861,6 @@ impl ZaloGuiApp {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
 
-                                // Close button [Esc]
                                 let close_dock_btn = egui::Button::new(
                                     RichText::new("✕ Đóng")
                                         .size(11.8)
@@ -14901,7 +14900,6 @@ impl ZaloGuiApp {
                     });
             });
 
-        // Handle Play request (from click, space, enter, dock)
         if trigger_play {
             if let Some(ref cp) = viewer.cached_path {
                 let _ = open_external_url(cp.to_str().unwrap_or(&viewer.url));
@@ -14980,11 +14978,9 @@ impl ZaloGuiApp {
                                 ui.label(RichText::new(sub).size(11.0).color(pal.text_muted));
                             });
 
-                            // Right controls: Save to disk + Copy link + Close
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
 
-                                // Close button [X]
                                 let (close_r, close_resp) =
                                     ui.allocate_exact_size(Vec2::new(30.0, 28.0), Sense::click());
                                 ui.painter().rect_filled(
@@ -15355,7 +15351,6 @@ impl ZaloGuiApp {
 
     pub(super) fn render_contacts_page(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
         let ctx = &ui.ctx().clone();
-        // 1. Left Contacts Menu Sidebar (300px, matching Zalo PC Danh bạ screenshot)
         egui::Panel::left("contacts_left_sidebar")
             .resizable(false)
             .exact_size(300.0)
@@ -15366,7 +15361,6 @@ impl ZaloGuiApp {
                     .inner_margin(Margin::symmetric(12, 14)),
             )
             .show_inside(ui, |ui| {
-                // Search bar + Add friend / Create group buttons (matching Chat Sidebar header)
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let sbox_w = (ui.available_width() - 74.0).max(120.0);
@@ -15545,7 +15539,6 @@ impl ZaloGuiApp {
                     }
                 };
 
-                // Full-width Top Header Bar (stretches 100% across CentralPanel)
                 let (hdr_rect, _) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::hover());
                 ui.painter()
@@ -15627,7 +15620,6 @@ impl ZaloGuiApp {
                                             .inner_margin(Margin::symmetric(20, 16))
                                             .show(ui, |ui| {
                                                 ui.set_width(ui.available_width());
-                                                // Filter Toolbar Row (`🔍 Tìm bạn...` | `Tên (A-Z) ▾` | `Tất cả ▾`)
                                                 ui.horizontal(|ui| {
                                                     ui.spacing_mut().item_spacing.x = 10.0;
                                                     let fb_w = 270.0_f32;
@@ -15897,7 +15889,6 @@ impl ZaloGuiApp {
                 });
                 ui.add_space(10.0);
 
-                // Search bar (matching Chat / Contacts sidebar search box)
                 let has_q = !self.feed_search_query.is_empty();
                 let (sbox_rect, _) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::hover());
@@ -16099,7 +16090,6 @@ impl ZaloGuiApp {
                     });
             });
 
-        // Main Central Panel — Social Timeline Stream
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(pal.bg_chat_canvas))
             .show_inside(ui, |ui| {
@@ -16207,7 +16197,6 @@ impl ZaloGuiApp {
     }
 
     fn render_feed_timeline_column(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, col_w: f32) {
-        // 1. Selected Friend Header Banner (if filtering by a specific friend)
         if let Some(prof) = self.feed_profile.clone() {
             let (prof_name, prof_ava) = resolve_feed_author_identity(
                 &prof.uid,
@@ -17696,8 +17685,6 @@ fn extract_markdown_links_inline(s: &str) -> String {
 }
 
 fn sync_image_print_preview_texture(ctx: &egui::Context, modal: &mut ImagePrintModal) {
-    // Route last frame's retired preview through the shared two-frame queue
-    // so its GPU texture is never destroyed while a mesh still references it.
     if let Some(old) = modal.retired_preview_tex.take() {
         crate::gui::park_retired_texture(old);
     }
@@ -17726,8 +17713,6 @@ fn sync_image_print_preview_texture(ctx: &egui::Context, modal: &mut ImagePrintM
             color_img,
             TextureOptions::LINEAR,
         ));
-        // Park the outgoing handle for one frame instead of dropping it:
-        // this frame's mesh may still reference it.
         if let Some(old) = modal.preview_tex.replace(new_tex) {
             modal.retired_preview_tex = Some(old);
         }

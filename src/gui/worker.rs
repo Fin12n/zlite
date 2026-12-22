@@ -1574,16 +1574,16 @@ fn current_poll_reset_epoch() -> u64 {
     POLL_RESET_EPOCH.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-static QR_COOLDOWN_UNTIL: std::sync::OnceLock<std::sync::Mutex<Option<std::time::Instant>>> =
+static QR_COOLDOWN_UNTIL: std::sync::OnceLock<std::sync::Mutex<Option<i64>>> =
     std::sync::OnceLock::new();
 
 fn qr_cooldown_remaining_secs() -> Option<u64> {
     let lock = QR_COOLDOWN_UNTIL.get_or_init(|| std::sync::Mutex::new(None));
     let mut guard = lock.lock().ok()?;
     let until = (*guard)?;
-    let now = std::time::Instant::now();
+    let now = crate::login::unix_now();
     if until > now {
-        Some((until - now).as_secs().max(1))
+        Some(((until - now).max(1)) as u64)
     } else {
         *guard = None;
         None
@@ -1593,7 +1593,7 @@ fn qr_cooldown_remaining_secs() -> Option<u64> {
 fn set_qr_cooldown(secs: u64) {
     let lock = QR_COOLDOWN_UNTIL.get_or_init(|| std::sync::Mutex::new(None));
     if let Ok(mut guard) = lock.lock() {
-        *guard = Some(std::time::Instant::now() + std::time::Duration::from_secs(secs.max(1)));
+        *guard = Some(crate::login::unix_now() + secs.max(1) as i64);
     }
 }
 
@@ -8123,8 +8123,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 // Two or more still photos go out as one album; GIFs, videos
                                 // and files are sent standalone (same split as Zalo Web).
                                 let album_slots = super::attachments::plan_album_slots(&paths);
-                                // Only photo sends carry a description; for a queue without
-                                // photos the caption goes out as its own text message.
                                 let caption_idx = paths.iter().position(|p| {
                                     super::attachments::is_image_path(p)
                                         || super::attachments::is_video_path(p)
@@ -8134,8 +8132,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .map(|d| d.as_millis())
                                     .unwrap_or(0)
                                     .to_string();
-                                // Sequential on purpose: concurrent uploads reorder the
-                                // resulting messages in the conversation.
                                 for (idx, path) in paths.into_iter().enumerate() {
                                     let fname = path
                                         .file_name()
@@ -8648,7 +8644,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
-                                // Check if there is an incoming request we can accept directly
                                 if crate::chat::accept_friend_request(&s, &user_id).await.is_ok() {
                                     let _ = gui_tx_clone.send(GuiEvent::FriendStatusChecked {
                                         user_id,
@@ -8736,7 +8731,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             if let Some(cfg) = info.get("data") {
                                                 crate::login::apply_login_config(&mut s, cfg);
                                                 s.apply_server_info(cfg);
-                                                // Labels the account when no profile name is known.
                                                 if let Some(ref mut li) = s.login {
                                                     li.phone = crate::session::display_phone(&phone);
                                                 }
@@ -8854,7 +8848,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         });
                                                     ctx_clone.request_repaint();
 
-                                                    // Automatically sync Cloud/Group messages upon password login without spamming phone prompt (#73)
                                                     if let Some(wtx) = WORKER_TX.get() {
                                                         let _ = wtx.send(
                                                             WorkerCmd::SyncPhoneMessages {
@@ -8883,7 +8876,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         }
                         WorkerCmd::CheckForUpdates { silent } => {
                             if cfg!(debug_assertions) {
-                                // Skip auto-update checks in DEV builds.
                                 if !silent {
                                     let _ = gui_tx.send(GuiEvent::UpdateCheckFinished {
                                         result: Err(
@@ -9073,8 +9065,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         }
                                     }
 
-                                    // Community groups (type=2) often hide or truncate `memVerList` in `getmg-v2`.
-                                    // When a group invite link exists, `link/ginfo` returns paginated `currentMems`.
                                     let mut total_member = info
                                         .get("totalMember")
                                         .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
@@ -11468,8 +11458,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 if res.is_ok() && !cancelled {
                                     mark_cloud_sync_now(&sync_uin);
                                 }
-                                // Read while PHONE_SYNC_RUNNING is still set: a new run clears
-                                // this global as soon as it starts.
                                 let phone_error = crate::history_sync::last_phone_sync_error();
                                 if session_matches_active(&s)
                                     && crate::account_manager::account_epoch() == origin_epoch
@@ -11535,8 +11523,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         .set_proxy(Some(&proxy_url))
                                         .map_err(|e| e.to_string());
                                     if r.is_ok() {
-                                        // The running socket still uses the old route: end it so
-                                        // the supervisor reconnects through the new proxy.
                                         if s.proxy_url != before {
                                             crate::socket::revoke_active_owner();
                                         }
@@ -12213,7 +12199,6 @@ pub(crate) async fn fetch_github_latest_release(
         }
     };
 
-    // Rate-limit resilient fallback: fetch static `latest.json` directly from GitHub Release CDN
     if rel_json.is_none() {
         let cdn_manifest_url =
             format!("https://github.com/{GITHUB_REPO}/releases/latest/download/latest.json");
@@ -12315,8 +12300,6 @@ async fn apply_github_release_update(
         if let Ok(exe_path) = exe_path {
             #[cfg(target_os = "windows")]
             {
-                // On Windows a running .exe cannot be overwritten directly, so rename current exe
-                // to `.exe.old` and atomically place the new portable binary at `exe_path`.
                 let new_path = exe_path.with_extension("exe.new");
                 let old_path = exe_path.with_extension("exe.old");
                 if std::fs::write(&new_path, &bytes).is_ok() {
@@ -12361,7 +12344,6 @@ async fn apply_github_release_update(
         }
     }
 
-    // Fallback / Installer mode: save to Downloads (or current directory) via transactional installer
     let dl_dir = std::env::var("USERPROFILE")
         .ok()
         .map(|p| std::path::PathBuf::from(p).join("Downloads"))
@@ -12747,7 +12729,6 @@ async fn save_album_to_folder(
         }
     }
     if saved == 0 {
-        // Nothing landed in the new folder; `remove_dir` only removes it while empty.
         let _ = std::fs::remove_dir(&dir);
         return Err(last_err);
     }

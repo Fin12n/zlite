@@ -224,14 +224,11 @@ fn image_rect(galley: &Galley, origin: Pos2, placement: &Placement) -> Option<Re
     let first = glyphs.first()?;
     let span = glyphs
         .iter()
+        .filter(|g| g.advance_width > 0.0)
         .map(|g| g.logical_rect())
         .reduce(|a, b| a.union(b))?;
-    let fit = first.font_height * IMAGE_SCALE;
-    let side = if span.width() > 0.0 {
-        span.width().min(fit)
-    } else {
-        fit
-    };
+    let fit = (first.font_height * IMAGE_SCALE).min(span.width());
+    let side = if fit > 0.0 { fit } else { first.font_height * IMAGE_SCALE };
     Some(Rect::from_center_size(span.center(), egui::vec2(side, side)).translate(origin.to_vec2()))
 }
 
@@ -381,3 +378,4 @@ fn paint_hit(
     }
     text.galley = Arc::new(galley);
 }
+

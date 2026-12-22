@@ -604,79 +604,88 @@ fn btn_danger(ui: &mut egui::Ui, label: impl Into<String>, pal: &ThemePalette) -
     ui.add(btn).on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn hub_tab_button(
+fn hub_nav_item(
     ui: &mut egui::Ui,
+    pal: &ThemePalette,
     icon: &str,
     label: &str,
     active: bool,
-    pal: &ThemePalette,
 ) -> egui::Response {
-    let text = RichText::new(format!("{icon}  {label}")).size(12.2);
-    let text = if active {
-        text.color(pal.primary_fg).strong()
-    } else {
-        text.color(pal.text_secondary)
-    };
+    let text = RichText::new(format!("{icon}  {label}"))
+        .size(14.0)
+        .color(pal.text_primary);
+    let text = if active { text.strong() } else { text };
     let fill = if active {
-        pal.primary
+        pal.bg_selected
     } else {
         Color32::TRANSPARENT
     };
     let btn = egui::Button::new(text)
         .fill(fill)
         .stroke(Stroke::NONE)
-        .corner_radius(CornerRadius::same(8))
-        .min_size(Vec2::new(168.0, 32.0));
+        .corner_radius(CornerRadius::same(6))
+        .min_size(Vec2::new(212.0, 40.0));
     ui.add(btn).on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// Section card for the Zalo Utilities Hub: inset surface, title, optional
-/// description, then the section contents.
-fn hub_card(
+fn hub_switch(ui: &mut egui::Ui, pal: &ThemePalette, value: &mut bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(44.0, 24.0), Sense::click());
+    let on = *value;
+    let track = if on { pal.primary } else { pal.bg_input_track };
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(12), track);
+    let knob_x = if on { rect.right() - 13.0 } else { rect.left() + 13.0 };
+    ui.painter()
+        .circle_filled(Pos2::new(knob_x, rect.center().y), 10.0, Color32::WHITE);
+    if resp.clicked() {
+        *value = !on;
+    }
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn hub_section(
     ui: &mut egui::Ui,
     pal: &ThemePalette,
     title: &str,
     desc: &str,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
+    ui.label(
+        RichText::new(title)
+            .size(16.0)
+            .color(pal.text_primary)
+            .strong(),
+    );
+    if !desc.is_empty() {
+        ui.add(
+            egui::Label::new(RichText::new(desc).size(13.0).color(pal.text_secondary)).wrap(),
+        );
+    }
+    ui.add_space(8.0);
+    add_contents(ui);
+    ui.add_space(16.0);
+}
+
+fn hub_group(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
     let _resp = egui::Frame::NONE
-        .fill(pal.bg_input)
-        .stroke(Stroke::new(1.0_f32, pal.border))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(12))
+        .fill(pal.bg_elevated)
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(16, 12))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(
-                RichText::new(title)
-                    .size(13.0)
-                    .color(pal.text_primary)
-                    .strong(),
-            );
-            if !desc.is_empty() {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(desc)
-                            .size(12.0)
-                            .color(pal.text_muted),
-                    )
-                    .wrap(),
-                );
-            }
-            ui.add_space(8.0);
             add_contents(ui);
         });
-    ui.add_space(10.0);
+    ui.add_space(24.0);
 }
 
 fn hub_empty(ui: &mut egui::Ui, pal: &ThemePalette, text: &str) {
-    ui.label(
-        RichText::new(text)
-            .size(12.2)
-            .color(pal.text_muted),
-    );
+    ui.label(RichText::new(text).size(13.0).color(pal.text_muted));
 }
 
-/// One list row in a hub card: title/subtitle on the left, action on the right.
 fn hub_list_row(
     ui: &mut egui::Ui,
     pal: &ThemePalette,
@@ -687,19 +696,15 @@ fn hub_list_row(
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.add(
-                egui::Label::new(
-                    RichText::new(title)
-                        .size(12.5)
-                        .color(pal.text_primary),
-                )
-                .wrap(),
+                egui::Label::new(RichText::new(title).size(14.0).color(pal.text_primary))
+                    .wrap(),
             );
             if !subtitle.is_empty() {
                 ui.add(
                     egui::Label::new(
                         RichText::new(subtitle)
-                            .size(11.8)
-                            .color(pal.text_muted),
+                            .size(13.0)
+                            .color(pal.text_secondary),
                     )
                     .wrap(),
                 );
@@ -707,10 +712,9 @@ fn hub_list_row(
         });
         ui.with_layout(Layout::right_to_left(Align::Center), add_action);
     });
-    ui.add_space(6.0);
+    ui.add_space(12.0);
 }
 
-/// Privacy toggle row: title + explanation on the left, checkbox on the right.
 fn hub_toggle_row(
     ui: &mut egui::Ui,
     pal: &ThemePalette,
@@ -719,34 +723,28 @@ fn hub_toggle_row(
     desc: &str,
 ) {
     ui.horizontal(|ui| {
-        let w = (ui.available_width() - 34.0).max(120.0);
+        let w = (ui.available_width() - 56.0).max(120.0);
         ui.allocate_ui_with_layout(
             Vec2::new(w, 0.0),
             Layout::top_down(Align::Min),
             |ui| {
                 ui.add(
-                    egui::Label::new(
-                        RichText::new(title)
-                            .size(12.8)
-                            .color(pal.text_primary),
-                    )
-                    .wrap(),
+                    egui::Label::new(RichText::new(title).size(14.0).color(pal.text_primary))
+                        .wrap(),
                 );
                 ui.add(
                     egui::Label::new(
                         RichText::new(desc)
-                            .size(11.8)
-                            .color(pal.text_muted),
+                            .size(13.0)
+                            .color(pal.text_secondary),
                     )
                     .wrap(),
                 );
             },
         );
-        ui.checkbox(value, "");
+        hub_switch(ui, pal, value);
     });
-    ui.add_space(6.0);
-    ui.separator();
-    ui.add_space(6.0);
+    ui.add_space(12.0);
 }
 
 fn hub_settings_label(key: &str) -> String {
@@ -805,7 +803,7 @@ impl ZaloGuiApp {
             ZaloFeatureModal::GifPicker { .. } => ("Chọn GIF", 540.0, 520.0),
             ZaloFeatureModal::QuickMessages => ("Tin nhắn nhanh (/shortcut)", 540.0, 500.0),
             ZaloFeatureModal::ConversationLabels => ("Thẻ phân loại hội thoại", 460.0, 420.0),
-            ZaloFeatureModal::ZaloUtilitiesHub { .. } => ("Trung tâm tiện ích Zalo PC", 740.0, 600.0),
+            ZaloFeatureModal::ZaloUtilitiesHub { .. } => ("Trung tâm tiện ích Zalo PC", 800.0, 800.0),
             ZaloFeatureModal::TransferMoney { .. } => ("Thẻ ngân hàng & Chuyển tiền", 520.0, 490.0),
             ZaloFeatureModal::BackupPcMobile => ("Sao lưu tin nhắn PC → Mobile", 480.0, 390.0),
         };
@@ -855,6 +853,14 @@ impl ZaloGuiApp {
             )
             .show(ctx, |ui| {
                 ui.set_min_size(Vec2::new(win_w - 32.0, win_h - 32.0));
+                let hub_tab = match &modal {
+                    ZaloFeatureModal::ZaloUtilitiesHub { tab } => Some(*tab),
+                    _ => None,
+                };
+                if let Some(tab) = hub_tab {
+                    self.render_utilities_hub_shell(ui, pal, tab, &mut close_now, &mut toast_msg);
+                    return;
+                }
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(title)
@@ -2233,81 +2239,7 @@ impl ZaloGuiApp {
                             }
                         }
 
-                        ZaloFeatureModal::ZaloUtilitiesHub { tab } => {
-                            ui.label(
-                                RichText::new(
-                                    "Quản lý quyền riêng tư, chặn, lưu trữ, thiết bị đã đăng nhập và tiện ích Zalo Business.",
-                                )
-                                .size(12.2)
-                                .color(pal.text_muted),
-                            );
-                            ui.add_space(8.0);
-                            egui::Frame::NONE
-                                .fill(pal.bg_input_track)
-                                .corner_radius(CornerRadius::same(10))
-                                .inner_margin(Margin::same(4))
-                                .show(ui, |ui| {
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 4.0;
-                                        for (t, icon, lbl) in [
-                                            (
-                                                UtilitiesHubTab::PrivacySettings,
-                                                lucide::SHIELD_CHECK,
-                                                "Quyền riêng tư",
-                                            ),
-                                            (
-                                                UtilitiesHubTab::BlockedAndAliases,
-                                                lucide::BAN,
-                                                "Chặn & Biệt danh",
-                                            ),
-                                            (
-                                                UtilitiesHubTab::ArchivedAndAutoDelete,
-                                                lucide::FOLDER_OPEN,
-                                                "Lưu trữ & Tự xóa",
-                                            ),
-                                            (
-                                                UtilitiesHubTab::ImportantAndDevices,
-                                                lucide::STAR,
-                                                "Quan trọng & Thiết bị",
-                                            ),
-                                            (
-                                                UtilitiesHubTab::GroupInvAndFriends,
-                                                lucide::USER_PLUS,
-                                                "Lời mời & Bạn bè+",
-                                            ),
-                                            (
-                                                UtilitiesHubTab::LanAndBusiness,
-                                                lucide::STORE,
-                                                "LAN & Business/OA",
-                                            ),
-                                        ] {
-                                            if hub_tab_button(ui, icon, lbl, tab == t, pal)
-                                                .clicked()
-                                            {
-                                                if let Some(
-                                                    ZaloFeatureModal::ZaloUtilitiesHub {
-                                                        tab: ref mut cur,
-                                                    },
-                                                ) = self.zf.active_modal
-                                                {
-                                                    *cur = t;
-                                                }
-                                                let cur_tid = self
-                                                    .threads
-                                                    .get(self.selected_thread_index)
-                                                    .map(|th| th.id.clone());
-                                                self.zf.fetch_utilities_tab_data(
-                                                    t,
-                                                    cur_tid.as_deref(),
-                                                );
-                                            }
-                                        }
-                                    });
-                                });
-                            ui.add_space(12.0);
-                            self.render_utilities_hub_tab(ui, pal, tab, &mut toast_msg);
-                        }
-
+                        ZaloFeatureModal::ZaloUtilitiesHub { .. } => {}
                         ZaloFeatureModal::TransferMoney {
                             thread_id,
                             is_group,
@@ -2497,6 +2429,145 @@ impl ZaloGuiApp {
         }
     }
 
+    fn render_utilities_hub_shell(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        tab: UtilitiesHubTab,
+        close_now: &mut bool,
+        toast_msg: &mut Option<String>,
+    ) {
+        let tabs: [(UtilitiesHubTab, &str, &str); 6] = [
+            (
+                UtilitiesHubTab::PrivacySettings,
+                lucide::SHIELD_CHECK,
+                "Quyền riêng tư",
+            ),
+            (
+                UtilitiesHubTab::BlockedAndAliases,
+                lucide::BAN,
+                "Chặn & Biệt danh",
+            ),
+            (
+                UtilitiesHubTab::ArchivedAndAutoDelete,
+                lucide::FOLDER_OPEN,
+                "Lưu trữ & Tự xóa",
+            ),
+            (
+                UtilitiesHubTab::ImportantAndDevices,
+                lucide::STAR,
+                "Quan trọng & Thiết bị",
+            ),
+            (
+                UtilitiesHubTab::GroupInvAndFriends,
+                lucide::USER_PLUS,
+                "Lời mời & Bạn bè+",
+            ),
+            (
+                UtilitiesHubTab::LanAndBusiness,
+                lucide::STORE,
+                "LAN & Business/OA",
+            ),
+        ];
+        let avail_h = ui.available_height();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let menu_w = 228.0;
+            ui.allocate_ui_with_layout(
+                Vec2::new(menu_w, avail_h),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    egui::Frame::NONE
+                        .fill(pal.bg_app)
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.set_min_width(menu_w - 16.0);
+                            ui.add_space(10.0);
+                            ui.label(
+                                RichText::new("Trung tâm tiện ích")
+                                    .size(17.0)
+                                    .color(pal.text_primary)
+                                    .strong(),
+                            );
+                            ui.add_space(14.0);
+                            for (t, icon, lbl) in tabs {
+                                if hub_nav_item(ui, pal, icon, lbl, tab == t).clicked() {
+                                    if let Some(ZaloFeatureModal::ZaloUtilitiesHub {
+                                        tab: ref mut cur,
+                                    }) = self.zf.active_modal
+                                    {
+                                        *cur = t;
+                                    }
+                                    let cur_tid = self
+                                        .threads
+                                        .get(self.selected_thread_index)
+                                        .map(|th| th.id.clone());
+                                    self.zf.fetch_utilities_tab_data(t, cur_tid.as_deref());
+                                }
+                                ui.add_space(4.0);
+                            }
+                        });
+                },
+            );
+            ui.add_space(12.0);
+            let content_w = ui.available_width().max(200.0);
+            ui.allocate_ui_with_layout(
+                Vec2::new(content_w, avail_h),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    egui::Frame::NONE
+                        .fill(pal.bg_chat_canvas)
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin::same(16))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            let active_title = tabs
+                                .iter()
+                                .find(|(t, _, _)| *t == tab)
+                                .map(|(_, _, l)| *l)
+                                .unwrap_or("");
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(active_title)
+                                        .size(16.0)
+                                        .color(pal.text_primary)
+                                        .strong(),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let cbtn = egui::Button::new(
+                                        RichText::new(lucide::X)
+                                            .size(15.0)
+                                            .color(pal.text_secondary),
+                                    )
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::NONE)
+                                    .corner_radius(CornerRadius::same(6))
+                                    .min_size(Vec2::splat(28.0));
+                                    if ui
+                                        .add(cbtn)
+                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        *close_now = true;
+                                    }
+                                });
+                            });
+                            ui.add_space(10.0);
+                            let body_h = ui.available_height().max(120.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt("zalo_hub_content")
+                                .auto_shrink([false, false])
+                                .max_height(body_h)
+                                .show(ui, |ui| {
+                                    self.render_utilities_hub_tab(ui, pal, tab, toast_msg);
+                                });
+                        });
+                },
+            );
+        });
+    }
+
     fn render_utilities_hub_tab(
         &mut self,
         ui: &mut egui::Ui,
@@ -2506,12 +2577,8 @@ impl ZaloGuiApp {
     ) {
         match tab {
             UtilitiesHubTab::PrivacySettings => {
-                hub_card(
-                    ui,
-                    pal,
-                    "Quyền riêng tư",
-                    "Ai nhìn thấy trạng thái của bạn và ai được nhắn tin, gọi điện cho bạn.",
-                    |ui| {
+                hub_section(ui, pal, "Thông tin cá nhân", "", |ui| {
+                    hub_group(ui, pal, |ui| {
                         hub_toggle_row(
                             ui,
                             pal,
@@ -2540,56 +2607,56 @@ impl ZaloGuiApp {
                             "Cho phép người lạ gọi điện",
                             "Nhận cuộc gọi thoại hoặc video từ người chưa kết bạn.",
                         );
-                        ui.horizontal(|ui| {
-                            if btn_primary(ui, "Lưu lên máy chủ Zalo", pal).clicked() {
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::UpdateAccountSettings {
-                                        settings: serde_json::json!({
-                                            "showOnlineStatus": if self.zf.privacy_show_online { 1 } else { 0 },
-                                            "displaySeenStatus": if self.zf.privacy_show_seen { 1 } else { 0 },
-                                            "allowStrangerMsg": if self.zf.privacy_allow_stranger_msg { 1 } else { 0 },
-                                            "allowStrangerCall": if self.zf.privacy_allow_stranger_call { 1 } else { 0 },
-                                        }),
-                                    });
-                                }
-                                *toast_msg =
-                                    Some("Đang đồng bộ quyền riêng tư lên máy chủ…".to_string());
+                    });
+                    ui.horizontal(|ui| {
+                        if btn_primary(ui, "Lưu lên máy chủ Zalo", pal).clicked() {
+                            if let Some(tx) = WORKER_TX.get() {
+                                let _ = tx.send(WorkerCmd::UpdateAccountSettings {
+                                    settings: serde_json::json!({
+                                        "showOnlineStatus": if self.zf.privacy_show_online { 1 } else { 0 },
+                                        "displaySeenStatus": if self.zf.privacy_show_seen { 1 } else { 0 },
+                                        "allowStrangerMsg": if self.zf.privacy_allow_stranger_msg { 1 } else { 0 },
+                                        "allowStrangerCall": if self.zf.privacy_allow_stranger_call { 1 } else { 0 },
+                                    }),
+                                });
                             }
-                            if btn_secondary(ui, "Chế độ sáng/tối Zalo", pal)
-                                .on_hover_text(
-                                    "Đồng bộ chế độ sáng/tối của tài khoản với Zalo (mode=1)",
-                                )
-                                .clicked()
-                            {
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::UpdateUserMode { mode: 1 });
-                                }
+                            *toast_msg =
+                                Some("Đang đồng bộ quyền riêng tư lên máy chủ…".to_string());
+                        }
+                        if btn_secondary(ui, "Chế độ sáng/tối Zalo", pal)
+                            .on_hover_text("Đồng bộ chế độ sáng/tối của tài khoản với Zalo (mode=1)")
+                            .clicked()
+                        {
+                            if let Some(tx) = WORKER_TX.get() {
+                                let _ = tx.send(WorkerCmd::UpdateUserMode { mode: 1 });
                             }
-                        });
-                    },
-                );
+                        }
+                    });
+                });
 
-                hub_card(
+                hub_section(
                     ui,
                     pal,
-                    "Ngôn ngữ tài khoản",
-                    "Mã ngôn ngữ gửi lên máy chủ Zalo cho tài khoản này, ví dụ: vi, en.",
+                    "Ngôn ngữ",
+                    "Mã ngôn ngữ gửi lên máy chủ Zalo cho tài khoản này (ví dụ: vi, en).",
                     |ui| {
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.zf.account_lang_input)
-                                    .hint_text("vi hoặc en")
-                                    .desired_width(180.0),
-                            );
-                            if btn_secondary(ui, "Cập nhật ngôn ngữ", pal).clicked()
-                                && !self.zf.account_lang_input.trim().is_empty()
-                            {
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::UpdateAccountLanguage {
-                                        lang: self.zf.account_lang_input.trim().to_string(),
-                                    });
+                        hub_group(ui, pal, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.zf.account_lang_input)
+                                        .hint_text("vi hoặc en")
+                                        .desired_width(180.0),
+                                );
+                                if btn_secondary(ui, "Cập nhật ngôn ngữ", pal).clicked()
+                                    && !self.zf.account_lang_input.trim().is_empty()
+                                {
+                                    if let Some(tx) = WORKER_TX.get() {
+                                        let _ = tx.send(WorkerCmd::UpdateAccountLanguage {
+                                            lang: self.zf.account_lang_input.trim().to_string(),
+                                        });
+                                    }
                                 }
-                            }
+                            });
                         });
                     },
                 );
@@ -2601,62 +2668,66 @@ impl ZaloGuiApp {
                     .map(extract_structured_rows)
                     .unwrap_or_default();
                 if !settings_rows.is_empty() {
-                    hub_card(
+                    hub_section(
                         ui,
                         pal,
-                        "Cài đặt đang áp dụng trên máy chủ",
+                        "Cài đặt trên máy chủ",
                         "Giá trị Zalo đang lưu cho tài khoản của bạn.",
                         |ui| {
-                            for row in &settings_rows {
-                                hub_list_row(
-                                    ui,
-                                    pal,
-                                    &hub_settings_label(&row.title),
-                                    "",
-                                    |ui| {
-                                        ui.label(
-                                            RichText::new(hub_settings_value(&row.subtitle))
-                                                .size(12.2)
-                                                .color(pal.text_secondary)
-                                                .strong(),
-                                        );
-                                    },
-                                );
-                            }
+                            hub_group(ui, pal, |ui| {
+                                for row in &settings_rows {
+                                    hub_list_row(
+                                        ui,
+                                        pal,
+                                        &hub_settings_label(&row.title),
+                                        "",
+                                        |ui| {
+                                            ui.label(
+                                                RichText::new(hub_settings_value(&row.subtitle))
+                                                    .size(13.0)
+                                                    .color(pal.text_secondary)
+                                                    .strong(),
+                                            );
+                                        },
+                                    );
+                                }
+                            });
                         },
                     );
                 }
             }
 
             UtilitiesHubTab::BlockedAndAliases => {
-                hub_card(
+                hub_section(
                     ui,
                     pal,
                     "Đặt tên gợi nhớ",
                     "Đặt biệt danh riêng cho một bạn bè để dễ nhận biết trong danh sách.",
                     |ui| {
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.zf.alias_uid_input)
-                                    .hint_text("UID bạn bè")
-                                    .desired_width(150.0),
-                            );
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.zf.alias_name_input)
-                                    .hint_text("Tên gợi nhớ mới")
-                                    .desired_width(200.0),
-                            );
-                            if btn_primary(ui, "Đặt biệt danh", pal).clicked()
-                                && !self.zf.alias_uid_input.trim().is_empty()
-                                && !self.zf.alias_name_input.trim().is_empty()
-                            {
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::UpdateAlias {
-                                        friend_id: self.zf.alias_uid_input.trim().to_string(),
-                                        alias: self.zf.alias_name_input.trim().to_string(),
-                                    });
+                        hub_group(ui, pal, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.zf.alias_uid_input)
+                                        .hint_text("UID bạn bè")
+                                        .desired_width(150.0),
+                                );
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.zf.alias_name_input)
+                                        .hint_text("Tên gợi nhớ mới")
+                                        .desired_width(200.0),
+                                );
+                                if btn_primary(ui, "Đặt biệt danh", pal).clicked()
+                                    && !self.zf.alias_uid_input.trim().is_empty()
+                                    && !self.zf.alias_name_input.trim().is_empty()
+                                {
+                                    if let Some(tx) = WORKER_TX.get() {
+                                        let _ = tx.send(WorkerCmd::UpdateAlias {
+                                            friend_id: self.zf.alias_uid_input.trim().to_string(),
+                                            alias: self.zf.alias_name_input.trim().to_string(),
+                                        });
+                                    }
                                 }
-                            }
+                            });
                         });
                     },
                 );
@@ -2667,31 +2738,33 @@ impl ZaloGuiApp {
                     .as_ref()
                     .map(extract_structured_rows)
                     .unwrap_or_default();
-                hub_card(
+                hub_section(
                     ui,
                     pal,
-                    "Danh sách chặn",
+                    "Chặn tin nhắn và cuộc gọi",
                     "Tài khoản đã chặn sẽ không nhắn tin hay gọi điện được cho bạn.",
                     |ui| {
-                        if blocked.is_empty() {
-                            hub_empty(ui, pal, "Chưa có ai trong danh sách chặn.");
-                        } else {
-                            for row in &blocked {
-                                let uid = row.id.clone();
-                                hub_list_row(ui, pal, &row.title, &row.id, |ui| {
-                                    if !uid.is_empty()
-                                        && btn_secondary(ui, "Bỏ chặn", pal).clicked()
-                                    {
-                                        if let Some(tx) = WORKER_TX.get() {
-                                            let _ = tx.send(WorkerCmd::SetBlockFriend {
-                                                uid: uid.clone(),
-                                                block: false,
-                                            });
+                        hub_group(ui, pal, |ui| {
+                            if blocked.is_empty() {
+                                hub_empty(ui, pal, "Chưa có ai trong danh sách chặn.");
+                            } else {
+                                for row in &blocked {
+                                    let uid = row.id.clone();
+                                    hub_list_row(ui, pal, &row.title, &row.id, |ui| {
+                                        if !uid.is_empty()
+                                            && btn_secondary(ui, "Bỏ chặn", pal).clicked()
+                                        {
+                                            if let Some(tx) = WORKER_TX.get() {
+                                                let _ = tx.send(WorkerCmd::SetBlockFriend {
+                                                    uid: uid.clone(),
+                                                    block: false,
+                                                });
+                                            }
                                         }
-                                    }
-                                });
+                                    });
+                                }
                             }
-                        }
+                        });
                     },
                 );
 
@@ -2701,28 +2774,30 @@ impl ZaloGuiApp {
                     .as_ref()
                     .map(extract_structured_rows)
                     .unwrap_or_default();
-                hub_card(
+                hub_section(
                     ui,
                     pal,
                     "Tên gợi nhớ đã đồng bộ",
                     "Biệt danh bạn đã đặt cho bạn bè trên tài khoản này.",
                     |ui| {
-                        if aliases.is_empty() {
-                            hub_empty(ui, pal, "Chưa có tên gợi nhớ nào.");
-                        } else {
-                            for row in &aliases {
-                                let uid = row.id.clone();
-                                hub_list_row(ui, pal, &row.title, &row.id, |ui| {
-                                    if !uid.is_empty() && btn_danger(ui, "Gỡ", pal).clicked() {
-                                        if let Some(tx) = WORKER_TX.get() {
-                                            let _ = tx.send(WorkerCmd::RemoveAlias {
-                                                friend_id: uid.clone(),
-                                            });
+                        hub_group(ui, pal, |ui| {
+                            if aliases.is_empty() {
+                                hub_empty(ui, pal, "Chưa có tên gợi nhớ nào.");
+                            } else {
+                                for row in &aliases {
+                                    let uid = row.id.clone();
+                                    hub_list_row(ui, pal, &row.title, &row.id, |ui| {
+                                        if !uid.is_empty() && btn_danger(ui, "Gỡ", pal).clicked() {
+                                            if let Some(tx) = WORKER_TX.get() {
+                                                let _ = tx.send(WorkerCmd::RemoveAlias {
+                                                    friend_id: uid.clone(),
+                                                });
+                                            }
                                         }
-                                    }
-                                });
+                                    });
+                                }
                             }
-                        }
+                        });
                     },
                 );
             }
@@ -2730,77 +2805,84 @@ impl ZaloGuiApp {
             UtilitiesHubTab::ArchivedAndAutoDelete => {
                 match self.threads.get(self.selected_thread_index).cloned() {
                     Some(t) => {
-                        hub_card(
+                        hub_section(
                             ui,
                             pal,
                             &format!("Hội thoại: {}", t.name),
                             "Tự xóa tin nhắn cũ và lưu trữ hội thoại này trên máy chủ Zalo.",
                             |ui| {
-                                ui.label(
-                                    RichText::new("Tự xóa tin nhắn sau:")
-                                        .size(12.2)
-                                        .color(pal.text_secondary),
-                                );
-                                ui.add_space(4.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    for (ttl, lbl) in [
-                                        (0, "Tắt tự xóa"),
-                                        (86_400, "1 ngày"),
-                                        (604_800, "7 ngày"),
-                                        (2_592_000, "30 ngày"),
-                                    ] {
-                                        let resp = if self.zf.auto_delete_ttl_secs == ttl {
-                                            btn_primary(ui, lbl, pal)
-                                        } else {
-                                            btn_secondary(ui, lbl, pal)
-                                        };
-                                        if resp.clicked() {
-                                            self.zf.auto_delete_ttl_secs = ttl;
-                                            if let Some(tx) = WORKER_TX.get() {
-                                                let _ =
-                                                    tx.send(WorkerCmd::UpdateAutoDeleteConversation {
-                                                        thread_id: t.id.clone(),
-                                                        is_group: t.is_group,
-                                                        ttl_seconds: ttl,
-                                                    });
+                                hub_group(ui, pal, |ui| {
+                                    ui.label(
+                                        RichText::new("Tự xóa tin nhắn sau:")
+                                            .size(14.0)
+                                            .color(pal.text_primary),
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        for (ttl, lbl) in [
+                                            (0, "Tắt tự xóa"),
+                                            (86_400, "1 ngày"),
+                                            (604_800, "7 ngày"),
+                                            (2_592_000, "30 ngày"),
+                                        ] {
+                                            let resp = if self.zf.auto_delete_ttl_secs == ttl {
+                                                btn_primary(ui, lbl, pal)
+                                            } else {
+                                                btn_secondary(ui, lbl, pal)
+                                            };
+                                            if resp.clicked() {
+                                                self.zf.auto_delete_ttl_secs = ttl;
+                                                if let Some(tx) = WORKER_TX.get() {
+                                                    let _ = tx.send(
+                                                        WorkerCmd::UpdateAutoDeleteConversation {
+                                                            thread_id: t.id.clone(),
+                                                            is_group: t.is_group,
+                                                            ttl_seconds: ttl,
+                                                        },
+                                                    );
+                                                }
                                             }
                                         }
-                                    }
-                                });
-                                ui.add_space(10.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    if btn_secondary(ui, "Lưu trữ hội thoại này", pal).clicked() {
-                                        if let Some(tx) = WORKER_TX.get() {
-                                            let _ = tx.send(WorkerCmd::UpdateArchivedChats {
-                                                ids: vec![t.id.clone()],
-                                                version: 0,
-                                                action_type: 1,
-                                            });
+                                    });
+                                    ui.add_space(12.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        if btn_secondary(ui, "Lưu trữ hội thoại này", pal)
+                                            .clicked()
+                                        {
+                                            if let Some(tx) = WORKER_TX.get() {
+                                                let _ = tx.send(WorkerCmd::UpdateArchivedChats {
+                                                    ids: vec![t.id.clone()],
+                                                    version: 0,
+                                                    action_type: 1,
+                                                });
+                                            }
                                         }
-                                    }
-                                    if btn_secondary(ui, "Bỏ lưu trữ hội thoại này", pal)
-                                        .clicked()
-                                    {
-                                        if let Some(tx) = WORKER_TX.get() {
-                                            let _ = tx.send(WorkerCmd::UpdateArchivedChats {
-                                                ids: vec![t.id.clone()],
-                                                version: 0,
-                                                action_type: 0,
-                                            });
+                                        if btn_secondary(ui, "Bỏ lưu trữ hội thoại này", pal)
+                                            .clicked()
+                                        {
+                                            if let Some(tx) = WORKER_TX.get() {
+                                                let _ = tx.send(WorkerCmd::UpdateArchivedChats {
+                                                    ids: vec![t.id.clone()],
+                                                    version: 0,
+                                                    action_type: 0,
+                                                });
+                                            }
                                         }
-                                    }
+                                    });
                                 });
                             },
                         );
                     }
                     None => {
-                        hub_card(
+                        hub_section(
                             ui,
                             pal,
                             "Hội thoại hiện tại",
                             "Tự xóa tin nhắn cũ và lưu trữ hội thoại trên máy chủ Zalo.",
                             |ui| {
-                                hub_empty(ui, pal, "Chưa chọn hội thoại nào.");
+                                hub_group(ui, pal, |ui| {
+                                    hub_empty(ui, pal, "Chưa chọn hội thoại nào.");
+                                });
                             },
                         );
                     }
@@ -2812,19 +2894,21 @@ impl ZaloGuiApp {
                     .get("archived_chats")
                     .map(extract_structured_rows)
                     .unwrap_or_default();
-                hub_card(
+                hub_section(
                     ui,
                     pal,
                     "Đã lưu trữ trên máy chủ",
                     "Các hội thoại bạn đã lưu trữ trên tài khoản Zalo này.",
                     |ui| {
-                        if archived.is_empty() {
-                            hub_empty(ui, pal, "Không có hội thoại nào đang lưu trữ.");
-                        } else {
-                            for row in &archived {
-                                hub_list_row(ui, pal, &row.title, &row.subtitle, |_ui| {});
+                        hub_group(ui, pal, |ui| {
+                            if archived.is_empty() {
+                                hub_empty(ui, pal, "Không có hội thoại nào đang lưu trữ.");
+                            } else {
+                                for row in &archived {
+                                    hub_list_row(ui, pal, &row.title, &row.subtitle, |_ui| {});
+                                }
                             }
-                        }
+                        });
                     },
                 );
             }
@@ -2836,19 +2920,21 @@ impl ZaloGuiApp {
                     .get("linked_devices")
                     .map(extract_structured_rows)
                     .unwrap_or_default();
-                hub_card(
+                hub_section(
                     ui,
                     pal,
                     "Thiết bị đã đăng nhập",
                     "Các thiết bị đang đăng nhập tài khoản Zalo của bạn.",
                     |ui| {
-                        if devices.is_empty() {
-                            hub_empty(ui, pal, "Chưa tải được danh sách thiết bị.");
-                        } else {
-                            for row in &devices {
-                                hub_list_row(ui, pal, &row.title, &row.subtitle, |_ui| {});
+                        hub_group(ui, pal, |ui| {
+                            if devices.is_empty() {
+                                hub_empty(ui, pal, "Chưa tải được danh sách thiết bị.");
+                            } else {
+                                for row in &devices {
+                                    hub_list_row(ui, pal, &row.title, &row.subtitle, |_ui| {});
+                                }
                             }
-                        }
+                        });
                     },
                 );
 
@@ -2858,19 +2944,21 @@ impl ZaloGuiApp {
                     .get("important_msgs")
                     .map(extract_structured_rows)
                     .unwrap_or_default();
-                hub_card(
+                hub_section(
                     ui,
                     pal,
                     "Tin nhắn quan trọng",
                     "Tin nhắn bạn đã đánh dấu quan trọng với ngôi sao.",
                     |ui| {
-                        if important.is_empty() {
-                            hub_empty(ui, pal, "Chưa có tin nhắn đánh dấu quan trọng.");
-                        } else {
-                            for row in &important {
-                                hub_list_row(ui, pal, &row.title, &row.subtitle, |_ui| {});
+                        hub_group(ui, pal, |ui| {
+                            if important.is_empty() {
+                                hub_empty(ui, pal, "Chưa có tin nhắn đánh dấu quan trọng.");
+                            } else {
+                                for row in &important {
+                                    hub_list_row(ui, pal, &row.title, &row.subtitle, |_ui| {});
+                                }
                             }
-                        }
+                        });
                     },
                 );
 
@@ -2889,30 +2977,32 @@ impl ZaloGuiApp {
                     .get("group_inv_box")
                     .map(extract_structured_rows)
                     .unwrap_or_default();
-                hub_card(
+                hub_section(
                     ui,
                     pal,
                     "Lời mời vào nhóm",
                     "Các lời mời tham gia nhóm đang chờ bạn xử lý.",
                     |ui| {
-                        if invs.is_empty() {
-                            hub_empty(ui, pal, "Không có lời mời nhóm nào.");
-                        } else {
-                            for row in &invs {
-                                let gid = row.id.clone();
-                                hub_list_row(ui, pal, &row.title, &row.subtitle, |ui| {
-                                    if !gid.is_empty()
-                                        && btn_primary(ui, "Tham gia", pal).clicked()
-                                    {
-                                        if let Some(tx) = WORKER_TX.get() {
-                                            let _ = tx.send(WorkerCmd::JoinGroupFromInvBox {
-                                                group_id: gid.clone(),
-                                            });
+                        hub_group(ui, pal, |ui| {
+                            if invs.is_empty() {
+                                hub_empty(ui, pal, "Không có lời mời nhóm nào.");
+                            } else {
+                                for row in &invs {
+                                    let gid = row.id.clone();
+                                    hub_list_row(ui, pal, &row.title, &row.subtitle, |ui| {
+                                        if !gid.is_empty()
+                                            && btn_primary(ui, "Tham gia", pal).clicked()
+                                        {
+                                            if let Some(tx) = WORKER_TX.get() {
+                                                let _ = tx.send(WorkerCmd::JoinGroupFromInvBox {
+                                                    group_id: gid.clone(),
+                                                });
+                                            }
                                         }
-                                    }
-                                });
+                                    });
+                                }
                             }
-                        }
+                        });
                     },
                 );
 
@@ -2939,31 +3029,33 @@ impl ZaloGuiApp {
                         .get(key)
                         .map(extract_structured_rows)
                         .unwrap_or_default();
-                    hub_card(ui, pal, title_lbl, desc_lbl, |ui| {
-                        if rows.is_empty() {
-                            hub_empty(ui, pal, "Danh sách trống.");
-                        } else {
-                            for row in rows.iter().take(15) {
-                                let uid = row.id.clone();
-                                let subtitle = if row.id.is_empty() {
-                                    row.subtitle.clone()
-                                } else {
-                                    format!("UID: {}", row.id)
-                                };
-                                hub_list_row(ui, pal, &row.title, &subtitle, |ui| {
-                                    if key == "close_friends" && !uid.is_empty() {
-                                        if btn_secondary(ui, "Gỡ bạn thân", pal).clicked() {
-                                            if let Some(tx) = WORKER_TX.get() {
-                                                let _ = tx.send(WorkerCmd::UpdateCloseFriend {
-                                                    uid: uid.clone(),
-                                                    action: 0,
-                                                });
+                    hub_section(ui, pal, title_lbl, desc_lbl, |ui| {
+                        hub_group(ui, pal, |ui| {
+                            if rows.is_empty() {
+                                hub_empty(ui, pal, "Danh sách trống.");
+                            } else {
+                                for row in rows.iter().take(15) {
+                                    let uid = row.id.clone();
+                                    let subtitle = if row.id.is_empty() {
+                                        row.subtitle.clone()
+                                    } else {
+                                        format!("UID: {}", row.id)
+                                    };
+                                    hub_list_row(ui, pal, &row.title, &subtitle, |ui| {
+                                        if key == "close_friends" && !uid.is_empty() {
+                                            if btn_secondary(ui, "Gỡ bạn thân", pal).clicked() {
+                                                if let Some(tx) = WORKER_TX.get() {
+                                                    let _ = tx.send(WorkerCmd::UpdateCloseFriend {
+                                                        uid: uid.clone(),
+                                                        action: 0,
+                                                    });
+                                                }
                                             }
                                         }
-                                    }
-                                });
+                                    });
+                                }
                             }
-                        }
+                        });
                     });
                 }
             }
@@ -2992,18 +3084,20 @@ impl ZaloGuiApp {
                         .get(key)
                         .map(extract_structured_rows)
                         .unwrap_or_default();
-                    hub_card(ui, pal, title_lbl, desc_lbl, |ui| {
-                        if rows.is_empty() {
-                            hub_empty(
-                                ui,
-                                pal,
-                                "Không có dữ liệu hoặc tài khoản chưa kích hoạt Business.",
-                            );
-                        } else {
-                            for row in rows.iter().take(20) {
-                                hub_list_row(ui, pal, &row.title, &row.subtitle, |_ui| {});
+                    hub_section(ui, pal, title_lbl, desc_lbl, |ui| {
+                        hub_group(ui, pal, |ui| {
+                            if rows.is_empty() {
+                                hub_empty(
+                                    ui,
+                                    pal,
+                                    "Không có dữ liệu hoặc tài khoản chưa kích hoạt Business.",
+                                );
+                            } else {
+                                for row in rows.iter().take(20) {
+                                    hub_list_row(ui, pal, &row.title, &row.subtitle, |_ui| {});
+                                }
                             }
-                        }
+                        });
                     });
                 }
             }

@@ -24,6 +24,7 @@ use crate::session::Session;
 mod app_lock_ui;
 pub(crate) mod attachments;
 mod color_emoji;
+mod extension_ui;
 pub mod i18n;
 pub mod emoji_suggest;
 pub(crate) mod messages;
@@ -3279,6 +3280,22 @@ pub struct ZaloGuiApp {
     theme_dirty: bool,
     cached_palette: ThemePalette,
     theme_registry: crate::theme_plugin::ThemeRegistry,
+    extension_state: crate::extension_manifest::ExtensionStateStore,
+    extension_registry: crate::extension_manifest::ExtensionRegistry,
+    extension_host: Option<crate::extension_host::ExtensionHostManager>,
+    extension_events_rx: Receiver<crate::extension_host::HostInboundEvent>,
+    extension_statuses: HashMap<String, crate::extension_host::ExtensionRuntimeStatus>,
+    extension_ui_trees: HashMap<(String, String), crate::extension_host::UiNode>,
+    extension_fields: HashMap<String, HashMap<String, String>>,
+    extension_tab_badges: HashMap<(String, String), u32>,
+    extension_active_tab: Option<(String, String)>,
+    extension_consent_pending: Option<String>,
+    extension_store_index: Option<crate::extension_store::StoreIndex>,
+    extension_store_loading: bool,
+    extension_store_tx: Sender<Result<crate::extension_store::StoreIndex, String>>,
+    extension_store_rx: Receiver<Result<crate::extension_store::StoreIndex, String>>,
+    extension_install_tx: Sender<Result<String, String>>,
+    extension_install_rx: Receiver<Result<String, String>>,
 
     is_logged_in: bool,
     user_name: String,
@@ -3799,6 +3816,17 @@ impl ZaloGuiApp {
         crate::os_theme::set_system_active(loaded_settings.theme_mode == "system");
         let dark_mode = resolve_dark_mode(&loaded_settings.theme_mode, &cc.egui_ctx);
         let theme_registry = crate::theme_plugin::ThemeRegistry::load(std::path::Path::new("themes"));
+        let mut extension_state =
+            crate::extension_manifest::ExtensionStateStore::load(std::path::Path::new("extensions_state.json"));
+        let extension_registry = crate::extension_manifest::ExtensionRegistry::discover(
+            std::path::Path::new("extensions"),
+            std::path::Path::new("themes"),
+            &mut extension_state,
+        );
+        let (ext_ev_tx, extension_events_rx) = channel();
+        let extension_host = crate::extension_host::ExtensionHostManager::new(ext_ev_tx).ok();
+        let (extension_store_tx, extension_store_rx) = channel();
+        let (extension_install_tx, extension_install_rx) = channel();
         let active_manifest = theme_registry
             .find_or_default(&loaded_settings.active_theme_id)
             .map(|e| &e.manifest);
@@ -3908,6 +3936,22 @@ impl ZaloGuiApp {
             theme_dirty: false,
             cached_palette: initial_palette,
             theme_registry,
+            extension_state,
+            extension_registry,
+            extension_host,
+            extension_events_rx,
+            extension_statuses: HashMap::new(),
+            extension_ui_trees: HashMap::new(),
+            extension_fields: HashMap::new(),
+            extension_tab_badges: HashMap::new(),
+            extension_active_tab: None,
+            extension_consent_pending: None,
+            extension_store_index: None,
+            extension_store_loading: false,
+            extension_store_tx,
+            extension_store_rx,
+            extension_install_tx,
+            extension_install_rx,
             is_logged_in,
             user_name,
             user_uin,
@@ -6500,6 +6544,64 @@ impl ZaloGuiApp {
             &self.failed_stickers,
             |last_fail| last_fail.elapsed(),
         );
+        while let Ok(ev) = self.extension_events_rx.try_recv() {
+            match ev {
+                crate::extension_host::HostInboundEvent::UiUpdate {
+                    ext_id,
+                    tab_id,
+                    tree,
+                } => {
+                    self.extension_ui_trees.insert((ext_id, tab_id), tree);
+                }
+                crate::extension_host::HostInboundEvent::Toast { message, .. } => {
+                    self.show_toast(message);
+                }
+                crate::extension_host::HostInboundEvent::TabBadge {
+                    ext_id,
+                    tab_id,
+                    count,
+                } => {
+                    if count == 0 {
+                        self.extension_tab_badges.remove(&(ext_id, tab_id));
+                    } else {
+                        self.extension_tab_badges.insert((ext_id, tab_id), count);
+                    }
+                }
+                crate::extension_host::HostInboundEvent::DraftText { text, .. } => {
+                    self.input_message = text;
+                }
+                crate::extension_host::HostInboundEvent::StatusChanged { ext_id, status } => {
+                    self.extension_statuses.insert(ext_id, status);
+                }
+            }
+        }
+        while let Ok(store_res) = self.extension_store_rx.try_recv() {
+            self.extension_store_loading = false;
+            match store_res {
+                Ok(idx) => {
+                    let n = idx.extensions.len();
+                    self.extension_store_index = Some(idx);
+                    self.show_toast(format!("Đã tải kho cộng đồng ({n} tiện ích)"));
+                }
+                Err(e) => self.show_toast(format!("Không tải được kho cộng đồng: {e}")),
+            }
+        }
+        while let Ok(inst_res) = self.extension_install_rx.try_recv() {
+            match inst_res {
+                Ok(name) => {
+                    self.extension_registry = crate::extension_manifest::ExtensionRegistry::discover(
+                        std::path::Path::new("extensions"),
+                        std::path::Path::new("themes"),
+                        &mut self.extension_state,
+                    );
+                    self.theme_registry =
+                        crate::theme_plugin::ThemeRegistry::load(std::path::Path::new("themes"));
+                    self.theme_dirty = true;
+                    self.show_toast(format!("Đã cài đặt tiện ích \"{name}\""));
+                }
+                Err(e) => self.show_toast(format!("Cài đặt tiện ích thất bại: {e}")),
+            }
+        }
         while let Ok(event) = self.event_rx.try_recv() {
             #[cfg(windows)]
             if self.windows_quit_deadline.is_some()

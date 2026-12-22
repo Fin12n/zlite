@@ -5151,6 +5151,233 @@ impl ZaloGuiApp {
                                             settings_section_header(
                                                 ui,
                                                 inner_w,
+                                                "Tiện ích mở rộng (Extensions & App Modules)",
+                                                Some("Mô hình Chrome/Obsidian thuần Rust: cài/bật/tắt tiện ích (Telegram, Quick Replies, Theme) trong extensions/"),
+                                                None,
+                                                pal,
+                                            );
+                                            let mut ext_action: Option<super::extension_ui::ExtensionUiAction> = None;
+                                            settings_card_frame(pal).show(ui, |ui| {
+                                                ext_action = super::extension_ui::render_extensions_manager_section(
+                                                    ui,
+                                                    card_w,
+                                                    &self.extension_registry,
+                                                    &self.extension_statuses,
+                                                    self.extension_store_index.as_ref(),
+                                                    self.extension_store_loading,
+                                                    pal,
+                                                );
+                                            });
+                                            if let Some(act) = ext_action {
+                                                match act {
+                                                    super::extension_ui::ExtensionUiAction::ReloadAll => {
+                                                        self.extension_registry =
+                                                            crate::extension_manifest::ExtensionRegistry::discover(
+                                                                std::path::Path::new("extensions"),
+                                                                std::path::Path::new("themes"),
+                                                                &mut self.extension_state,
+                                                            );
+                                                        let _ = self.extension_state.save(
+                                                            std::path::Path::new("extensions_state.json"),
+                                                        );
+                                                        self.show_toast(format!(
+                                                            "Đã tải {} tiện ích mở rộng",
+                                                            self.extension_registry.extensions.len()
+                                                        ));
+                                                    }
+                                                    super::extension_ui::ExtensionUiAction::OpenExtensionsFolder => {
+                                                        let dir = std::path::Path::new("extensions");
+                                                        let _ = std::fs::create_dir_all(dir);
+                                                        if let Ok(abs) = std::fs::canonicalize(dir) {
+                                                            let _ = open_external_url(&abs.to_string_lossy());
+                                                        }
+                                                    }
+                                                    super::extension_ui::ExtensionUiAction::FetchStoreIndex => {
+                                                        self.extension_store_loading = true;
+                                                        let tx = self.extension_store_tx.clone();
+                                                        let repaint_ctx = ui.ctx().clone();
+                                                        std::thread::spawn(move || {
+                                                            let res = tokio::runtime::Builder::new_current_thread()
+                                                                .enable_all()
+                                                                .build()
+                                                                .map_err(|e| format!("{e}"))
+                                                                .and_then(|rt| {
+                                                                    let client = crate::extension_store::build_cookieless_store_client()?;
+                                                                    rt.block_on(crate::extension_store::fetch_store_index(
+                                                                        &client,
+                                                                        crate::extension_store::DEFAULT_STORE_REGISTRY_URL,
+                                                                    ))
+                                                                });
+                                                            let _ = tx.send(res);
+                                                            repaint_ctx.request_repaint();
+                                                        });
+                                                    }
+                                                    super::extension_ui::ExtensionUiAction::InstallFromStore { entry_id } => {
+                                                        if let Some(entry) = self
+                                                            .extension_store_index
+                                                            .as_ref()
+                                                            .and_then(|idx| idx.extensions.iter().find(|e| e.id == entry_id))
+                                                            .cloned()
+                                                        {
+                                                            self.show_toast(format!("⏳ Đang tải tiện ích \"{}\"…", entry.name));
+                                                            let tx = self.extension_install_tx.clone();
+                                                            let repaint_ctx = ui.ctx().clone();
+                                                            std::thread::spawn(move || {
+                                                                let res = tokio::runtime::Builder::new_current_thread()
+                                                                    .enable_all()
+                                                                    .build()
+                                                                    .map_err(|e| format!("{e}"))
+                                                                    .and_then(|rt| {
+                                                                        let client = crate::extension_store::build_cookieless_store_client()?;
+                                                                        let bytes = rt.block_on(
+                                                                            crate::extension_store::fetch_bounded_store_bytes(
+                                                                                &client,
+                                                                                &entry.download_url,
+                                                                                crate::extension_store::MAX_EXTENSION_ARCHIVE_BYTES,
+                                                                            ),
+                                                                        )?;
+                                                                        crate::extension_store::install_extension_archive(
+                                                                            std::path::Path::new("extensions"),
+                                                                            &entry,
+                                                                            &bytes,
+                                                                        )?;
+                                                                        Ok(entry.name.clone())
+                                                                    });
+                                                                let _ = tx.send(res);
+                                                                repaint_ctx.request_repaint();
+                                                            });
+                                                        }
+                                                    }
+                                                    super::extension_ui::ExtensionUiAction::RequestConsent { ext_id } => {
+                                                        self.extension_consent_pending = Some(ext_id);
+                                                    }
+                                                    super::extension_ui::ExtensionUiAction::ToggleEnable { ext_id, enable } => {
+                                                        if enable {
+                                                            if let Some(ext) = self
+                                                                .extension_registry
+                                                                .extensions
+                                                                .iter_mut()
+                                                                .find(|e| e.manifest.id == ext_id)
+                                                            {
+                                                                self.extension_state
+                                                                    .grant_and_enable(&ext_id, &ext.manifest.permissions);
+                                                                ext.enabled = true;
+                                                                ext.needs_reconsent = false;
+                                                            }
+                                                        } else {
+                                                            self.extension_state.disable(&ext_id);
+                                                            if let Some(host) = &self.extension_host {
+                                                                host.stop_extension(&ext_id);
+                                                            }
+                                                            if self
+                                                                .extension_active_tab
+                                                                .as_ref()
+                                                                .is_some_and(|(eid, _)| eid == &ext_id)
+                                                            {
+                                                                self.extension_active_tab = None;
+                                                            }
+                                                            if let Some(ext) = self
+                                                                .extension_registry
+                                                                .extensions
+                                                                .iter_mut()
+                                                                .find(|e| e.manifest.id == ext_id)
+                                                            {
+                                                                ext.enabled = false;
+                                                            }
+                                                        }
+                                                        let _ = self.extension_state.save(
+                                                            std::path::Path::new("extensions_state.json"),
+                                                        );
+                                                    }
+                                                    super::extension_ui::ExtensionUiAction::RestartSidecar { ext_id } => {
+                                                        if let Some(host) = &self.extension_host {
+                                                            host.stop_extension(&ext_id);
+                                                        }
+                                                        self.extension_ui_trees
+                                                            .retain(|(eid, _), _| eid != &ext_id);
+                                                        self.show_toast(format!("Đã khởi động lại tiện ích \"{ext_id}\""));
+                                                    }
+                                                    super::extension_ui::ExtensionUiAction::Uninstall { ext_id } => {
+                                                        if let Some(host) = &self.extension_host {
+                                                            host.stop_extension(&ext_id);
+                                                        }
+                                                        if self
+                                                            .extension_active_tab
+                                                            .as_ref()
+                                                            .is_some_and(|(eid, _)| eid == &ext_id)
+                                                        {
+                                                            self.extension_active_tab = None;
+                                                        }
+                                                        match crate::extension_store::uninstall_extension(
+                                                            std::path::Path::new("extensions"),
+                                                            &ext_id,
+                                                        ) {
+                                                            Ok(()) => {
+                                                                self.extension_state.entries.remove(&ext_id);
+                                                                let _ = self.extension_state.save(
+                                                                    std::path::Path::new("extensions_state.json"),
+                                                                );
+                                                                self.extension_registry =
+                                                                    crate::extension_manifest::ExtensionRegistry::discover(
+                                                                        std::path::Path::new("extensions"),
+                                                                        std::path::Path::new("themes"),
+                                                                        &mut self.extension_state,
+                                                                    );
+                                                                self.show_toast(format!("Đã gỡ tiện ích \"{ext_id}\""));
+                                                            }
+                                                            Err(e) => self.show_toast(format!("Không gỡ được: {e}")),
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if let Some(pending_id) = self.extension_consent_pending.clone() {
+                                                if let Some(ext) = self
+                                                    .extension_registry
+                                                    .extensions
+                                                    .iter()
+                                                    .find(|e| e.manifest.id == pending_id)
+                                                    .cloned()
+                                                {
+                                                    if let Some(approved) =
+                                                        super::extension_ui::render_permission_consent_modal(
+                                                            ui.ctx(),
+                                                            &ext,
+                                                            pal,
+                                                        )
+                                                    {
+                                                        self.extension_consent_pending = None;
+                                                        if approved {
+                                                            self.extension_state.grant_and_enable(
+                                                                &pending_id,
+                                                                &ext.manifest.permissions,
+                                                            );
+                                                            let _ = self.extension_state.save(
+                                                                std::path::Path::new("extensions_state.json"),
+                                                            );
+                                                            if let Some(e) = self
+                                                                .extension_registry
+                                                                .extensions
+                                                                .iter_mut()
+                                                                .find(|x| x.manifest.id == pending_id)
+                                                            {
+                                                                e.enabled = true;
+                                                                e.needs_reconsent = false;
+                                                            }
+                                                            self.show_toast(format!(
+                                                                "Đã bật tiện ích \"{}\"",
+                                                                ext.manifest.name
+                                                            ));
+                                                        }
+                                                    }
+                                                } else {
+                                                    self.extension_consent_pending = None;
+                                                }
+                                            }
+                                            ui.add_space(16.0);
+
+                                            settings_section_header(
+                                                ui,
+                                                inner_w,
                                                 "Phông chữ & Kích thước hiển thị",
                                                 Some("Tối ưu hóa hiển thị ký tự tiếng Việt và tỷ lệ giao diện"),
                                                 None,

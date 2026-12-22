@@ -203,23 +203,18 @@ fn hide_glyphs(galley: &mut Galley, row: usize, glyphs: std::ops::Range<usize>) 
     let Some(row) = galley.rows.get_mut(row) else {
         return;
     };
-    // Each visible glyph adds one quad (4 vertices) to the row mesh, in glyph order
-    // (`epaint::text::text_layout::tessellate_glyphs`); invisible glyphs add none.
     let row_mut = std::sync::Arc::make_mut(&mut row.row);
-    let mut vertex = row_mut.visuals.glyph_vertex_range.start;
     for (i, glyph) in row_mut.glyphs.iter().enumerate() {
-        if glyph.uv_rect.is_nothing() {
+        if glyph.uv_rect.is_nothing() || !glyphs.contains(&i) {
             continue;
         }
-        if glyphs.contains(&i) {
-            if let Some(quad) = row_mut.visuals.mesh.vertices.get_mut(vertex..vertex + 4) {
-                let anchor = quad[0].pos;
-                for v in quad {
-                    v.pos = anchor;
-                }
+        let vertex = glyph.first_vertex as usize;
+        if let Some(quad) = row_mut.visuals.mesh.vertices.get_mut(vertex..vertex + 4) {
+            let anchor = quad[0].pos;
+            for v in quad {
+                v.pos = anchor;
             }
         }
-        vertex += 4;
     }
 }
 
@@ -231,7 +226,12 @@ fn image_rect(galley: &Galley, origin: Pos2, placement: &Placement) -> Option<Re
         .iter()
         .map(|g| g.logical_rect())
         .reduce(|a, b| a.union(b))?;
-    let side = first.font_height * IMAGE_SCALE;
+    let fit = first.font_height * IMAGE_SCALE;
+    let side = if span.width() > 0.0 {
+        span.width().min(fit)
+    } else {
+        fit
+    };
     Some(Rect::from_center_size(span.center(), egui::vec2(side, side)).translate(origin.to_vec2()))
 }
 

@@ -237,6 +237,13 @@ pub(super) struct ColorEmoji {
     /// `None` marks an image that failed to decode, so it is not retried every frame.
     textures: HashMap<&'static str, Option<TextureHandle>>,
     texture_order: VecDeque<&'static str>,
+    /// Dedup set for `CTDOZ_EMOJI_DEBUG` placement logs.
+    debug_seen: HashSet<u64>,
+}
+
+fn emoji_debug_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("CTDOZ_EMOJI_DEBUG").is_some())
 }
 
 impl ColorEmoji {
@@ -288,6 +295,9 @@ impl ColorEmoji {
             }
         }
 
+        let debug_on = emoji_debug_on();
+        let ppp = ctx.pixels_per_point();
+        let debug_seen = &mut self.debug_seen;
         ctx.graphics_mut(|g| {
             for hit in hits {
                 let Some(list) = g.get_mut(hit.layer) else {
@@ -298,7 +308,7 @@ impl ColorEmoji {
                     let Shape::Text(text) = &mut clipped.shape else {
                         return;
                     };
-                    paint_hit(text, &hit.placements, &ids, &mut images);
+                    paint_hit(text, &hit.placements, &ids, &mut images, debug_on, ppp, debug_seen);
                 });
                 list.extend(hit.clip, images);
             }
@@ -358,6 +368,9 @@ fn paint_hit(
     placements: &[Placement],
     ids: &HashMap<&'static str, TextureId>,
     images: &mut Vec<Shape>,
+    debug_on: bool,
+    ppp: f32,
+    debug_seen: &mut HashSet<u64>,
 ) {
     let tint = Color32::WHITE.gamma_multiply(text.opacity_factor);
     let mut galley: Galley = (*text.galley).clone();
@@ -368,6 +381,9 @@ fn paint_hit(
         ) else {
             continue;
         };
+        if debug_on && debug_seen.len() < 4096 {
+            debug_log_placement(text, &galley, placement, rect, ppp, debug_seen);
+        }
         hide_glyphs(&mut galley, placement.row, placement.glyphs.clone());
         images.push(Shape::image(
             id,
@@ -377,5 +393,82 @@ fn paint_hit(
         ));
     }
     text.galley = Arc::new(galley);
+}
+
+/// One-line placement dump for `CTDOZ_EMOJI_DEBUG=1`, deduped by geometry.
+fn debug_log_placement(
+    text: &TextShape,
+    galley: &Galley,
+    placement: &Placement,
+    rect: Rect,
+    ppp: f32,
+    seen: &mut HashSet<u64>,
+) {
+    use std::hash::{Hash, Hasher};
+    let Some(row) = galley.rows.get(placement.row) else {
+        return;
+    };
+    let Some(glyphs) = row.glyphs.get(placement.glyphs.clone()) else {
+        return;
+    };
+    let Some(first) = glyphs.first() else {
+        return;
+    };
+    let fmt_rect = |r: Rect| {
+        format!(
+            "({:.2},{:.2})-({:.2},{:.2})",
+            r.min.x, r.min.y, r.max.x, r.max.y
+        )
+    };
+    let off = text.pos.to_vec2();
+    let span = glyphs
+        .iter()
+        .filter(|g| g.advance_width > 0.0)
+        .map(|g| g.logical_rect().translate(off))
+        .reduce(|a, b| a.union(b));
+    let prev = placement
+        .glyphs
+        .start
+        .checked_sub(1)
+        .and_then(|i| row.glyphs.get(i))
+        .map(|g| fmt_rect(g.logical_rect().translate(off)))
+        .unwrap_or_else(|| "-".to_string());
+    let next = row
+        .glyphs
+        .get(placement.glyphs.end)
+        .map(|g| fmt_rect(g.logical_rect().translate(off)))
+        .unwrap_or_else(|| "-".to_string());
+    let key_cp: Vec<String> = placement
+        .key
+        .chars()
+        .map(|c| format!("{:04X}", c as u32))
+        .collect();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    placement.key.hash(&mut hasher);
+    rect.min.x.to_bits().hash(&mut hasher);
+    rect.min.y.to_bits().hash(&mut hasher);
+    rect.max.x.to_bits().hash(&mut hasher);
+    rect.max.y.to_bits().hash(&mut hasher);
+    text.pos.x.to_bits().hash(&mut hasher);
+    text.pos.y.to_bits().hash(&mut hasher);
+    ppp.to_bits().hash(&mut hasher);
+    if !seen.insert(hasher.finish()) {
+        return;
+    }
+    eprintln!(
+        "EMOJI_DEBUG ppp={ppp:.3} pos=({:.2},{:.2}) key={} range={}..{} adv={:.2} fh={:.2} lh={:.2} span={} rect={} prev={} next={}",
+        text.pos.x,
+        text.pos.y,
+        key_cp.join("+"),
+        placement.glyphs.start,
+        placement.glyphs.end,
+        first.advance_width,
+        first.font_height,
+        first.line_height,
+        span.map(fmt_rect).unwrap_or_else(|| "-".to_string()),
+        fmt_rect(rect),
+        prev,
+        next,
+    );
 }
 

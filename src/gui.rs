@@ -461,6 +461,7 @@ mod win32_frameless {
         fn IsWindowVisible(hwnd: usize) -> i32;
         fn IsZoomed(hwnd: usize) -> i32;
         fn ShowWindow(hwnd: usize, n_cmd_show: i32) -> i32;
+        fn SetForegroundWindow(hwnd: usize) -> i32;
         fn GetWindowLongW(hwnd: usize, n_index: i32) -> i32;
         fn SetWindowLongW(hwnd: usize, n_index: i32, dw_new_long: i32) -> i32;
         #[cfg(target_pointer_width = "64")]
@@ -1090,6 +1091,16 @@ mod win32_frameless {
             let _ = ShowWindow(hwnd, cmd);
         }
         true
+    }
+
+    pub(super) fn restore_and_focus_window(hwnd: usize) {
+        if !is_valid_window(hwnd) {
+            return;
+        }
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = SetForegroundWindow(hwnd);
+        }
     }
 
     pub(super) fn get_window_rect(hwnd: usize) -> Option<WinRect> {
@@ -3507,7 +3518,7 @@ pub struct ZaloGuiApp {
     #[cfg(windows)]
     windows_tray: Option<windows_tray::Tray>,
     #[cfg(windows)]
-    windows_quit_deadline_secs: Option<f64>,
+    windows_quit_deadline: Option<std::time::Instant>,
     #[cfg(windows)]
     windows_quit_ready: bool,
     settings_modal_open: bool,
@@ -4072,7 +4083,7 @@ impl ZaloGuiApp {
             #[cfg(windows)]
             windows_tray: None,
             #[cfg(windows)]
-            windows_quit_deadline_secs: None,
+            windows_quit_deadline: None,
             #[cfg(windows)]
             windows_quit_ready: false,
             settings_modal_open: false,
@@ -6452,7 +6463,7 @@ impl ZaloGuiApp {
         );
         while let Ok(event) = self.event_rx.try_recv() {
             #[cfg(windows)]
-            if self.windows_quit_deadline_secs.is_some()
+            if self.windows_quit_deadline.is_some()
                 && !matches!(&event, GuiEvent::SettingsSaveFailed | GuiEvent::SettingsFlushed)
             {
                 continue;
@@ -10353,6 +10364,16 @@ impl eframe::App for ZaloGuiApp {
         }
     }
 
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // eframe calls `logic` on every shown frame and on logic-only ticks while the window is
+        // hidden or minimized. Tray actions, second-launch show requests and close requests must
+        // be handled here so they still work while the window is parked or minimized.
+        #[cfg(windows)]
+        self.update_windows_close(ctx);
+        #[cfg(not(windows))]
+        let _ = ctx;
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         #[cfg(target_os = "linux")]
         crate::window_activate::clear_wayland_handles();
@@ -10395,8 +10416,6 @@ impl ZaloGuiApp {
             self.app_locked,
             self.app_lock_config.hide_notifications_when_locked,
         );
-        #[cfg(windows)]
-        self.update_windows_close(ctx);
         if !self.is_parked_in_windows_tray() {
             self.ensure_windows_frameless_subclass(ctx);
         }
@@ -13340,12 +13359,16 @@ impl ZaloGuiApp {
             .as_ref()
             .and_then(windows_tray::Tray::take_action);
         match action {
-            Some(Action::Open) if !self.allow_quit => self.restore_windows_tray(ctx),
+            Some(Action::Open) if !self.allow_quit => {
+                self.restore_windows_tray(ctx);
+                ctx.request_repaint();
+            }
             Some(Action::ExplorerRestarted)
                 if !self.allow_quit
                     && !self.windows_tray.as_ref().is_some_and(windows_tray::Tray::register) =>
             {
                 self.restore_windows_tray(ctx);
+                ctx.request_repaint();
                 self.show_toast("Không thể khôi phục biểu tượng khay hệ thống.");
             }
             _ => {}
@@ -13360,17 +13383,23 @@ impl ZaloGuiApp {
                 if self.app_locked {
                     self.app_lock_ui.focus_requested = true;
                 }
+                let hwnd = self.resolve_windows_hwnd();
+                win32_frameless::restore_and_focus_window(hwnd);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
+            ctx.request_repaint();
         }
 
-        let (close_requested, ctrl_q, now_ui) = ctx.input(|i| {
+        let (close_requested, ctrl_q) = ctx.input(|i| {
             (
                 i.viewport().close_requested(),
-                i.modifiers.ctrl && i.key_pressed(Key::Q),
-                i.time,
+                // Keyboard shortcut uses fresh UI input; ignore stale logic-only state.
+                !self.is_parked_in_windows_tray()
+                    && i.viewport().focused.unwrap_or(false)
+                    && i.modifiers.ctrl
+                    && i.key_pressed(Key::Q),
             )
         });
         let quit = self.allow_quit || action == Some(Action::Quit) || ctrl_q;
@@ -13404,8 +13433,8 @@ impl ZaloGuiApp {
             }
         }
         if self
-            .windows_quit_deadline_secs
-            .is_some_and(|deadline| now_ui >= deadline)
+            .windows_quit_deadline
+            .is_some_and(|deadline| crate::clock::monotonic_now() >= deadline)
         {
             self.finish_windows_quit(ctx);
         }
@@ -13414,7 +13443,7 @@ impl ZaloGuiApp {
     /// Begin Windows app shutdown with best-effort call cleanup and bounded settings flush.
     #[cfg(windows)]
     fn begin_windows_quit(&mut self, ctx: &egui::Context) {
-        if self.windows_quit_deadline_secs.is_some() {
+        if self.windows_quit_deadline.is_some() {
             return;
         }
         self.allow_quit = true;
@@ -13423,10 +13452,9 @@ impl ZaloGuiApp {
         }
         self.settings.save();
         if worker::flush_app_settings() {
-            let timeout_secs = 2.0_f64;
-            let now_ui = ctx.input(|i| i.time);
-            self.windows_quit_deadline_secs = Some(now_ui + timeout_secs);
-            ctx.request_repaint_after(Duration::from_secs_f64(timeout_secs));
+            let timeout = Duration::from_secs(2);
+            self.windows_quit_deadline = Some(crate::clock::monotonic_now() + timeout);
+            ctx.request_repaint_after(timeout);
         } else {
             self.finish_windows_quit(ctx);
         }
@@ -13434,7 +13462,7 @@ impl ZaloGuiApp {
 
     #[cfg(windows)]
     fn finish_windows_quit(&mut self, ctx: &egui::Context) {
-        self.windows_quit_deadline_secs = None;
+        self.windows_quit_deadline = None;
         self.windows_quit_ready = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         ctx.request_repaint();

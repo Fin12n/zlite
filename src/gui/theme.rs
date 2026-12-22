@@ -1750,6 +1750,12 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         prop.insert(0, "bundled_sans".to_owned());
         prop.insert(1, "lucide_font".to_owned());
     }
+    // egui 0.38 only lists its emoji fallback when `monochrome_emoji_fonts` is
+    // enabled; without it, emoji fall through to an invisible .notdef glyph
+    // (0.5em advance) and colour emoji images are sized from that wrong cell.
+    if !prop.iter().any(|f| f == EMOJI_FONT) {
+        prop.push(EMOJI_FONT.to_owned());
+    }
     if fonts.font_data.contains_key("vietnamese_font") {
         prop.push("vietnamese_font".to_owned());
     }
@@ -1766,6 +1772,9 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         .or_default();
     mono.push("bundled_sans".to_owned());
     mono.push("lucide_font".to_owned());
+    if !mono.iter().any(|f| f == EMOJI_FONT) {
+        mono.push(EMOJI_FONT.to_owned());
+    }
     if fonts.font_data.contains_key("vietnamese_font") {
         mono.push("vietnamese_font".to_owned());
     }

@@ -16925,6 +16925,49 @@ pub async fn set_hidden_conversation(
     Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
 }
 
+/// Update the hidden-chat PIN on the server (`GET conversation /api/hiddenconvers/update-pin`, cmd `10050`).
+pub async fn update_hidden_pin(s: &Session, new_pin: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({
+        "new_pin": new_pin,
+        "imei": s.imei,
+    });
+    let params = s.encoded_params(&body)?;
+    let path = format!(
+        "/api/hiddenconvers/update-pin?{}&params={params}",
+        s.common_params()
+    );
+    let resp = s.get_endpoint("conversation", &path).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
+/// Reset/remove the hidden-chat PIN on the server (`GET conversation /api/hiddenconvers/reset`, cmd `10051`).
+pub async fn reset_hidden_pin(s: &Session) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let path = format!("/api/hiddenconvers/reset?{}", s.common_params());
+    let resp = s.get_endpoint("conversation", &path).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
+/// Fetch the server-side hidden chat list (`GET conversation /api/hiddenconvers/get-all`, cmd `10048`).
+pub async fn fetch_hidden_conversations(s: &Session) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({ "imei": s.imei });
+    let params = s.encoded_params(&body)?;
+    let path = format!(
+        "/api/hiddenconvers/get-all?{}&params={params}",
+        s.common_params()
+    );
+    let resp = s.get_endpoint("conversation", &path).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
 /// Delete conversation history for me (`deleteOneOneConversationV2` / `deleteGroupConversationV2` @ `compact-app-pc.js:14374881`, cmd `11778` / `11835`).
 pub async fn delete_conversation(
     s: &Session,

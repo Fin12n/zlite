@@ -2645,6 +2645,8 @@ pub(crate) struct AppSettings {
     pub(super) hidden_chat_pin_salt: String,
     #[serde(default)]
     pub(super) hidden_chat_pin_hash: String,
+    #[serde(default)]
+    pub(super) hidden_pin_server_synced: bool,
     split_priority_inbox: bool,
     #[serde(default)]
     split_priority_inbox_by_uin: HashMap<String, bool>,
@@ -2758,6 +2760,7 @@ impl Default for AppSettings {
             hidden_chat_pin_enabled: false,
             hidden_chat_pin_salt: String::new(),
             hidden_chat_pin_hash: String::new(),
+            hidden_pin_server_synced: false,
             split_priority_inbox: false,
             split_priority_inbox_by_uin: HashMap::new(),
             excel_paste_mode: "ask".into(),
@@ -6309,6 +6312,7 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn open_hidden_pin_modal(&mut self, action: HiddenPinAction) {
+        self.request_hidden_conversations_sync();
         self.hidden_pin_modal = Some(HiddenPinModalState {
             action,
             current_pin: String::new(),
@@ -6317,6 +6321,12 @@ impl ZaloGuiApp {
             error: None,
             focus_pending: true,
         });
+    }
+
+    pub(super) fn request_hidden_conversations_sync(&mut self) {
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::FetchHiddenConversations);
+        }
     }
 
     pub(super) fn apply_hide_thread(&mut self, tid: String, is_group: bool, hide: bool) {
@@ -9819,8 +9829,20 @@ impl ZaloGuiApp {
                             }
                         }
                     }
+                    let is_hidden_pin_sync = action == "hidden_pin_sync";
+                    let is_hidden_pin_reset = action == "hidden_pin_reset";
                     match result {
-                        Ok(msg) => self.show_toast(format!("✅ {msg}")),
+                        Ok(msg) => {
+                            if is_hidden_pin_sync {
+                                self.settings.hidden_pin_server_synced = true;
+                                self.settings.save();
+                            }
+                            if is_hidden_pin_reset {
+                                self.settings.hidden_pin_server_synced = false;
+                                self.settings.save();
+                            }
+                            self.show_toast(format!("✅ {msg}"))
+                        }
                         Err(e) => self.show_toast(format!("❌ {action} thất bại: {e}")),
                     }
                 }

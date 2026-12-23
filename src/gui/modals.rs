@@ -7508,6 +7508,11 @@ impl ZaloGuiApp {
                                         self.hidden_pin_search_cache = (String::new(), false);
                                         self.thread_list_cache = None;
                                         self.settings.save();
+                                        if let Some(tx) = WORKER_TX.get() {
+                                            let _ = tx.send(WorkerCmd::UpdateHiddenPin {
+                                                new_pin: st.new_pin.clone(),
+                                            });
+                                        }
                                         self.show_toast("🔒 Đã bật mã PIN bảo vệ cuộc trò chuyện ẩn");
                                         close = true;
                                     }
@@ -7539,6 +7544,11 @@ impl ZaloGuiApp {
                                         self.hidden_pin_search_cache = (String::new(), false);
                                         self.thread_list_cache = None;
                                         self.settings.save();
+                                        if let Some(tx) = WORKER_TX.get() {
+                                            let _ = tx.send(WorkerCmd::UpdateHiddenPin {
+                                                new_pin: st.new_pin.clone(),
+                                            });
+                                        }
                                         self.show_toast("✅ Đã đổi mã PIN ẩn trò chuyện");
                                         close = true;
                                     }
@@ -7561,6 +7571,9 @@ impl ZaloGuiApp {
                                 self.hidden_pin_search_cache = (String::new(), false);
                                 self.thread_list_cache = None;
                                 self.settings.save();
+                                if let Some(tx) = WORKER_TX.get() {
+                                    let _ = tx.send(WorkerCmd::ResetHiddenPin);
+                                }
                                 self.show_toast("Đã tắt mã PIN bảo vệ trò chuyện ẩn");
                                 close = true;
                             }
@@ -7585,6 +7598,7 @@ impl ZaloGuiApp {
                             self.settings.save();
                             self.persist_threads_async();
                             if let Some(tx) = WORKER_TX.get() {
+                                let _ = tx.send(WorkerCmd::ResetHiddenPin);
                                 for (tid, is_group) in hidden_ids {
                                     let _ = tx.send(WorkerCmd::HideThread {
                                         thread_id: tid,

@@ -1030,6 +1030,11 @@ pub enum WorkerCmd {
         is_group: bool,
         hide: bool,
     },
+    UpdateHiddenPin {
+        new_pin: String,
+    },
+    ResetHiddenPin,
+    FetchHiddenConversations,
     /// Toggle `archivedChatStatus` (`split_priority_inbox`) via `/api/setting/update`.
     SetSplitPriorityInbox {
         uin: String,
@@ -4633,6 +4638,56 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     &s, &thread_id, is_group, hide,
                                 )
                                 .await;
+                            });
+                        }
+                        WorkerCmd::UpdateHiddenPin { new_pin } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::update_hidden_pin(&s, &new_pin)
+                                    .await
+                                    .map(|_| "Đã đồng bộ mã PIN ẩn lên máy chủ".to_string())
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::P0ActionFinished {
+                                    action: "hidden_pin_sync".to_string(),
+                                    result: res,
+                                });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::ResetHiddenPin => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::reset_hidden_pin(&s)
+                                    .await
+                                    .map(|_| "Đã xoá mã PIN ẩn trên máy chủ".to_string())
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::P0ActionFinished {
+                                    action: "hidden_pin_reset".to_string(),
+                                    result: res,
+                                });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::FetchHiddenConversations => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::fetch_hidden_conversations(&s)
+                                    .await
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::P1DataLoaded {
+                                    kind: "hidden_conversations".to_string(),
+                                    result: res,
+                                });
+                                ctx_clone.request_repaint();
                             });
                         }
                         WorkerCmd::SetSplitPriorityInbox {

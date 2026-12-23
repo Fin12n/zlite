@@ -12699,19 +12699,38 @@ impl ZaloGuiApp {
             if let (Some(msg), Some(tx)) = (self.forward_msg.take(), WORKER_TX.get()) {
                 let count = selected_targets.len();
                 let single_name = selected_targets.first().map(|(_, _, n)| n.clone());
-                for (target_id, target_is_group, target_name) in selected_targets {
-                    let _ = tx.send(WorkerCmd::Forward {
-                        target_id: target_id.clone(),
-                        target_is_group,
+                let native_ok = crate::chat::multi_fw_type(&msg) == 1
+                    || crate::chat::multi_fw_type(&msg) == 2
+                    || crate::chat::multi_fw_type(&msg) == 3;
+                if native_ok && count >= 1 {
+                    let _ = tx.send(WorkerCmd::ForwardNative {
+                        targets: selected_targets.clone(),
                         msg: msg.clone(),
-                        target_name,
                     });
                     if !note_text.is_empty() {
-                        let _ = tx.send(WorkerCmd::SendMessage {
-                            to_id: target_id,
-                            text: note_text.clone(),
-                            is_group: target_is_group,
+                        for (target_id, target_is_group, _) in &selected_targets {
+                            let _ = tx.send(WorkerCmd::SendMessage {
+                                to_id: target_id.clone(),
+                                text: note_text.clone(),
+                                is_group: *target_is_group,
+                            });
+                        }
+                    }
+                } else {
+                    for (target_id, target_is_group, target_name) in selected_targets {
+                        let _ = tx.send(WorkerCmd::Forward {
+                            target_id: target_id.clone(),
+                            target_is_group,
+                            msg: msg.clone(),
+                            target_name,
                         });
+                        if !note_text.is_empty() {
+                            let _ = tx.send(WorkerCmd::SendMessage {
+                                to_id: target_id,
+                                text: note_text.clone(),
+                                is_group: target_is_group,
+                            });
+                        }
                     }
                 }
                 let toast_txt = if count == 1 {

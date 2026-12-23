@@ -7695,6 +7695,112 @@ pub(crate) async fn send_quote_message_with_client_id(
     }
 }
 
+fn clean_forward_target_id(target_id: &str) -> String {
+    target_id
+        .trim()
+        .trim_start_matches("group_")
+        .trim_start_matches('g')
+        .trim_start_matches('G')
+        .to_string()
+}
+
+/// MSG_TYPE_MULTI_FW codes used by Zalo PC `transformForwardMessage` (1=text, 2=sticker, 3=link).
+pub fn multi_fw_type(msg: &ChatMessage) -> i64 {
+    if msg.sticker_id.is_some_and(|v| v > 0) {
+        2
+    } else if (msg.kind == crate::message_model::MessageKind::Link
+        || msg.kind == crate::message_model::MessageKind::WebContent)
+        && msg.link_url.is_some()
+    {
+        3
+    } else {
+        1
+    }
+}
+
+pub fn build_multi_forward_msg_info(msg: &ChatMessage) -> Option<Value> {
+    let clean_text = forward_content_for_message(msg);
+    match multi_fw_type(msg) {
+        2 => {
+            let sid = msg.sticker_id?;
+            Some(json!({
+                "emoId": sid,
+                "catId": msg.sticker_cate_id.unwrap_or(0),
+                "type": msg.sticker_type.unwrap_or(7),
+                "extInfo": "",
+            }))
+        }
+        3 => Some(json!({
+            "link": msg.link_url.clone().unwrap_or_default(),
+            "linkTitle": msg.link_title.clone().unwrap_or_default(),
+            "linkDesc": msg.link_desc.clone().unwrap_or_default(),
+            "linkThumb": msg.link_thumb.clone().unwrap_or_default(),
+            "linkType": 0,
+            "extData": "",
+            "message": clean_text,
+        })),
+        _ => Some(json!({ "message": clean_text })),
+    }
+}
+
+pub fn build_forward_params(
+    targets: &[String],
+    is_group: bool,
+    msg: &ChatMessage,
+    client_id: u64,
+) -> Option<Value> {
+    let info = build_multi_forward_msg_info(msg)?;
+    if targets.len() > 1 {
+        let mut body = if is_group {
+            json!({ "grids": targets, "msgType": multi_fw_type(msg), "totalIds": targets.len() })
+        } else {
+            json!({ "toIds": targets, "msgType": multi_fw_type(msg), "totalIds": targets.len() })
+        };
+        body.as_object_mut()?.insert("msgInfo".into(), Value::String(info.to_string()));
+        return Some(body);
+    }
+    let target = targets.first()?;
+    let mut body = if is_group {
+        json!({ "grid": clean_forward_target_id(target), "msgType": multi_fw_type(msg), "clientId": client_id.to_string() })
+    } else {
+        json!({ "toId": clean_forward_target_id(target), "msgType": multi_fw_type(msg), "clientId": client_id.to_string() })
+    };
+    body.as_object_mut()?.insert("msgInfo".into(), Value::String(info.to_string()));
+    Some(body)
+}
+
+pub async fn forward_message_native(
+    s: &Session,
+    targets: &[String],
+    is_group: bool,
+    msg: &ChatMessage,
+    client_id: u64,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let targets: Vec<String> = targets.iter().map(|t| clean_forward_target_id(t)).collect();
+    if targets.is_empty() {
+        anyhow::bail!("chưa chọn hội thoại đích");
+    }
+    let body = build_forward_params(&targets, is_group, msg, client_id)
+        .ok_or_else(|| anyhow::anyhow!("không hỗ trợ chuyển tiếp loại tin này"))?;
+    let multi = targets.len() > 1;
+    let path = if is_group {
+        if multi { "/api/group/mforward" } else { "/api/group/forward" }
+    } else if multi {
+        "/api/message/mforward"
+    } else {
+        "/api/message/forward"
+    };
+    let enc = s.encoded_params(&body)?;
+    let full_path = format!("{path}?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("file", &full_path, format!("params={enc}"))
+        .await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
 /// Forward a message or sticker to another conversation (`forwardMultiMessage` @ `compact-app-pc.js:14323900`).
 pub async fn forward_message(
     s: &Session,

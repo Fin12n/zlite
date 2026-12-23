@@ -799,6 +799,10 @@ pub enum WorkerCmd {
         msg: ChatMessage,
         target_name: String,
     },
+    ForwardNative {
+        targets: Vec<(String, bool, String)>,
+        msg: ChatMessage,
+    },
     React {
         to_id: String,
         is_group: bool,
@@ -7113,6 +7117,85 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         });
                                     }
                                 }
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::ForwardNative { targets, msg } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let client_id = crate::chat::next_client_message_id();
+                                let mut last_err: Option<String> = None;
+                                let mut any_ok = false;
+                                let mut groups: Vec<(bool, Vec<(String, String)>)> = Vec::new();
+                                for (tid, is_group, tname) in &targets {
+                                    match groups.iter_mut().find(|(g, _)| *g == *is_group) {
+                                        Some((_, v)) => v.push((tid.clone(), tname.clone())),
+                                        None => groups.push((*is_group, vec![(tid.clone(), tname.clone())])),
+                                    }
+                                }
+                                for (is_group, tlist) in &groups {
+                                    let tids: Vec<String> = tlist.iter().map(|(t, _)| t.clone()).collect();
+                                    match crate::chat::forward_message_native(
+                                        &s, &tids, *is_group, &msg, client_id,
+                                    )
+                                    .await
+                                    {
+                                        Ok(resp) if resp_error_code(&resp).is_none() => {
+                                            any_ok = true;
+                                            if tids.len() == 1 {
+                                                let tid = &tids[0];
+                                                let msg_id = extract_msg_id(&resp);
+                                                if let Some(sid) = msg.sticker_id.filter(|v| *v > 0) {
+                                                    let _ = gui_tx_clone.send(GuiEvent::StickerSent {
+                                                        client_message_id: client_id.to_string(),
+                                                        thread_id: tid.clone(),
+                                                        msg_id,
+                                                        sticker_id: sid,
+                                                        cate_id: msg.sticker_cate_id.unwrap_or(0),
+                                                        sticker_type: msg.sticker_type.unwrap_or(7),
+                                                    });
+                                                } else {
+                                                    let clean_text = crate::chat::forward_content_for_message(&msg);
+                                                    let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                                        client_message_id: client_id.to_string(),
+                                                        thread_id: tid.clone(),
+                                                        text: clean_text,
+                                                        msg_id,
+                                                    });
+                                                }
+                                            }
+                                        }
+                                        Ok(resp) => {
+                                            last_err = Some(format!(
+                                                "server error {}",
+                                                resp_error_code(&resp).unwrap_or(0)
+                                            ));
+                                        }
+                                        Err(e) => {
+                                            last_err = Some(e.to_string());
+                                        }
+                                    }
+                                }
+                                let clean_text = crate::chat::forward_content_for_message(&msg);
+                                for (tid, is_group, tname) in &targets {
+                                    if last_err.is_some() && !any_ok {
+                                        let _ = gui_tx_clone.send(GuiEvent::ForwardFinished {
+                                            target_name: tname.clone(),
+                                            error: last_err.clone(),
+                                        });
+                                    } else {
+                                        let _ = gui_tx_clone.send(GuiEvent::ForwardFinished {
+                                            target_name: tname.clone(),
+                                            error: None,
+                                        });
+                                    }
+                                    let _ = tid;
+                                    let _ = is_group;
+                                }
+                                let _ = clean_text;
                                 ctx_clone.request_repaint();
                             });
                         }

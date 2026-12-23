@@ -3578,6 +3578,7 @@ pub struct ZaloGuiApp {
     avatar_url_loading: HashSet<String>,
     profile_verification_status: Option<String>,
     profile_verification_loading: bool,
+    last_keepalive_at: Option<std::time::Instant>,
     /// Tin đang chờ dịch (translate_request_key) → disable menu Dịch.
     translate_pending: HashSet<String>,
     /// `(thread_id, msg_id)` awaiting an `AiTranslateManual` result.
@@ -4212,6 +4213,7 @@ impl ZaloGuiApp {
             avatar_url_loading: HashSet::new(),
             profile_verification_status: None,
             profile_verification_loading: false,
+            last_keepalive_at: None,
             translate_pending: HashSet::new(),
             pending_ai_translate: None,
             translate_generation: HashMap::new(),
@@ -6823,6 +6825,25 @@ impl ZaloGuiApp {
         self.profile_verification_loading = true;
         if let Some(tx) = WORKER_TX.get() {
             let _ = tx.send(WorkerCmd::FetchProfileVerificationStatus);
+        }
+    }
+
+    /// Fire chat keepalive (`/keepalive`, cmd 11770) at most every 120s while
+    /// logged in and focused (Zalo PC default `keepalive_duration`).
+    pub(super) fn maybe_send_keepalive(&mut self, ctx: &egui::Context) {
+        if !self.is_logged_in || !self.effective_window_focused(ctx) {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if self
+            .last_keepalive_at
+            .is_some_and(|t| now.duration_since(t) < std::time::Duration::from_secs(120))
+        {
+            return;
+        }
+        self.last_keepalive_at = Some(now);
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::SendKeepalive);
         }
     }
 
@@ -11658,6 +11679,7 @@ impl ZaloGuiApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             ctx.request_repaint();
         }
+        self.maybe_send_keepalive(ctx);
         self.memory_compact_ticks = self.memory_compact_ticks.wrapping_add(1);
         if self.memory_compact_ticks == 16 || self.memory_compact_ticks % 128 == 0 {
             self.compact_session_memory();

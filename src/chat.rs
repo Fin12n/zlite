@@ -13719,6 +13719,28 @@ pub async fn send_presence_heartbeat(s: &Session, online: bool) -> Result<Value>
     Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
 }
 
+/// Keepalive on the chat domain (`GET {chat}/keepalive`, cmd 11770):
+/// `{imei}` only (Zalo PC `keepAlive`/`checkNetworkStatus`, default 120s).
+pub async fn send_keepalive(s: &Session) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = obj(&[("imei", json!(s.imei))]);
+    let enc = s.encoded_params(&body)?;
+    let host = if s.domains.chat.is_empty() {
+        "https://tt-chat3-wpa.api.zaloapp.com"
+    } else {
+        &s.domains.chat
+    };
+    let url = format!(
+        "{}/keepalive?{}&params={enc}",
+        host.trim_end_matches('/'),
+        s.common_params()
+    );
+    let resp = s.get(&url).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
 /// Send a friend request to a target user (`/api/friend/sendreq`, cmd `11424`).
 pub async fn send_friend_request(s: &Session, to_id: &str, msg: &str) -> Result<Value> {
     if s.login.is_none() {

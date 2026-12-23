@@ -954,9 +954,26 @@ impl ZaloGuiApp {
         let mut do_restore = false;
         let mut do_commit = false;
 
+        let screen = ctx.content_rect();
+        let chat_left = if self.sidebar_collapsed {
+            screen.left() + 56.0
+        } else {
+            (screen.left() + 356.0).min(screen.center().x)
+        };
+        let chat_right = if self.info_drawer_open {
+            (screen.right() - 280.0).max(chat_left + 260.0)
+        } else {
+            screen.right()
+        };
+        let min_x = screen.left() + 160.0;
+        let max_x = (screen.right() - 160.0).max(min_x);
+        let bar_x = ((chat_left + chat_right) * 0.5).clamp(min_x, max_x);
+        let bar_y = (screen.bottom() - 124.0).max(screen.top() + 110.0);
+
         egui::Area::new(Id::new("pending_msg_undo_bar"))
             .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -76.0))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(Pos2::new(bar_x, bar_y))
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(pal.bg_elevated)
@@ -978,11 +995,10 @@ impl ZaloGuiApp {
                                     egui::Button::new(
                                         RichText::new(restore_lbl)
                                             .size(12.5)
-                                            .color(pal.primary_hover)
+                                            .color(Color32::WHITE)
                                             .strong(),
                                     )
-                                    .fill(pal.soft_tint(pal.primary))
-                                    .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
+                                    .fill(pal.primary)
                                     .corner_radius(CornerRadius::same(7)),
                                 )
                                 .on_hover_cursor(CursorIcon::PointingHand)

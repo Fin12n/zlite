@@ -11211,7 +11211,12 @@ impl ZaloGuiApp {
     /// call. The request itself wakes the window; answering that echo at once would never end,
     /// so the next request waits for `HIDDEN_HEARTBEAT` or for other work.
     fn request_hidden_ui_pass(&mut self, ctx: &egui::Context) {
-        let (hidden, time) = ctx.input(|i| (i.viewport().visible() == Some(false), i.time));
+        let (hidden, time) = ctx.input(|i| {
+            (
+                i.viewport().visible() == Some(false) || i.viewport().minimized == Some(true),
+                i.time,
+            )
+        });
         if !hidden || time > self.ui_clock_secs {
             return;
         }

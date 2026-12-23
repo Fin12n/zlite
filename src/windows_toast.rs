@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 /// Explicit Application User Model ID registered for `ctdozlite` on Windows.
-pub const APP_USER_MODEL_ID: &str = "ctdozlite.App";
+pub const APP_USER_MODEL_ID: &str = "ctdozlite.Desktop.App";
 /// Input element ID used for inline Quick Reply inside the Toast XML template.
 pub const TOAST_REPLY_INPUT_ID: &str = "reply";
 const MAX_PENDING_TOAST_ACTIONS: usize = 32;
@@ -170,6 +170,125 @@ fn ensure_toast_app_icon_path() -> Option<String> {
     Some(s.strip_prefix(r"\\?\").unwrap_or(&s).to_string())
 }
 
+/// Map the first meaningful character of `title` to an uppercase ASCII glyph (`A`-`Z`, `0`-`9`).
+fn initial_ascii_glyph(title: &str) -> char {
+    let ch = title
+        .trim()
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .unwrap_or('Z');
+    match ch.to_uppercase().next().unwrap_or('Z') {
+        'À' | 'Á' | 'Ả' | 'Ã' | 'Ạ' | 'Ă' | 'Ằ' | 'Ắ' | 'Ẳ' | 'Ẵ' | 'Ặ' | 'Â' | 'Ầ' | 'Ấ'
+        | 'Ẩ' | 'Ẫ' | 'Ậ' => 'A',
+        'Đ' => 'D',
+        'È' | 'É' | 'Ẻ' | 'Ẽ' | 'Ẹ' | 'Ê' | 'Ề' | 'Ế' | 'Ể' | 'Ễ' | 'Ệ' => 'E',
+        'Ì' | 'Í' | 'Ỉ' | 'Ĩ' | 'Ị' => 'I',
+        'Ò' | 'Ó' | 'Ỏ' | 'Õ' | 'Ọ' | 'Ô' | 'Ồ' | 'Ố' | 'Ổ' | 'Ỗ' | 'Ộ' | 'Ơ' | 'Ờ' | 'Ớ'
+        | 'Ở' | 'Ỡ' | 'Ợ' => 'O',
+        'Ù' | 'Ú' | 'Ủ' | 'Ũ' | 'Ụ' | 'Ư' | 'Ừ' | 'Ứ' | 'Ử' | 'Ữ' | 'Ự' => 'U',
+        'Ỳ' | 'Ý' | 'Ỷ' | 'Ỹ' | 'Ỵ' => 'Y',
+        c if c.is_ascii_alphanumeric() => c,
+        _ => 'Z',
+    }
+}
+
+/// Compact 5x7 monochrome bitmap glyphs for letter-avatar fallback when a sender has no photo.
+fn letter_glyph_5x7(ch: char) -> [u8; 7] {
+    match ch {
+        'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
+        'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
+        'D' => [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110],
+        'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
+        'F' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
+        'G' => [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
+        'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'I' => [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        'J' => [0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100],
+        'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
+        'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
+        'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
+        'N' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
+        'O' | '0' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
+        'Q' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101],
+        'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
+        'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
+        'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+        'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
+        'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
+        'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
+        'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
+        'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
+        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        '2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
+        '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+        '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+        '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+        '6' => [0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110],
+        '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
+        '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
+        '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
+        _ => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
+    }
+}
+
+/// Generate and cache a 64x64 circular letter-avatar PNG in the OS temp directory when a sender
+/// has no downloaded photo avatar, matching `ctdozlite`'s in-app letter avatars.
+#[cfg(target_os = "windows")]
+fn ensure_letter_avatar_png(title: &str) -> Option<String> {
+    const PALETTE: [(u8, u8, u8); 6] = [
+        (206, 86, 74),
+        (59, 130, 246),
+        (16, 185, 129),
+        (245, 158, 11),
+        (139, 92, 246),
+        (236, 72, 153),
+    ];
+    let ch = initial_ascii_glyph(title);
+    let color_idx = title
+        .bytes()
+        .fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize))
+        % PALETTE.len();
+    let path = std::env::temp_dir().join(format!("ctdozlite_toast_letter_{ch}_{color_idx}.png"));
+    if !path.is_file() {
+        let size = 64u32;
+        let (r, g, b) = PALETTE[color_idx];
+        let mut img = image::RgbaImage::from_pixel(size, size, image::Rgba([r, g, b, 255]));
+        let rows = letter_glyph_5x7(ch);
+        let scale = 4u32;
+        let ox = (size - 5 * scale) / 2;
+        let oy = (size - 7 * scale) / 2;
+        for (ry, bits) in rows.iter().enumerate() {
+            for rx in 0..5u32 {
+                if (bits >> (4 - rx)) & 1 == 0 {
+                    continue;
+                }
+                for sy in 0..scale {
+                    for sx in 0..scale {
+                        img.put_pixel(
+                            ox + rx * scale + sx,
+                            oy + (ry as u32) * scale + sy,
+                            image::Rgba([255, 255, 255, 255]),
+                        );
+                    }
+                }
+            }
+        }
+        let _ = img.save(&path);
+    }
+    if !path.is_file() {
+        return None;
+    }
+    let abs = path
+        .canonicalize()
+        .or_else(|_| std::path::absolute(&path))
+        .unwrap_or(path);
+    let s = abs.to_string_lossy();
+    Some(s.strip_prefix(r"\\?\").unwrap_or(&s).to_string())
+}
+
 /// Build a Windows 11 Toast XML payload with optional rounded avatar and inline Quick Reply.
 #[must_use]
 pub fn build_toast_xml(req: &ToastRequest) -> String {
@@ -215,8 +334,9 @@ pub fn build_toast_xml(req: &ToastRequest) -> String {
            <visual>\
              <binding template=\"ToastGeneric\">\
                {avatar_tag}\
-               <text>{title}</text>\
-               <text>{body}</text>\
+               <text hint-maxLines=\"1\">{title}</text>\
+               <text hint-maxLines=\"3\">{body}</text>\
+               <text placement=\"attribution\">Zalo · Tin nhắn mới</text>\
              </binding>\
            </visual>\
            {actions_block}\
@@ -268,9 +388,35 @@ pub fn init_aumid() {
 #[cfg(not(target_os = "windows"))]
 pub fn init_aumid() {}
 
-/// Show a native Windows 11 Toast Notification with rounded avatar and inline Quick Reply.
+/// Show a native Windows 11 Toast Notification asynchronously on a dedicated background thread
+/// (pre-warmed `ToastNotifier` so posting never stalls the GUI event loop).
 #[cfg(target_os = "windows")]
 pub fn show_chat_toast(req: &ToastRequest) -> Result<(), String> {
+    use std::sync::mpsc;
+
+    static TOAST_TX: OnceLock<mpsc::Sender<ToastRequest>> = OnceLock::new();
+    let tx = TOAST_TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<ToastRequest>();
+        let _ = std::thread::Builder::new()
+            .name("ctdozlite-win-toast".to_string())
+            .spawn(move || {
+                init_aumid();
+                let mut cached_notifier: Option<windows::UI::Notifications::ToastNotifier> = None;
+                while let Ok(req) = rx.recv() {
+                    let _ = post_toast_sync(&req, &mut cached_notifier);
+                }
+            });
+        tx
+    });
+    tx.send(req.clone())
+        .map_err(|e| format!("Toast worker channel closed: {e}"))
+}
+
+#[cfg(target_os = "windows")]
+fn post_toast_sync(
+    req: &ToastRequest,
+    cached_notifier: &mut Option<windows::UI::Notifications::ToastNotifier>,
+) -> Result<(), String> {
     use windows::core::{Interface, HSTRING};
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::{IPropertyValue, TypedEventHandler};
@@ -278,8 +424,11 @@ pub fn show_chat_toast(req: &ToastRequest) -> Result<(), String> {
         ToastActivatedEventArgs, ToastNotification, ToastNotificationManager,
     };
 
-    init_aumid();
-    let xml_str = build_toast_xml(req);
+    let mut effective = req.clone();
+    if !effective.masked && effective.avatar_path.is_none() {
+        effective.avatar_path = ensure_letter_avatar_png(&effective.title);
+    }
+    let xml_str = build_toast_xml(&effective);
     let doc = XmlDocument::new().map_err(|e| format!("XmlDocument::new failed: {e}"))?;
     doc.LoadXml(&HSTRING::from(xml_str))
         .map_err(|e| format!("XmlDocument::LoadXml failed: {e}"))?;
@@ -311,12 +460,19 @@ pub fn show_chat_toast(req: &ToastRequest) -> Result<(), String> {
     );
     let _ = toast.Activated(&handler);
 
-    let notifier =
-        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_USER_MODEL_ID))
-            .map_err(|e| format!("CreateToastNotifierWithId failed: {e}"))?;
-    notifier
-        .Show(&toast)
-        .map_err(|e| format!("ToastNotifier::Show failed: {e}"))?;
+    if cached_notifier.is_none() {
+        *cached_notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(
+            APP_USER_MODEL_ID,
+        ))
+        .ok();
+    }
+    let Some(notifier) = cached_notifier.as_ref() else {
+        return Err("CreateToastNotifierWithId failed".to_string());
+    };
+    if let Err(e) = notifier.Show(&toast) {
+        *cached_notifier = None;
+        return Err(format!("ToastNotifier::Show failed: {e}"));
+    }
     Ok(())
 }
 

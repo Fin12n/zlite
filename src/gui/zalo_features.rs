@@ -3039,6 +3039,16 @@ impl ZaloGuiApp {
                                                 });
                                             }
                                         }
+                                        if !gid.is_empty()
+                                            && btn_secondary(ui, "Xoá lời mời", pal).clicked()
+                                        {
+                                            if let Some(tx) = WORKER_TX.get() {
+                                                let _ = tx.send(WorkerCmd::DeleteGroupInvitations {
+                                                    group_ids: vec![gid.clone()],
+                                                    block: false,
+                                                });
+                                            }
+                                        }
                                     });
                                 }
                             }

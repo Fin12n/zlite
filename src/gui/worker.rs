@@ -1420,6 +1420,10 @@ pub enum WorkerCmd {
     JoinGroupFromInvBox {
         group_id: String,
     },
+    DeleteGroupInvitations {
+        group_ids: Vec<String>,
+        block: bool,
+    },
     UpgradeGroupToCommunity {
         group_id: String,
     },
@@ -11354,6 +11358,25 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         .map_err(|e| e.to_string());
                                 let _ = gui_tx_clone.send(GuiEvent::P1DataLoaded {
                                     kind: "group_inv_box".to_string(),
+                                    result: res,
+                                });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::DeleteGroupInvitations { group_ids, block } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::p2_p3_features::delete_group_invitations(
+                                    &s, &group_ids, block,
+                                )
+                                .await
+                                .map(|_| "Đã xoá lời mời nhóm".to_string())
+                                .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::P0ActionFinished {
+                                    action: "Xoá lời mời nhóm".to_string(),
                                     result: res,
                                 });
                                 ctx_clone.request_repaint();

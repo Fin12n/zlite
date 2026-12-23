@@ -153,6 +153,120 @@ pub async fn join_group_from_inv_box(s: &Session, group_id: &str) -> Result<Valu
     reject_nonzero(dec, "join_group_from_inv_box")
 }
 
+/// Delete group invitations (`GET group /api/group/inv-box/mdel-inv`, cmd `12171`):
+/// `{invitations: JSON([...]), block}`.
+pub async fn delete_group_invitations(s: &Session, invitations: &[String], block: bool) -> Result<Value> {
+    require_login(s)?;
+    let clean: Vec<String> = invitations
+        .iter()
+        .map(|g| strip_group_prefix(g))
+        .filter(|g| !g.is_empty())
+        .collect();
+    let body = json!({
+        "invitations": serde_json::to_string(&clean)?,
+        "block": if block { 1 } else { 0 },
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/inv-box/mdel-inv?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    reject_nonzero(dec, "delete_group_invitations")
+}
+
+/// Group invitation details (`GET group /api/group/inv-box/inv-info`, cmd `12173`):
+/// `{grId, mcount, mpage:1}`.
+pub async fn fetch_group_invitation_info(s: &Session, group_id: &str, mcount: u32) -> Result<Value> {
+    require_login(s)?;
+    let body = json!({
+        "grId": strip_group_prefix(group_id),
+        "mcount": if mcount == 0 { 10 } else { mcount },
+        "mpage": 1,
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/inv-box/inv-info?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    reject_nonzero(dec, "fetch_group_invitation_info")
+}
+
+/// Community quota for a group (`GET group /api/group/quota/community`, cmd `12181`):
+/// `{language, grId?}`.
+pub async fn fetch_quota_community(s: &Session, group_id: Option<&str>) -> Result<Value> {
+    require_login(s)?;
+    let gr_id = group_id
+        .map(|g| json!(strip_group_prefix(g)))
+        .unwrap_or(Value::Null);
+    let body = json!({ "language": "vi", "grId": gr_id });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/quota/community?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    reject_nonzero(dec, "fetch_quota_community")
+}
+
+/// Check a member's community quota (`GET group /api/group/quota/members-comm`, cmd `12182`):
+/// `{language, grId, uid}`.
+pub async fn check_quota_community_member(s: &Session, group_id: &str, uid: &str) -> Result<Value> {
+    require_login(s)?;
+    let body = json!({
+        "language": "vi",
+        "grId": strip_group_prefix(group_id),
+        "uid": uid.trim(),
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/quota/members-comm?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    reject_nonzero(dec, "check_quota_community_member")
+}
+
+/// Invite a member to multiple groups (`GET group /api/group/invite/multi`, cmd `12605`):
+/// `{grids, member, memberType, srcInteraction, clientLang}`.
+pub async fn invite_member_multi(
+    s: &Session,
+    grids: &[String],
+    member: &str,
+    member_type: i64,
+    src_interaction: i64,
+) -> Result<Value> {
+    require_login(s)?;
+    let clean: Vec<String> = grids.iter().map(|g| strip_group_prefix(g)).collect();
+    let body = json!({
+        "grids": clean,
+        "member": member.trim(),
+        "memberType": member_type,
+        "srcInteraction": src_interaction,
+        "clientLang": "vi",
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/invite/multi?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    reject_nonzero(dec, "invite_member_multi")
+}
+
+/// Kick a member from multiple groups (`GET group /api/group/kickout/multi`, cmd `12606`):
+/// `{grids, member, srcInteraction}`.
+pub async fn kickout_member_multi(
+    s: &Session,
+    grids: &[String],
+    member: &str,
+    src_interaction: i64,
+) -> Result<Value> {
+    require_login(s)?;
+    let clean: Vec<String> = grids.iter().map(|g| strip_group_prefix(g)).collect();
+    let body = json!({
+        "grids": clean,
+        "member": member.trim(),
+        "srcInteraction": src_interaction,
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/kickout/multi?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    reject_nonzero(dec, "kickout_member_multi")
+}
+
 /// Upgrade a group to a community (`GET group /api/group/upgrade/community`, cmd `12180`).
 pub async fn upgrade_group_to_community(s: &Session, group_id: &str) -> Result<Value> {
     require_login(s)?;

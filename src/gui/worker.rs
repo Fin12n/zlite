@@ -10701,69 +10701,29 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
-                                let send_err = |gui_tx_clone: &GuiTx, to_id: &str, error: String| {
-                                    let _ = gui_tx_clone.send(GuiEvent::SendFailed {
-                                        thread_id: to_id.to_string(),
-                                        text: String::new(),
-                                        error,
-                                    });
-                                };
-                                let client = match reqwest::Client::builder()
-                                    .timeout(std::time::Duration::from_secs(20))
-                                    .build()
-                                {
-                                    Ok(c) => c,
-                                    Err(e) => {
-                                        send_err(&gui_tx_clone, &to_id, format!("Không tạo được HTTP client: {e}"));
-                                        ctx_clone.request_repaint();
-                                        return;
-                                    }
-                                };
-                                let bytes = match client.get(&url).send().await {
-                                    Ok(resp) if resp.status().is_success() => {
-                                        match resp.bytes().await {
-                                            Ok(b) if b.len() <= 10 * 1024 * 1024 => b.to_vec(),
-                                            Ok(_) => {
-                                                send_err(&gui_tx_clone, &to_id, "File GIF vượt quá 10 MB".to_string());
-                                                ctx_clone.request_repaint();
-                                                return;
-                                            }
-                                            Err(e) => {
-                                                send_err(&gui_tx_clone, &to_id, format!("Không đọc được GIF: {e}"));
-                                                ctx_clone.request_repaint();
-                                                return;
-                                            }
-                                        }
-                                    }
-                                    Ok(resp) => {
-                                        send_err(&gui_tx_clone, &to_id, format!("Máy chủ GIF trả mã {}", resp.status()));
-                                        ctx_clone.request_repaint();
-                                        return;
-                                    }
-                                    Err(e) => {
-                                        send_err(&gui_tx_clone, &to_id, format!("Không tải được GIF: {e}"));
-                                        ctx_clone.request_repaint();
-                                        return;
-                                    }
-                                };
-                                let client_id = crate::chat::next_client_message_id();
-                                let path = crate::account_manager::ensure_media_cache_dir()
-                                    .join(format!("gif_{client_id}.gif"));
-                                if let Err(e) = std::fs::write(&path, &bytes) {
-                                    send_err(&gui_tx_clone, &to_id, format!("Không lưu được GIF tạm: {e}"));
-                                    ctx_clone.request_repaint();
-                                    return;
-                                }
                                 let s = session_clone.lock().await.clone();
-                                match crate::chat::send_attachment(&s, &to_id, is_group, &path, "").await {
-                                    Ok((_resp, cm)) => {
+                                let client_id = crate::chat::next_client_message_id();
+                                match crate::chat::send_gif_by_url(&s, &to_id, is_group, &url, client_id).await {
+                                    Ok(_resp) => {
+                                        let mut cm = crate::chat::ChatMessage::default();
+                                        cm.id = format!("out_{client_id}");
+                                        cm.sender = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+                                        cm.text = url.clone();
+                                        cm.is_outgoing = true;
+                                        cm.kind = crate::message_model::MessageKind::Gif;
+                                        cm.link_url = Some(url.clone());
+                                        cm.delivery = crate::message_model::DeliveryState::ServerAccepted;
                                         let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
                                             thread_id: to_id.clone(),
                                             msg: cm,
                                         });
                                     }
                                     Err(e) => {
-                                        send_err(&gui_tx_clone, &to_id, format!("Gửi GIF thất bại: {e}"));
+                                        let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            thread_id: to_id.clone(),
+                                            text: String::new(),
+                                            error: format!("Gửi GIF thất bại: {e}"),
+                                        });
                                     }
                                 }
                                 ctx_clone.request_repaint();

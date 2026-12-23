@@ -8097,6 +8097,71 @@ pub async fn send_photo_by_url(
     Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
 }
 
+/// Build a GIF send body (cmds 11292/11194, Zalo PC `sendGif`):
+/// `{thumb,width,height,msg,type:0,href,contentId,src}` + `grid`/`toId` + `clientId`.
+pub fn build_send_gif_body(
+    to_id: &str,
+    is_group: bool,
+    thumb: &str,
+    width: u64,
+    height: u64,
+    msg: &str,
+    href: &str,
+    client_id: u64,
+) -> Value {
+    let clean = clean_forward_target_id(to_id);
+    let mut body = json!({
+        "thumb": thumb,
+        "width": width,
+        "height": height,
+        "msg": msg,
+        "type": 0,
+        "href": href,
+        "contentId": "",
+        "src": 0,
+        "clientId": client_id.to_string(),
+    });
+    if is_group {
+        body.as_object_mut().map(|m| {
+            m.insert("grid".into(), json!(clean));
+            m.insert("visibility".into(), json!(0));
+        });
+    } else {
+        body.as_object_mut().map(|m| {
+            m.insert("toid".into(), json!(clean));
+        });
+    }
+    body
+}
+
+/// Send a GIF by URL (`POST {file}/api/(message|group)/gif`), without downloading bytes.
+pub async fn send_gif_by_url(
+    s: &Session,
+    to_id: &str,
+    is_group: bool,
+    url: &str,
+    client_id: u64,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    if url.trim().is_empty() {
+        anyhow::bail!("thiếu url GIF");
+    }
+    let body = build_send_gif_body(to_id, is_group, url, 0, 0, "", url, client_id);
+    let path = if is_group {
+        "/api/group/gif"
+    } else {
+        "/api/message/gif"
+    };
+    let enc = s.encoded_params(&body)?;
+    let full = format!("{path}?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("file", &full, format!("params={enc}"))
+        .await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
 /// Forward a message or sticker to another conversation (`forwardMultiMessage` @ `compact-app-pc.js:14323900`).
 pub async fn forward_message(
     s: &Session,
@@ -21220,6 +21285,20 @@ mod conv_message_status_tests {
         let op: Value = serde_json::from_str(one["param"].as_str().expect("param")).expect("param json");
         assert_eq!(op["data"][0]["tId"], "456");
         assert!(op["data"][0].get("ids").is_none());
+    }
+
+    #[test]
+    fn builds_send_gif_bodies() {
+        let one = build_send_gif_body("u456", false, "https://x/t.gif", 0, 0, "", "https://x/a.gif", 99);
+        assert_eq!(one["toid"], "u456");
+        assert_eq!(one["type"], 0);
+        assert_eq!(one["href"], "https://x/a.gif");
+        assert_eq!(one["clientId"], "99");
+        assert!(one.get("grid").is_none());
+        let grp = build_send_gif_body("g123", true, "https://x/t.gif", 0, 0, "", "https://x/a.gif", 7);
+        assert_eq!(grp["grid"], "123");
+        assert_eq!(grp["visibility"], 0);
+        assert!(grp.get("toid").is_none());
     }
 
     #[test]

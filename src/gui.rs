@@ -3578,7 +3578,7 @@ pub struct ZaloGuiApp {
     avatar_url_loading: HashSet<String>,
     profile_verification_status: Option<String>,
     profile_verification_loading: bool,
-    last_keepalive_at: Option<std::time::Instant>,
+    last_keepalive_at: Option<f64>,
     /// Tin đang chờ dịch (translate_request_key) → disable menu Dịch.
     translate_pending: HashSet<String>,
     /// `(thread_id, msg_id)` awaiting an `AiTranslateManual` result.
@@ -6834,11 +6834,8 @@ impl ZaloGuiApp {
         if !self.is_logged_in || !self.effective_window_focused(ctx) {
             return;
         }
-        let now = std::time::Instant::now();
-        if self
-            .last_keepalive_at
-            .is_some_and(|t| now.duration_since(t) < std::time::Duration::from_secs(120))
-        {
+        let now = ctx.input(|i| i.time);
+        if self.last_keepalive_at.is_some_and(|t| now - t < 120.0) {
             return;
         }
         self.last_keepalive_at = Some(now);

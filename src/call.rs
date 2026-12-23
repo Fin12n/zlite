@@ -4529,33 +4529,35 @@ impl CallBridge {
                                     }
                                 }
                                 if let Some(st) = guard.take() {
-                                    let duration_sec = if st.is_connected {
-                                        st.started_at.elapsed().as_secs()
-                                    } else {
-                                        0
-                                    };
-                                    let label = match (st.is_caller, st.is_connected, st.is_video) {
-                                        (true, _, true) => {
-                                            format!("📹 Cuộc gọi video đi ({duration_sec}s)")
-                                        }
-                                        (true, _, false) => {
-                                            format!("📞 Cuộc gọi đi ({duration_sec}s)")
-                                        }
-                                        (false, true, true) => {
-                                            format!("📹 Cuộc gọi video đến ({duration_sec}s)")
-                                        }
-                                        (false, true, false) => {
-                                            format!("📞 Cuộc gọi đến ({duration_sec}s)")
-                                        }
-                                        (false, false, true) => "📹 Cuộc gọi video nhỡ".to_string(),
-                                        (false, false, false) => "📞 Cuộc gọi nhỡ".to_string(),
-                                    };
-                                    let _ = gui_tx.send(GuiEvent::MessageSent {
-                                        client_message_id: String::new(),
-                                        thread_id: st.thread_id.clone(),
-                                        text: label,
-                                        msg_id: format!("call_{}", crate::login::unix_now()),
-                                    });
+                                    if st.is_caller || st.is_connected {
+                                        let duration_sec = if st.is_connected {
+                                            st.started_at.elapsed().as_secs()
+                                        } else {
+                                            0
+                                        };
+                                        let label = match (st.is_caller, st.is_connected, st.is_video) {
+                                            (true, _, true) => {
+                                                format!("📹 Cuộc gọi video đi ({duration_sec}s)")
+                                            }
+                                            (true, _, false) => {
+                                                format!("📞 Cuộc gọi đi ({duration_sec}s)")
+                                            }
+                                            (false, true, true) => {
+                                                format!("📹 Cuộc gọi video đến ({duration_sec}s)")
+                                            }
+                                            (false, true, false) => {
+                                                format!("📞 Cuộc gọi đến ({duration_sec}s)")
+                                            }
+                                            (false, false, true) => "📹 Cuộc gọi video nhỡ".to_string(),
+                                            (false, false, false) => "📞 Cuộc gọi nhỡ".to_string(),
+                                        };
+                                        let _ = gui_tx.send(GuiEvent::MessageSent {
+                                            client_message_id: String::new(),
+                                            thread_id: st.thread_id.clone(),
+                                            text: label,
+                                            msg_id: format!("call_{}", crate::login::unix_now()),
+                                        });
+                                    }
                                 }
                                 let _ = gui_tx.send(GuiEvent::CallStateChanged("free".into()));
                                 let _ = gui_tx.send(GuiEvent::StatusUpdate(

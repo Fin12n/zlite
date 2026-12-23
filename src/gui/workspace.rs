@@ -8829,7 +8829,8 @@ impl ZaloGuiApp {
                                                 .iter()
                                                 .enumerate()
                                                 .filter(|(_, m)| {
-                                                    (!only_starred || m.is_starred)
+                                                    !crate::chat::is_hidden_deleted_or_empty_message(m)
+                                                        && (!only_starred || m.is_starred)
                                                         && (in_chat_q.is_empty()
                                                             || matches_vn_query(
                                                                 &m.text,

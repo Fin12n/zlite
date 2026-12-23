@@ -866,6 +866,52 @@ pub struct ChatMessage {
     pub edited: bool,
 }
 
+/// Return `true` when `m` is a delete control record or a completely blank stub with no text,
+/// media, card, or call identity that would otherwise render as an empty bubble (#353).
+#[must_use]
+pub fn is_hidden_deleted_or_empty_message(m: &ChatMessage) -> bool {
+    if m.kind == crate::message_model::MessageKind::Delete {
+        return true;
+    }
+    m.text.trim().is_empty()
+        && m.sticker_id.is_none()
+        && m.link_url.is_none()
+        && m.link_thumb.is_none()
+        && m.link_title.is_none()
+        && m.link_desc.is_none()
+        && m.photo_original_url.is_none()
+        && m.location.is_none()
+        && m.oa_card.is_none()
+        && m.backup_media_ref.is_none()
+        && m.media_group.is_none()
+        && !m.id.starts_with("call_")
+}
+
+/// Return `true` when `m` represents a voice/video call log bubble.
+fn is_call_log_message(m: &ChatMessage) -> bool {
+    if m.id.starts_with("call_") {
+        return true;
+    }
+    let raw = m.text.trim();
+    raw.starts_with("📞")
+        || raw.starts_with("📹")
+        || raw.starts_with("Cuộc gọi")
+        || matches!(raw, "Bạn đã hủy" | "Bạn bị nhỡ")
+        || m.link_title.as_deref() == Some("sendBubbleMessage")
+        || m.link_desc
+            .as_deref()
+            .is_some_and(|d| matches!(d.trim(), "Cuộc gọi" | "Cuộc gọi thoại" | "Cuộc gọi video"))
+}
+
+/// Convert either epoch seconds or epoch milliseconds to seconds for loose timestamp comparison.
+fn timestamp_as_secs(ts: i64) -> i64 {
+    if ts.abs() >= 100_000_000_000 {
+        ts / 1000
+    } else {
+        ts
+    }
+}
+
 /// Return `true` when `text` is a recall, delete, or vanish tombstone placeholder
 /// that must never expose structured or parsed location metadata.
 pub fn is_location_tombstone_text(text: &str) -> bool {
@@ -2486,12 +2532,30 @@ pub fn merge_thread_into(
     }
 
     for msg in incoming.messages {
-        if msg.text == "sendBubbleMessage" {
+        if msg.text == "sendBubbleMessage" || is_hidden_deleted_or_empty_message(&msg) {
             continue;
         }
-        let found = identities.find_in_thread(&target.messages, &msg, same_thread);
+        let found = identities.find_in_thread(&target.messages, &msg, same_thread).or_else(|| {
+            if !msg.id.starts_with("call_") && is_call_log_message(&msg) {
+                let incoming_s = timestamp_as_secs(msg.ts);
+                target.messages.iter().rposition(|existing| {
+                    existing.id.starts_with("call_")
+                        && (incoming_s == 0
+                            || existing.ts == 0
+                            || (incoming_s - timestamp_as_secs(existing.ts)).abs() <= 120)
+                })
+            } else {
+                None
+            }
+        });
         if let Some(idx) = found {
             let existing_msg = &mut target.messages[idx];
+            if existing_msg.id.starts_with("call_") && !msg.id.starts_with("call_") {
+                identities.remove(existing_msg, idx);
+                *existing_msg = msg;
+                identities.insert(existing_msg, idx);
+                continue;
+            }
             identities.remove(existing_msg, idx);
             existing_msg.merge_reaction_metadata(&msg);
             merge_delivery_state(&mut existing_msg.delivery, msg.delivery);

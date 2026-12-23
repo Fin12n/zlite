@@ -8952,12 +8952,19 @@ impl ZaloGuiApp {
                 } => {
                     if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
                         t.messages.retain(|m| {
-                            !((!msg_id.is_empty() && (m.id == msg_id || m.storage_message_id() == msg_id))
+                            !((!msg_id.is_empty()
+                                && (m.id == msg_id
+                                    || m.client_message_id == msg_id
+                                    || m.storage_message_id() == msg_id))
                                 || (msg_id.is_empty() && m.ts == ts))
                         });
-                        if let Some(last) = t.messages.last() {
-                            t.preview = last.text.clone();
-                        }
+                        t.preview = t
+                            .messages
+                            .iter()
+                            .rev()
+                            .find(|m| !crate::chat::is_hidden_deleted_or_empty_message(m))
+                            .map(|last| last.text.clone())
+                            .unwrap_or_default();
                         self.persist_threads_async();
                     }
                     self.drop_draft_reply_quote(&thread_id, &msg_id, |message| {

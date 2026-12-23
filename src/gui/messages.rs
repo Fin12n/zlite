@@ -153,7 +153,7 @@ pub(super) fn extract_call_card_view(msg: &ChatMessage) -> Option<CallCardView> 
                 || raw.is_empty()
                 || raw == "Bạn đã hủy"
                 || raw == "Bạn bị nhỡ"
-                || (!msg.is_outgoing && raw == "Cuộc gọi")
+                || lower.contains("nhỡ")
         }
     };
 

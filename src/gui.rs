@@ -1625,6 +1625,12 @@ pub enum GuiEvent {
     ProfileVerificationLoaded {
         result: Result<String, String>,
     },
+    ConvPurposesLoaded {
+        result: Result<std::collections::HashMap<String, String>, String>,
+    },
+    RelatedGroupsLoaded {
+        result: Result<Vec<(String, String)>, String>,
+    },
     ReadPointsSynced {
         account: String,
         epoch: u64,
@@ -3578,6 +3584,9 @@ pub struct ZaloGuiApp {
     avatar_url_loading: HashSet<String>,
     profile_verification_status: Option<String>,
     profile_verification_loading: bool,
+    conv_purposes: HashMap<String, String>,
+    related_groups: Vec<(String, String)>,
+    related_groups_loading: bool,
     last_keepalive_at: Option<f64>,
     was_effectively_focused: bool,
     /// Tin đang chờ dịch (translate_request_key) → disable menu Dịch.
@@ -4214,6 +4223,9 @@ impl ZaloGuiApp {
             avatar_url_loading: HashSet::new(),
             profile_verification_status: None,
             profile_verification_loading: false,
+            conv_purposes: HashMap::new(),
+            related_groups: Vec::new(),
+            related_groups_loading: false,
             last_keepalive_at: None,
             was_effectively_focused: false,
             translate_pending: HashSet::new(),
@@ -6610,6 +6622,9 @@ impl ZaloGuiApp {
         self.avatar_url_loading.clear();
         self.profile_verification_status = None;
         self.profile_verification_loading = false;
+        self.conv_purposes.clear();
+        self.related_groups.clear();
+        self.related_groups_loading = false;
         self.suggested_conversations_loading = false;
         self.voice_recorder = None;
         self.voice_player = None;
@@ -6731,6 +6746,9 @@ impl ZaloGuiApp {
             self.avatar_url_loading.clear();
             self.profile_verification_status = None;
             self.profile_verification_loading = false;
+            self.conv_purposes.clear();
+            self.related_groups.clear();
+            self.related_groups_loading = false;
             self.suggested_conversations_loading = false;
         }
         self.last_sent_delivered.insert(tid.clone(), key);
@@ -6858,6 +6876,36 @@ impl ZaloGuiApp {
         }
     }
 
+    pub(super) fn maybe_fetch_conv_purpose(&mut self, thread_idx: usize) {
+        let Some(thread) = self.threads.get(thread_idx) else {
+            return;
+        };
+        let tid = thread.id.clone();
+        let is_group = thread.is_group;
+        if self.conv_purposes.contains_key(&tid) {
+            return;
+        }
+        if let Some(tx) = WORKER_TX.get() {
+            if is_group {
+                let _ = tx.send(WorkerCmd::FetchExtraGroupInfo { grids: vec![tid] });
+            } else {
+                let _ = tx.send(WorkerCmd::FetchExtraFriendInfo { fids: vec![tid] });
+            }
+        }
+    }
+
+    pub(super) fn maybe_fetch_related_groups(&mut self, friend_id: &str) {
+        if self.related_groups_loading {
+            return;
+        }
+        self.related_groups_loading = true;
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::FetchRelatedGroups {
+                friend_ids: vec![friend_id.to_string()],
+            });
+        }
+    }
+
     /// Fetch server seen/delivered thresholds (`getStatusMsg` cmd 12016/12017,
     /// Zalo PC `_getMsgStatusFromServer`) once per `(thread, last outgoing id,
     /// member set)` so re-opening the same conversation does not re-fetch.
@@ -6928,6 +6976,9 @@ impl ZaloGuiApp {
             self.avatar_url_loading.clear();
             self.profile_verification_status = None;
             self.profile_verification_loading = false;
+            self.conv_purposes.clear();
+            self.related_groups.clear();
+            self.related_groups_loading = false;
             self.suggested_conversations_loading = false;
         }
         self.last_fetched_msg_status.insert(tid.clone(), key);
@@ -7432,6 +7483,9 @@ impl ZaloGuiApp {
                         self.avatar_url_loading.clear();
                         self.profile_verification_status = None;
                         self.profile_verification_loading = false;
+                        self.conv_purposes.clear();
+                        self.related_groups.clear();
+                        self.related_groups_loading = false;
                         self.suggested_conversations_loading = false;
                         self.voice_recorder = None;
                         self.voice_player = None;
@@ -8163,6 +8217,9 @@ impl ZaloGuiApp {
                     self.avatar_url_loading.clear();
                     self.profile_verification_status = None;
                     self.profile_verification_loading = false;
+                    self.conv_purposes.clear();
+                    self.related_groups.clear();
+                    self.related_groups_loading = false;
                     self.suggested_conversations_loading = false;
                     self.voice_recorder = None;
                     self.voice_player = None;
@@ -8282,6 +8339,9 @@ impl ZaloGuiApp {
                     self.avatar_url_loading.clear();
                     self.profile_verification_status = None;
                     self.profile_verification_loading = false;
+                    self.conv_purposes.clear();
+                    self.related_groups.clear();
+                    self.related_groups_loading = false;
                     self.suggested_conversations_loading = false;
                     self.voice_recorder = None;
                     self.voice_player = None;
@@ -9140,6 +9200,21 @@ impl ZaloGuiApp {
                             }
                             let _ = patched;
                         }
+                    }
+                    ctx.request_repaint();
+                }
+                GuiEvent::ConvPurposesLoaded { result } => {
+                    if let Ok(map) = result {
+                        for (k, v) in map {
+                            self.conv_purposes.insert(k, v);
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+                GuiEvent::RelatedGroupsLoaded { result } => {
+                    self.related_groups_loading = false;
+                    if let Ok(list) = result {
+                        self.related_groups = list;
                     }
                     ctx.request_repaint();
                 }

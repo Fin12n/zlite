@@ -14486,6 +14486,257 @@ pub fn profile_extra_cover_urls(resp: &Value) -> Vec<String> {
     out
 }
 
+/// Parse a multiget context payload (`{data:{fid:{purpose,role}}}` maps or rows).
+pub fn parse_conv_purposes(resp: &Value) -> std::collections::HashMap<String, String> {
+    fn collect(v: &Value, out: &mut std::collections::HashMap<String, String>, depth: u32) {
+        if depth > 6 {
+            return;
+        }
+        match v {
+            Value::Object(map) => {
+                for key in ["data", "map", "list", "items", "contexts"] {
+                    if let Some(inner) = map.get(key) {
+                        collect(inner, out, depth + 1);
+                    }
+                }
+                let id = pick_str(v, &["id", "fid", "uid", "userId", "grid"]).unwrap_or_default();
+                let mut purpose = pick_str(v, &["purpose", "convPurpose", "type"]).unwrap_or_default();
+                if purpose.is_empty() {
+                    if let Some(r) = pick_str(v, &["role"]) {
+                        purpose = r;
+                    }
+                }
+                if !id.is_empty() && !purpose.is_empty() {
+                    out.entry(id).or_insert(purpose);
+                }
+                for (k, child) in map.iter() {
+                    if matches!(child, Value::Object(_)) {
+                        let p = pick_str(child, &["purpose", "convPurpose", "type", "role"])
+                            .unwrap_or_default();
+                        if !p.is_empty() {
+                            out.entry(k.clone()).or_insert(p);
+                        }
+                    }
+                }
+            }
+            Value::Array(arr) => {
+                for item in arr {
+                    collect(item, out, depth + 1);
+                }
+            }
+            Value::String(s) => {
+                if let Ok(parsed) = serde_json::from_str::<Value>(s) {
+                    collect(&parsed, out, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    collect(resp, &mut out, 0);
+    out
+}
+
+/// Extra friend context (`POST {friend}/api/friend/context/multiget`, cmd 11442):
+/// `{fids:[...], imei}` — purpose/role per conversation.
+pub async fn fetch_extra_friend_info(
+    s: &Session,
+    fids: &[String],
+) -> Result<std::collections::HashMap<String, String>> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let clean: Vec<String> = fids
+        .iter()
+        .map(|u| clean_seen_uid_for_status(u))
+        .filter(|u| !u.is_empty() && u != "0")
+        .collect();
+    if clean.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let body = obj(&[("fids", json!(clean)), ("imei", json!(s.imei))]);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/friend/context/multiget?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("friend", &path, format!("params={enc}"))
+        .await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    Ok(parse_conv_purposes(&dec))
+}
+
+/// Extra group context (`POST {group}/api/group/userctx/multiget`, cmd 12607):
+/// `{grids:[...], imei}`.
+pub async fn fetch_extra_group_info(
+    s: &Session,
+    grids: &[String],
+) -> Result<std::collections::HashMap<String, String>> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let clean: Vec<String> = grids
+        .iter()
+        .map(|g| canonical_group_id(g))
+        .filter(|g| !g.is_empty() && g != "0")
+        .collect();
+    if clean.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let body = obj(&[("grids", json!(clean)), ("imei", json!(s.imei))]);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/userctx/multiget?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("group", &path, format!("params={enc}"))
+        .await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let mut out = parse_conv_purposes(&dec);
+    // Bundle re-keys group results with the `g` prefix.
+    let prefixed: Vec<(String, String)> = out
+        .iter()
+        .map(|(k, v)| (format!("g{k}"), v.clone()))
+        .collect();
+    out.extend(prefixed);
+    Ok(out)
+}
+
+/// Multi profile lookup by phone (`GET {friend}/api/friend/profile/multiget`,
+/// cmd 11440): `{phones, avatar_size:240, language}` → `PhoneLookupResult`s.
+pub async fn fetch_multi_users_by_phones(
+    s: &Session,
+    phones: &[String],
+) -> Result<Vec<PhoneLookupResult>> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let clean: Vec<String> = phones
+        .iter()
+        .map(|p| normalize_phone_for_lookup(p))
+        .filter(|p| p.len() >= 8)
+        .collect();
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    let body = obj(&[
+        ("phones", json!(clean)),
+        ("avatar_size", json!(240)),
+        ("language", json!("vi")),
+    ]);
+    let enc = s.encoded_params(&body)?;
+    let host = if s.domains.friend.is_empty() {
+        "https://tt-friend-wpa.chat.zalo.me"
+    } else {
+        s.domains.friend.trim_end_matches('/')
+    };
+    let url = format!(
+        "{host}/api/friend/profile/multiget?{}&params={enc}",
+        s.common_params()
+    );
+    let resp = s.get(&url).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let data = dec.get("data").unwrap_or(&dec);
+    let mut out = Vec::new();
+    let rows: Vec<&Value> = match data {
+        Value::Array(a) => a.iter().collect(),
+        Value::Object(m) => m
+            .values()
+            .filter(|v| v.is_object())
+            .collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    for row in rows {
+        let Some(uid) = pick_str(row, &["uid", "userId", "id", "globalId"]) else {
+            continue;
+        };
+        let display_name = pick_str(row, &["display_name", "displayName", "zalo_name", "zaloName"])
+            .unwrap_or_default();
+        out.push(PhoneLookupResult {
+            user_id: uid,
+            display_name: display_name.clone(),
+            zalo_name: pick_str(row, &["zalo_name", "zaloName"])
+                .unwrap_or(display_name),
+            phone: pick_str(row, &["phone", "phone_number"]).unwrap_or_default(),
+            avatar: pick_str(row, &["avatar", "avt"]).unwrap_or_default(),
+            status: pick_str(row, &["status"]).unwrap_or_default(),
+            friendship: FriendshipStatus::Unknown,
+        });
+    }
+    Ok(out)
+}
+
+/// Groups shared with friends (`POST {friend}/api/friend/group/related`, cmd 11439):
+/// `{friend_ids: JSON([...]), imei}` → shared group ids/names.
+pub async fn fetch_related_groups(
+    s: &Session,
+    friend_ids: &[String],
+) -> Result<Vec<(String, String)>> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let clean: Vec<String> = friend_ids
+        .iter()
+        .map(|u| clean_seen_uid_for_status(u))
+        .filter(|u| !u.is_empty() && u != "0")
+        .collect();
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    let body = obj(&[
+        ("friend_ids", json!(serde_json::to_string(&clean).unwrap_or_else(|_| "[]".into()))),
+        ("imei", json!(s.imei)),
+    ]);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/friend/group/related?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("friend", &path, format!("params={enc}"))
+        .await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    Ok(parse_related_groups(&dec))
+}
+
+/// Parse `group/related` rows into `(thread_id, name)` pairs.
+pub fn parse_related_groups(resp: &Value) -> Vec<(String, String)> {
+    fn collect(v: &Value, out: &mut Vec<(String, String)>, depth: u32) {
+        if depth > 6 {
+            return;
+        }
+        match v {
+            Value::Array(arr) => {
+                for item in arr {
+                    collect(item, out, depth + 1);
+                }
+            }
+            Value::Object(map) => {
+                for key in ["data", "groups", "list", "items", "related"] {
+                    if let Some(inner) = map.get(key) {
+                        collect(inner, out, depth + 1);
+                    }
+                }
+                let id = pick_str(v, &["grid", "groupId", "id", "convId"]).unwrap_or_default();
+                let id = if id.is_empty() {
+                    String::new()
+                } else if crate::chat::canonical_group_id(&id).is_empty() {
+                    String::new()
+                } else {
+                    crate::chat::group_wire_id(&id)
+                };
+                if !id.is_empty() && !out.iter().any(|(x, _)| x == &id) {
+                    let name = pick_str(v, &["name", "gname", "displayName", "title"])
+                        .unwrap_or_default();
+                    out.push((id, name));
+                }
+            }
+            Value::String(s) => {
+                if let Ok(parsed) = serde_json::from_str::<Value>(s) {
+                    collect(&parsed, out, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    collect(resp, &mut out, 0);
+    out
+}
+
 /// Fetch a group poll (`GET group_poll /api/poll/detail`, cmd `12081`).
 ///
 /// # Errors
@@ -20640,6 +20891,19 @@ mod conv_message_status_tests {
         let op: Value = serde_json::from_str(one["param"].as_str().expect("param")).expect("param json");
         assert_eq!(op["data"][0]["tId"], "456");
         assert!(op["data"][0].get("ids").is_none());
+    }
+
+    #[test]
+    fn parses_multiget_and_related() {
+        let ctx = json!({ "data": { "1001": { "purpose": "work", "role": "boss" } } });
+        let rows = parse_conv_purposes(&ctx);
+        assert_eq!(rows.get("1001").map(String::as_str), Some("work"));
+        let rel = json!({ "data": [{ "grid": "2001", "name": "Nhóm A" }, { "id": "g2002", "gname": "Nhóm B" }] });
+        let groups = parse_related_groups(&rel);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].0, "g2001");
+        assert_eq!(groups[0].1, "Nhóm A");
+        assert_eq!(groups[1].0, "g2002");
     }
 
     #[test]

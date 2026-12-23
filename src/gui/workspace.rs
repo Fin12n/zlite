@@ -7441,7 +7441,38 @@ impl ZaloGuiApp {
                                         ui.add_space(10.0);
                                     }
                                 }
+                                {
+                                    self.maybe_fetch_conv_purpose(self.selected_thread_index);
+                                    if let Some(purpose) = self.conv_purposes.get(d_id) {
+                                        if !purpose.is_empty() {
+                                            ui.label(
+                                                RichText::new(format!("Mục đích hội thoại: {purpose}"))
+                                                    .size(11.5)
+                                                    .color(pal.text_muted),
+                                            );
+                                            ui.add_space(6.0);
+                                        }
+                                    }
+                                }
                                 if !d_is_group && !d_name.contains("Cloud của tôi") {
+                                    self.maybe_fetch_related_groups(d_id.as_str());
+                                    if !self.related_groups.is_empty() {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "Nhóm chung ({}): {}",
+                                                self.related_groups.len(),
+                                                self.related_groups
+                                                    .iter()
+                                                    .take(5)
+                                                    .map(|(_, n)| if n.is_empty() { "Nhóm".to_string() } else { n.clone() })
+                                                    .collect::<Vec<_>>()
+                                                    .join(", ")
+                                            ))
+                                            .size(11.5)
+                                            .color(pal.text_muted),
+                                        );
+                                        ui.add_space(6.0);
+                                    }
                                     let block_resp = ui
                                         .horizontal(|ui| {
                                             ui.label(

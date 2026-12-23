@@ -1261,6 +1261,9 @@ pub enum WorkerCmd {
         uid: String,
         block_feed: bool,
     },
+    FetchExtraFriendInfo { fids: Vec<String> },
+    FetchExtraGroupInfo { grids: Vec<String> },
+    FetchRelatedGroups { friend_ids: Vec<String> },
     FetchBlockedFriends {
         page: u32,
         count: u32,
@@ -10337,6 +10340,45 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     action: "Báo xấu".to_string(),
                                     result: res,
                                 });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::FetchExtraFriendInfo { fids } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::fetch_extra_friend_info(&s, &fids)
+                                    .await
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::ConvPurposesLoaded { result: res });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::FetchExtraGroupInfo { grids } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::fetch_extra_group_info(&s, &grids)
+                                    .await
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::ConvPurposesLoaded { result: res });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::FetchRelatedGroups { friend_ids } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::fetch_related_groups(&s, &friend_ids)
+                                    .await
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::RelatedGroupsLoaded { result: res });
                                 ctx_clone.request_repaint();
                             });
                         }

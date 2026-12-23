@@ -14316,6 +14316,112 @@ pub(crate) fn oneone_pin_topic_body(
     })
 }
 
+pub(crate) fn pin_board_item_body(grid: &str, topic_id: &str, topic_type: i32) -> Value {
+    json!({ "grid": grid, "topicId": topic_id, "type": topic_type })
+}
+
+pub(crate) fn unpin_board_item_body(grid: &str, topic_id: &str, board_version: i64, imei: &str) -> Value {
+    json!({
+        "grid": grid,
+        "imei": imei,
+        "topic": topic_id,
+        "boardVersion": board_version,
+    })
+}
+
+pub(crate) fn multi_unpin_body(grid: &str, topic_ids: &[String], board_version: i64) -> Value {
+    json!({
+        "grid": grid,
+        "topics": topic_ids,
+        "boardVersion": board_version,
+    })
+}
+
+async fn board_pin_get(s: &Session, path: &str, body: &Value) -> Result<Value> {
+    let params = s.encoded_params(body)?;
+    let url = format!("{path}?{}&params={params}", s.common_params());
+    let resp = s.get(&url).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
+/// Pin an existing group board topic (`GET group_board /api/board/pinv2`, cmd `12004`).
+pub async fn pin_board_item(s: &Session, group_id: &str, topic_id: &str, topic_type: i32) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    if topic_id.trim().is_empty() {
+        anyhow::bail!("thiếu mã bảng tin (topic id)");
+    }
+    let grid = board_grid(group_id, true);
+    let body = pin_board_item_body(&grid, topic_id.trim(), topic_type);
+    let path = format!("{}/api/board/pinv2", crate::endpoints::GROUP_BOARD);
+    let dec = board_pin_get(s, &path, &body).await?;
+    board_trace("pinv2", &format!("code={}", board_error_code(&dec)));
+    board_reject_nonzero(dec)
+}
+
+/// Unpin one group board topic (`GET group_board /api/board/unpinv2`, cmd `12005`).
+/// Automatically retries once with the live board version on error `183`.
+pub async fn unpin_board_item(s: &Session, group_id: &str, topic_id: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    if topic_id.trim().is_empty() {
+        anyhow::bail!("thiếu mã bảng tin (topic id)");
+    }
+    let grid = board_grid(group_id, true);
+    let body = unpin_board_item_body(&grid, topic_id.trim(), 0, &s.imei);
+    let path = format!("{}/api/board/unpinv2", crate::endpoints::GROUP_BOARD);
+    let dec = board_pin_get(s, &path, &body).await?;
+    let code = board_error_code(&dec);
+    board_trace("unpinv2", &format!("code={code}"));
+    if code == 183 {
+        if let Ok((_, live_ver)) = list_board_topics_with_version(s, group_id, true).await {
+            let retry_body = unpin_board_item_body(&grid, topic_id.trim(), live_ver, &s.imei);
+            let retry = board_pin_get(s, &path, &retry_body)
+                .await
+                .map_err(|e| anyhow::anyhow!("unpinv2 retry: {e}"))?;
+            return board_reject_nonzero(retry);
+        }
+    }
+    board_reject_nonzero(dec)
+}
+
+/// Unpin several group board topics at once (`GET group_board /api/board/multi_unpin`, cmd `12010`).
+pub async fn multi_unpin_board_items(
+    s: &Session,
+    group_id: &str,
+    topic_ids: &[String],
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let topic_ids: Vec<String> = topic_ids
+        .iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if topic_ids.is_empty() {
+        anyhow::bail!("thiếu mã bảng tin (topic id)");
+    }
+    let grid = board_grid(group_id, true);
+    let body = multi_unpin_body(&grid, &topic_ids, 0);
+    let path = format!("{}/api/board/multi_unpin", crate::endpoints::GROUP_BOARD);
+    let dec = board_pin_get(s, &path, &body).await?;
+    let code = board_error_code(&dec);
+    board_trace("multi_unpin", &format!("code={code} topics={}", topic_ids.len()));
+    if code == 183 {
+        if let Ok((_, live_ver)) = list_board_topics_with_version(s, group_id, true).await {
+            let retry_body = multi_unpin_body(&grid, &topic_ids, live_ver);
+            let retry = board_pin_get(s, &path, &retry_body)
+                .await
+                .map_err(|e| anyhow::anyhow!("multi_unpin retry: {e}"))?;
+            return board_reject_nonzero(retry);
+        }
+    }
+    board_reject_nonzero(dec)
+}
+
 /// Unpin payload for `GET /api/board/multi_unpin` (group) or `GET /api/friendboard/multi_unpin` (1-1).
 pub(crate) fn unpin_topic_body(grid: &str, is_group: bool, topic_id: &str, version: i64) -> Value {
     let topic_entry = json!({ "topicId": topic_id, "topicType": MSG_TOPIC });
@@ -18783,6 +18889,25 @@ mod community_roster_tests {
 #[cfg(test)]
 mod board_pin_protocol_tests {
     use super::*;
+
+    #[test]
+    fn pinv2_unpinv2_multi_unpin_bodies_match_zalo_pc() {
+        let pin = pin_board_item_body("555000", "topic-1", MSG_TOPIC);
+        assert_eq!(pin["grid"], "555000");
+        assert_eq!(pin["topicId"], "topic-1");
+        assert_eq!(pin["type"], MSG_TOPIC);
+
+        let unpin = unpin_board_item_body("555000", "topic-1", 9, "imei-1");
+        assert_eq!(unpin["grid"], "555000");
+        assert_eq!(unpin["imei"], "imei-1");
+        assert_eq!(unpin["topic"], "topic-1");
+        assert_eq!(unpin["boardVersion"], 9);
+
+        let multi = multi_unpin_body("555000", &["t1".to_string(), "t2".to_string()], 3);
+        assert_eq!(multi["grid"], "555000");
+        assert_eq!(multi["topics"], json!(["t1", "t2"]));
+        assert_eq!(multi["boardVersion"], 3);
+    }
 
     #[test]
     fn group_reminder_list_body_matches_zalo_pc_object_data_shape() {

@@ -4746,7 +4746,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 if let Err(err) = flush_storage_writer(&persist_tx).await {
                                     crate::logger::log_error("storage::add_account_flush", err);
                                 }
-                                crate::account_manager::set_active_uin("");
+                                activate_account("");
                                 reset_archived_chat_version();
                                 {
                                     let mut s = session.lock().await;

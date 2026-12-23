@@ -308,6 +308,83 @@ pub async fn fetch_recommended_friends(s: &Session) -> Result<Value> {
     reject_nonzero(dec, "fetch_recommended_friends")
 }
 
+/// Remove a recommended friend v1 (`POST friend /api/friend/recommends/remove`, cmd `11432`):
+/// `{uid, src}`.
+pub async fn remove_recommended_friend(s: &Session, uid: &str, src: i64) -> Result<Value> {
+    require_login(s)?;
+    let body = json!({ "uid": uid.trim(), "src": src });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/friend/recommends/remove?{}", s.common_params());
+    let resp = s.post_endpoint_form("friend", &path, format!("params={enc}")).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    reject_nonzero(dec, "remove_recommended_friend")
+}
+
+/// Remove a recommended friend v2 (`POST friend /api/friend/recommendsv2/remove`, cmd `11438`):
+/// `{uid, src, type}`.
+pub async fn remove_recommended_friend_v2(s: &Session, uid: &str, src: i64, typ: i64) -> Result<Value> {
+    require_login(s)?;
+    let body = json!({ "uid": uid.trim(), "src": src, "type": typ });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/friend/recommendsv2/remove?{}", s.common_params());
+    let resp = s.post_endpoint_form("friend", &path, format!("params={enc}")).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    reject_nonzero(dec, "remove_recommended_friend_v2")
+}
+
+/// Fetch phonebook (`GET profile /api/social/friend/phonebook`, cmd `11862`):
+/// `lastTimeReq` query (+ optional `src`).
+pub async fn fetch_phonebook(s: &Session, last_time_req: i64, src: Option<i64>) -> Result<Value> {
+    require_login(s)?;
+    let mut path = format!(
+        "/api/social/friend/phonebook?{}&lastTimeReq={last_time_req}",
+        s.common_params()
+    );
+    if let Some(src_v) = src {
+        if src_v > 0 {
+            path.push_str(&format!("&src={src_v}"));
+        }
+    }
+    let resp = s.get_endpoint("profile", &path).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    reject_nonzero(dec, "fetch_phonebook")
+}
+
+/// Fetch phonebook v2 (`POST profile /api/social/friend/phonebook/v2`, cmd `12428`):
+/// `{phonebook_version}` (+ optional `src`).
+pub async fn fetch_phonebook_v2(s: &Session, phonebook_version: i64, src: Option<i64>) -> Result<Value> {
+    require_login(s)?;
+    let body = json!({ "phonebook_version": phonebook_version });
+    let enc = s.encoded_params(&body)?;
+    let mut path = format!("/api/social/friend/phonebook/v2?{}", s.common_params());
+    if let Some(src_v) = src {
+        if src_v > 0 {
+            path.push_str(&format!("&src={src_v}"));
+        }
+    }
+    let resp = s.post_endpoint_form("profile", &path, format!("params={enc}")).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    reject_nonzero(dec, "fetch_phonebook_v2")
+}
+
+/// Verify friend list versions (`POST profile /api/social/friend/verify`, cmd `11138`):
+/// `{phonebook_version, friend_pversion_map:[uid_ver], avatar_size, language, imei}`.
+pub async fn verify_friend_list(s: &Session, friend_pversion_map: &[String], phonebook_version: i64) -> Result<Value> {
+    require_login(s)?;
+    let body = json!({
+        "phonebook_version": phonebook_version,
+        "friend_pversion_map": friend_pversion_map,
+        "avatar_size": 160,
+        "language": "vi",
+        "imei": s.imei,
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/social/friend/verify?{}", s.common_params());
+    let resp = s.post_endpoint_form("profile", &path, format!("params={enc}")).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    reject_nonzero(dec, "verify_friend_list")
+}
+
 /// Fetch close friends list (`GET profile /api/social/friend/getclosedfriends`, cmd `11141`).
 pub async fn fetch_close_friends(s: &Session) -> Result<Value> {
     require_login(s)?;

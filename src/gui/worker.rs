@@ -1434,6 +1434,11 @@ pub enum WorkerCmd {
         uid: String,
         action: i32,
     },
+    RemoveRecommendedFriend {
+        uid: String,
+        src: i64,
+        typ: Option<i64>,
+    },
     FetchLanFriends,
     FetchCatalogs,
     FetchE2eeGroups,
@@ -11463,6 +11468,25 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .map_err(|e| e.to_string());
                                 let _ = gui_tx_clone.send(GuiEvent::P1DataLoaded {
                                     kind: "close_friends".to_string(),
+                                    result: res,
+                                });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::RemoveRecommendedFriend { uid, src, typ } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = match typ {
+                                    Some(t) => crate::p2_p3_features::remove_recommended_friend_v2(&s, &uid, src, t).await,
+                                    None => crate::p2_p3_features::remove_recommended_friend(&s, &uid, src).await,
+                                }
+                                .map(|_| "Đã xoá gợi ý kết bạn".to_string())
+                                .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::P0ActionFinished {
+                                    action: "Xoá gợi ý kết bạn".to_string(),
                                     result: res,
                                 });
                                 ctx_clone.request_repaint();

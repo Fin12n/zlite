@@ -3092,6 +3092,17 @@ impl ZaloGuiApp {
                                         format!("UID: {}", row.id)
                                     };
                                     hub_list_row(ui, pal, &row.title, &subtitle, |ui| {
+                                        if key == "recommended_friends" && !uid.is_empty() {
+                                            if btn_secondary(ui, "Xoá gợi ý", pal).clicked() {
+                                                if let Some(tx) = WORKER_TX.get() {
+                                                    let _ = tx.send(WorkerCmd::RemoveRecommendedFriend {
+                                                        uid: uid.clone(),
+                                                        src: 0,
+                                                        typ: None,
+                                                    });
+                                                }
+                                            }
+                                        }
                                         if key == "close_friends" && !uid.is_empty() {
                                             if btn_secondary(ui, "Gỡ bạn thân", pal).clicked() {
                                                 if let Some(tx) = WORKER_TX.get() {

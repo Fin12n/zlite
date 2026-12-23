@@ -1313,6 +1313,9 @@ pub enum WorkerCmd {
         group_id: String,
         topic_id: String,
     },
+    RemoveGroupTopic {
+        group_id: String,
+    },
     FetchBoardReminder {
         event_id: String,
     },
@@ -10718,6 +10721,23 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         send_err(&gui_tx_clone, &to_id, format!("Gửi GIF thất bại: {e}"));
                                     }
                                 }
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::RemoveGroupTopic { group_id } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::remove_group_topic(&s, &group_id)
+                                    .await
+                                    .map(|_| "Đã xóa topic nhóm".to_string())
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::P0ActionFinished {
+                                    action: "Xóa topic nhóm".to_string(),
+                                    result: res,
+                                });
                                 ctx_clone.request_repaint();
                             });
                         }

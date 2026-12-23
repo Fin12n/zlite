@@ -5643,6 +5643,9 @@ impl ZaloGuiApp {
                                                                     group_id: d_id.clone(),
                                                                     topic_id: ptopic.clone(),
                                                                 });
+                                                                let _ = tx.send(WorkerCmd::RemoveGroupTopic {
+                                                                    group_id: d_id.clone(),
+                                                                });
                                                             } else if let Some(msg) = self
                                                                 .threads
                                                                 .get(self.selected_thread_index)

@@ -16471,6 +16471,24 @@ pub async fn update_group_board_topic_v2(
     board_reject_nonzero(dec)
 }
 
+/// Remove a group topic (`POST {group}/api/group/topic/remove`, cmd `11829`):
+/// `{grid}` only (Zalo PC `removeGroupTopic`).
+pub async fn remove_group_topic(s: &Session, group_id: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let grid = canonical_group_id(group_id);
+    if grid.is_empty() {
+        anyhow::bail!("thiếu mã nhóm");
+    }
+    let body = obj(&[("grid", json!(grid))]);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/topic/remove?{}", s.common_params());
+    let resp = s.post_endpoint_form("group", &path, format!("params={enc}")).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(dec)
+}
+
 /// Fetch the pinned board items of a conversation, so pins made elsewhere show up here too.
 pub async fn list_board_topics(
     s: &Session,

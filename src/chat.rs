@@ -4787,6 +4787,73 @@ pub async fn send_attachment_in_layout(
         return Ok((send_resp, cm));
     }
 
+    if !is_image && !is_video && total_size <= 20 * 1024 * 1024 {
+        let mime = match ext.as_str() {
+            "mp3" => "audio/mpeg",
+            "wav" => "audio/wav",
+            "pdf" => "application/pdf",
+            "zip" => "application/zip",
+            "txt" | "md" | "log" => "text/plain",
+            _ => "application/octet-stream",
+        };
+        let (path, target) = if is_group {
+            ("/api/group/sharefile_full", clean_target)
+        } else {
+            ("/api/message/sharefile_full", clean_target)
+        };
+        let body = if is_group {
+            json!({ "grid": target, "clientId": client_id.to_string() })
+        } else {
+            json!({ "toid": target, "clientId": client_id.to_string() })
+        };
+        let params = s.encoded_params(&body)?;
+        let url = format!(
+            "{file_host}{path}?{}&params={params}&type={target_type}",
+            s.common_params()
+        );
+        let bytes_all = std::fs::read(file_path)?;
+        let raw = s
+            .post_multipart(&url, "fileContent", &file_name, mime, &bytes_all)
+            .await;
+        if let Ok(raw) = raw {
+            let dec = s.maybe_decrypt(raw, s.session_key_bytes()).await;
+            let code = dec.get("error_code").and_then(Value::as_i64).unwrap_or(-1);
+            if code == 0 {
+                let msg_id = dec
+                    .get("data")
+                    .and_then(|d| pick_str(d, &["msgId"]))
+                    .unwrap_or_else(|| format!("out_{client_id}"));
+                let file_url = dec
+                    .get("data")
+                    .and_then(|d| pick_str(d, &["fileUrl", "url", "normalUrl"]))
+                    .unwrap_or_default();
+                let cm = ChatMessage {
+                    id: msg_id,
+                    client_message_id: client_id.to_string(),
+                    sender: "Tôi".into(),
+                    text: if caption.trim().is_empty() {
+                        format!("[Tập tin] {file_name}")
+                    } else {
+                        caption.trim().to_string()
+                    },
+                    time: crate::ui::clock(),
+                    is_outgoing: true,
+                    ts: client_id as i64,
+                    delivery: crate::message_model::DeliveryState::ServerAccepted,
+                    link_url: Some(file_url),
+                    link_title: Some(file_name.clone()),
+                    link_src: Some(format_file_size(total_size)),
+                    ..Default::default()
+                };
+                return Ok((dec, cm));
+            }
+            crate::logger::log_error(
+                "chat::send_attachment",
+                &format!("sharefile_full failed code={code}, falling back to asyncfile"),
+            );
+        }
+    }
+
     // Video / Audio / Document / Archive upload (`asyncfile/upload` -> `asyncfile/msg`)
     // Zalo server processes the uploaded file asynchronously and emits a WebSocket notification
     // (`cmd = 601`, `subCmd = 0`, `act_type = "file_done"`) containing the CDN fileUrl.

@@ -4892,8 +4892,8 @@ impl ZaloGuiApp {
                                                 inner_w,
                                                 lang.pick("Chế độ hiển thị", "Display Theme"),
                                                 Some(lang.pick(
-                                                    "Chọn chủ đề Sáng, Tối hoặc tự động theo hệ điều hành",
-                                                    "Choose Light, Dark, or follow the system theme",
+                                                    "Chọn Sáng, Tối, Hệ thống hoặc Zalo Default (màu gốc Zalo PC)",
+                                                    "Choose Light, Dark, System, or Zalo Default (original Zalo PC colors)",
                                                 )),
                                                 None,
                                                 pal,
@@ -4902,14 +4902,14 @@ impl ZaloGuiApp {
                                                 ui.set_min_width(card_w);
                                                 ui.set_max_width(card_w);
                                                 ui.horizontal(|ui| {
-                                                    let col_w = ((card_w - 28.0) / 3.0)
-                                                        .clamp(84.0, 148.0);
+                                                    let col_w = ((card_w - 28.0) / 4.0)
+                                                        .clamp(72.0, 124.0);
                                                     let gap = if col_w < 112.0 {
                                                         8.0_f32
                                                     } else {
                                                         14.0_f32
                                                     };
-                                                    let total_w = col_w * 3.0 + gap * 2.0;
+                                                    let total_w = col_w * 4.0 + gap * 3.0;
                                                     let left_pad = ((card_w - total_w) * 0.5).max(0.0);
                                                     if left_pad > 0.0 {
                                                         ui.add_space(left_pad);
@@ -4919,6 +4919,7 @@ impl ZaloGuiApp {
                                                         ("light", lang.pick("Sáng", "Light"), false),
                                                         ("dark", lang.pick("Tối", "Dark"), true),
                                                         ("system", lang.pick("Hệ thống", "System"), true),
+                                                        ("zalo_default", "Zalo Default", true),
                                                     ] {
                                                         let selected = self.settings.theme_mode == mode_key;
                                                         ui.allocate_ui_with_layout(
@@ -4937,7 +4938,7 @@ impl ZaloGuiApp {
                                                                 } else {
                                                                     pal.border
                                                                 };
-                                                                if mode_key == "system" {
+                                                                if mode_key == "system" || mode_key == "zalo_default" {
                                                                     let left_half = Rect::from_min_max(
                                                                         card_r.min,
                                                                         Pos2::new(
@@ -5079,7 +5080,8 @@ impl ZaloGuiApp {
                                                                 {
                                                                     self.settings.theme_mode = mode_key.into();
                                                                     crate::os_theme::set_system_active(
-                                                                        self.settings.theme_mode == "system",
+                                                                        self.settings.theme_mode == "system"
+                                                                            || self.settings.theme_mode == "zalo_default",
                                                                     );
                                                                     self.dark_mode = super::resolve_dark_mode(
                                                                         &self.settings.theme_mode,

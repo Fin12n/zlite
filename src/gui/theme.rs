@@ -7,6 +7,7 @@ use super::*;
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ThemePalette {
     pub(super) is_dark: bool,
+    pub(super) zalo_style: bool,
     pub(super) bg_app: Color32,
     pub(super) bg_sidebar: Color32,
     pub(super) bg_chat_canvas: Color32,
@@ -77,6 +78,7 @@ impl ThemePalette {
         // Atom One Dark + WCAG 2.1 AA compliant contrast tokens (>= 4.5:1)
         Self {
             is_dark: true,
+            zalo_style: false,
             bg_app: Color32::from_rgb(34, 38, 43),          // #22262B
             bg_sidebar: Color32::from_rgb(34, 38, 43),      // #22262B
             bg_chat_canvas: Color32::from_rgb(29, 32, 37),  // #1D2025
@@ -113,6 +115,7 @@ impl ThemePalette {
         // Zalo PC Light + layered surface depth + WCAG 2.1 AA contrast (>= 4.5:1)
         Self {
             is_dark: false,
+            zalo_style: false,
             bg_app: Color32::from_rgb(248, 250, 252),         // #F8FAFC
             bg_sidebar: Color32::from_rgb(248, 250, 252),     // #F8FAFC
             bg_chat_canvas: Color32::from_rgb(235, 240, 247), // #EBF0F7
@@ -142,6 +145,78 @@ impl ThemePalette {
             bubble_in_border: Color32::from_rgb(216, 224, 236), // #D8E0EC
             bubble_in_text: Color32::from_rgb(29, 29, 29),    // #1D1D1D
             bubble_in_meta: Color32::from_rgb(96, 95, 95),    // #605F5F
+        }
+    }
+
+    pub(super) fn zalo_default(dark_mode: bool) -> Self {
+        if dark_mode {
+            Self {
+                is_dark: true,
+                zalo_style: true,
+                bg_app: Color32::from_rgb(18, 20, 22),
+                bg_sidebar: Color32::from_rgb(29, 32, 37),
+                bg_chat_canvas: Color32::from_rgb(22, 25, 29),
+                bg_elevated: Color32::from_rgb(34, 38, 43),
+                bg_hover: Color32::from_rgb(45, 49, 54),
+                bg_selected: Color32::from_rgb(31, 52, 77),
+                bg_input: Color32::from_rgb(22, 25, 29),
+                bg_input_track: Color32::from_rgb(18, 20, 22),
+                border: Color32::from_rgb(78, 81, 85),
+                text_primary: Color32::from_rgb(223, 226, 231),
+                text_secondary: Color32::from_rgb(159, 172, 188),
+                text_muted: Color32::from_rgb(115, 130, 150),
+                primary: Color32::from_rgb(0, 90, 224),
+                primary_hover: Color32::from_rgb(51, 132, 255),
+                accent_online: Color32::from_rgb(106, 205, 139),
+                danger: Color32::from_rgb(154, 19, 19),
+                danger_text: Color32::from_rgb(233, 73, 73),
+                warning: Color32::from_rgb(255, 205, 41),
+                reaction_star: Color32::from_rgb(255, 205, 41),
+                code_bg: Color32::from_rgb(22, 25, 29),
+                link_text: Color32::from_rgb(102, 166, 255),
+                primary_fg: Color32::from_rgb(223, 226, 231),
+                bubble_out_bg: Color32::from_rgb(31, 52, 77),
+                bubble_out_text: Color32::from_rgb(223, 226, 231),
+                bubble_out_meta: Color32::from_rgb(159, 172, 188),
+                bubble_in_bg: Color32::from_rgb(34, 38, 43),
+                bubble_in_border: Color32::from_rgb(67, 70, 75),
+                bubble_in_text: Color32::from_rgb(223, 226, 231),
+                bubble_in_meta: Color32::from_rgb(159, 172, 188),
+            }
+        } else {
+            Self {
+                is_dark: false,
+                zalo_style: true,
+                bg_app: Color32::from_rgb(229, 231, 235),
+                bg_sidebar: Color32::from_rgb(255, 255, 255),
+                bg_chat_canvas: Color32::from_rgb(235, 236, 240),
+                bg_elevated: Color32::from_rgb(255, 255, 255),
+                bg_hover: Color32::from_rgb(241, 242, 244),
+                bg_selected: Color32::from_rgb(229, 241, 255),
+                bg_input: Color32::from_rgb(241, 242, 244),
+                bg_input_track: Color32::from_rgb(229, 231, 235),
+                border: Color32::from_rgb(217, 217, 217),
+                text_primary: Color32::from_rgb(8, 27, 58),
+                text_secondary: Color32::from_rgb(90, 105, 129),
+                text_muted: Color32::from_rgb(119, 133, 156),
+                primary: Color32::from_rgb(0, 104, 255),
+                primary_hover: Color32::from_rgb(0, 69, 173),
+                accent_online: Color32::from_rgb(55, 179, 97),
+                danger: Color32::from_rgb(195, 24, 24),
+                danger_text: Color32::from_rgb(195, 24, 24),
+                warning: Color32::from_rgb(224, 172, 0),
+                reaction_star: Color32::from_rgb(224, 172, 0),
+                code_bg: Color32::from_rgb(241, 242, 244),
+                link_text: Color32::from_rgb(0, 104, 255),
+                primary_fg: Color32::WHITE,
+                bubble_out_bg: Color32::from_rgb(229, 241, 255),
+                bubble_out_text: Color32::from_rgb(8, 27, 58),
+                bubble_out_meta: Color32::from_rgb(90, 105, 129),
+                bubble_in_bg: Color32::from_rgb(255, 255, 255),
+                bubble_in_border: Color32::from_rgb(230, 230, 230),
+                bubble_in_text: Color32::from_rgb(8, 27, 58),
+                bubble_in_meta: Color32::from_rgb(90, 105, 129),
+            }
         }
     }
 
@@ -185,22 +260,35 @@ impl ThemePalette {
         visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, self.text_primary);
         visuals.widgets.inactive.corner_radius = r;
 
+        let state_bg_stroke = if self.zalo_style {
+            Stroke::new(1.0_f32, self.border)
+        } else {
+            Stroke::new(1.2_f32, self.primary)
+        };
+        let active_bg_stroke = if self.zalo_style {
+            Stroke::new(1.0_f32, self.border)
+        } else {
+            Stroke::new(1.5_f32, self.primary)
+        };
+        let state_fg_w = if self.zalo_style { 1.0_f32 } else { 1.2_f32 };
+        let active_fg_w = if self.zalo_style { 1.0_f32 } else { 1.5_f32 };
+
         visuals.widgets.hovered.bg_fill = self.bg_hover;
         visuals.widgets.hovered.weak_bg_fill = self.bg_hover;
-        visuals.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, self.primary);
-        visuals.widgets.hovered.fg_stroke = Stroke::new(1.2_f32, self.text_primary);
+        visuals.widgets.hovered.bg_stroke = state_bg_stroke;
+        visuals.widgets.hovered.fg_stroke = Stroke::new(state_fg_w, self.text_primary);
         visuals.widgets.hovered.corner_radius = r;
 
         visuals.widgets.active.bg_fill = self.bg_selected;
         visuals.widgets.active.weak_bg_fill = self.bg_selected;
-        visuals.widgets.active.bg_stroke = Stroke::new(1.5_f32, self.primary);
-        visuals.widgets.active.fg_stroke = Stroke::new(1.5_f32, self.text_primary);
+        visuals.widgets.active.bg_stroke = active_bg_stroke;
+        visuals.widgets.active.fg_stroke = Stroke::new(active_fg_w, self.text_primary);
         visuals.widgets.active.corner_radius = r;
 
         visuals.widgets.open.bg_fill = self.bg_hover;
         visuals.widgets.open.weak_bg_fill = self.bg_hover;
-        visuals.widgets.open.bg_stroke = Stroke::new(1.2_f32, self.primary);
-        visuals.widgets.open.fg_stroke = Stroke::new(1.2_f32, self.text_primary);
+        visuals.widgets.open.bg_stroke = state_bg_stroke;
+        visuals.widgets.open.fg_stroke = Stroke::new(state_fg_w, self.text_primary);
         visuals.widgets.open.corner_radius = r;
 
         visuals.menu_corner_radius = CornerRadius::same(10);
@@ -221,9 +309,20 @@ impl ThemePalette {
         } else {
             0.0
         };
-        style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(13.5));
-        style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
-        style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(11.5));
+        let (body_sz, button_sz, small_sz) = if self.zalo_style {
+            (14.0, 13.5, 12.0)
+        } else {
+            (13.5, 13.0, 11.5)
+        };
+        style
+            .text_styles
+            .insert(egui::TextStyle::Body, egui::FontId::proportional(body_sz));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Button, egui::FontId::proportional(button_sz));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Small, egui::FontId::proportional(small_sz));
         style.visuals = visuals;
 
         // Bind active egui::Theme, style slot, and current style so OS theme/persistence
@@ -234,8 +333,10 @@ impl ThemePalette {
     }
 
     /// Load either the built-in dark/light palette or apply custom overrides from `theme.json` (#7).
-    pub(super) fn load_with_custom_override(dark_mode: bool) -> Self {
-        let mut base = if dark_mode {
+    pub(super) fn load_with_custom_override(dark_mode: bool, theme_mode: &str) -> Self {
+        let mut base = if theme_mode == "zalo_default" {
+            Self::zalo_default(dark_mode)
+        } else if dark_mode {
             Self::dark()
         } else {
             Self::light()

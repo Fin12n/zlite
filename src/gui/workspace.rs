@@ -509,22 +509,46 @@ impl ZaloGuiApp {
             ctx.request_repaint();
         }
         let left_rail_w = if is_narrow_w { 52.0 } else { 64.0 };
-        let rail_bg = if pal.is_dark {
+        let rail_bg = if pal.zalo_style {
+            if pal.is_dark {
+                Color32::from_rgb(18, 20, 22)
+            } else {
+                Color32::from_rgb(0, 90, 224)
+            }
+        } else if pal.is_dark {
             pal.bg_app
         } else {
             Color32::from_rgb(0, 104, 255)
         };
-        let rail_border = if pal.is_dark {
+        let rail_border = if pal.zalo_style {
+            if pal.is_dark {
+                pal.border
+            } else {
+                Color32::from_rgb(0, 69, 173)
+            }
+        } else if pal.is_dark {
             pal.border
         } else {
             Color32::from_rgb(0, 92, 224)
         };
-        let rail_pill_bg = if pal.is_dark {
+        let rail_pill_bg = if pal.zalo_style {
+            if pal.is_dark {
+                Color32::from_rgb(30, 33, 36)
+            } else {
+                Color32::from_rgb(0, 68, 168)
+            }
+        } else if pal.is_dark {
             pal.primary.linear_multiply(0.18)
         } else {
             Color32::from_rgb(0, 85, 212)
         };
-        let rail_hover_bg = if pal.is_dark {
+        let rail_hover_bg = if pal.zalo_style {
+            if pal.is_dark {
+                Color32::from_rgb(42, 44, 45)
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 26)
+            }
+        } else if pal.is_dark {
             pal.bg_hover
         } else {
             Color32::from_rgba_unmultiplied(255, 255, 255, 36)

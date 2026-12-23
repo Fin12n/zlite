@@ -2617,7 +2617,7 @@ pub(crate) struct AppSettings {
     friend_src_qr: bool,
     friend_src_group: bool,
     friend_src_card: bool,
-    pub(crate) theme_mode: String, // "light" | "dark" | "system"
+    pub(crate) theme_mode: String, // "light" | "dark" | "system" | "zalo_default"
     pub(crate) use_avatar_as_wallpaper: bool,
     pub(crate) font_family: String,
     pub(crate) font_scale: f32,
@@ -3888,9 +3888,12 @@ impl ZaloGuiApp {
         );
         let repaint_ctx = cc.egui_ctx.clone();
         crate::os_theme::set_change_callback(Box::new(move || repaint_ctx.request_repaint()));
-        crate::os_theme::set_system_active(loaded_settings.theme_mode == "system");
+        crate::os_theme::set_system_active(
+            loaded_settings.theme_mode == "system" || loaded_settings.theme_mode == "zalo_default",
+        );
         let dark_mode = resolve_dark_mode(&loaded_settings.theme_mode, &cc.egui_ctx);
-        let mut initial_palette = ThemePalette::load_with_custom_override(dark_mode);
+        let mut initial_palette =
+            ThemePalette::load_with_custom_override(dark_mode, &loaded_settings.theme_mode);
         initial_palette.apply_custom_colors(
             loaded_settings.custom_primary_color.as_deref(),
             loaded_settings.custom_accent_color.as_deref(),
@@ -5342,7 +5345,8 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn refresh_cached_palette(&mut self) {
-        let mut pal = ThemePalette::load_with_custom_override(self.dark_mode);
+        let mut pal =
+            ThemePalette::load_with_custom_override(self.dark_mode, &self.settings.theme_mode);
         pal.apply_custom_colors(
             self.settings.custom_primary_color.as_deref(),
             self.settings.custom_accent_color.as_deref(),
@@ -11220,7 +11224,7 @@ impl ZaloGuiApp {
             self.settings_modal_open = true;
             self.settings_tab = SettingsTab::Privacy;
         }
-        if self.settings.theme_mode == "system" {
+        if self.settings.theme_mode == "system" || self.settings.theme_mode == "zalo_default" {
             let os_dark = resolve_dark_mode("system", ctx);
             if os_dark != self.dark_mode {
                 self.dark_mode = os_dark;
@@ -13820,7 +13824,7 @@ pub fn resolve_dark_mode_with_os(
 ) -> bool {
     match theme_mode {
         "light" => false,
-        "system" => match ctx.input(|i| i.raw.system_theme) {
+        "system" | "zalo_default" => match ctx.input(|i| i.raw.system_theme) {
             Some(sys) => sys == egui::Theme::Dark,
             None => os_dark_mode().unwrap_or(true),
         },

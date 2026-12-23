@@ -9362,6 +9362,84 @@ pub async fn fetch_group_profiles(
     Ok((info_map, removed))
 }
 
+/// Build `getgi/v2` params (cmd 11162, Zalo PC `getGroupInfoV2`):
+/// `{grid, avatar_size, member_avatar_size, mpage, mcount, imei}`.
+pub fn build_get_group_info_v2_body(grid: &str, mpage: u32, mcount: u32, imei: &str, avatar_size: u32) -> Value {
+    obj(&[
+        ("grid", json!(canonical_group_id(grid))),
+        ("avatar_size", json!(avatar_size)),
+        ("member_avatar_size", json!(avatar_size)),
+        ("mpage", json!(mpage.max(1))),
+        ("mcount", json!(if mcount == 0 { 100 } else { mcount })),
+        ("imei", json!(imei)),
+    ])
+}
+
+/// Fetch one page of group detail (`GET {group}/api/group/getgi/v2`, cmd 11162).
+/// Returns the raw decrypted payload (members in `currentMems`/`admins`,
+/// `hasMoreMember` drives paging like Zalo PC `_request`).
+pub async fn fetch_group_info_page(
+    s: &Session,
+    grid: &str,
+    mpage: u32,
+    mcount: u32,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let clean = canonical_group_id(grid);
+    if clean.is_empty() {
+        anyhow::bail!("thiếu mã nhóm");
+    }
+    let body = build_get_group_info_v2_body(&clean, mpage, mcount, &s.imei, 160);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/getgi/v2?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
+        if code != 0 {
+            anyhow::bail!(
+                "getgi/v2 error {code}: {}",
+                dec.get("error_message").and_then(Value::as_str).unwrap_or("")
+            );
+        }
+    }
+    Ok(dec)
+}
+
+/// Build `getlg/v3` params (cmd 11161, Zalo PC `getGroupListV3`):
+/// `{page, count, avatar_size, member_avatar_size, imei}`.
+pub fn build_get_group_list_v3_body(page: u32, count: u32, imei: &str, avatar_size: u32) -> Value {
+    obj(&[
+        ("page", json!(page.max(1))),
+        ("count", json!(if count == 0 { 100 } else { count })),
+        ("avatar_size", json!(avatar_size)),
+        ("member_avatar_size", json!(avatar_size)),
+        ("imei", json!(imei)),
+    ])
+}
+
+/// Fetch one page of the group list (`GET {group}/api/group/getlg/v3`, cmd 11161).
+pub async fn fetch_group_list_page(s: &Session, page: u32, count: u32) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = build_get_group_list_v3_body(page, count, &s.imei, 160);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/group/getlg/v3?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
+        if code != 0 {
+            anyhow::bail!(
+                "getlg/v3 error {code}: {}",
+                dec.get("error_message").and_then(Value::as_str).unwrap_or("")
+            );
+        }
+    }
+    Ok(dec)
+}
+
 /// Extract up to 4 sorted member UIDs (`creatorId` first, then `adminIds`, then `memVerList`)
 /// and total member count from a `getmg-v2` group info object.
 fn extract_group_member_ids(info: &Value) -> (Vec<String>, usize) {
@@ -20891,6 +20969,20 @@ mod conv_message_status_tests {
         let op: Value = serde_json::from_str(one["param"].as_str().expect("param")).expect("param json");
         assert_eq!(op["data"][0]["tId"], "456");
         assert!(op["data"][0].get("ids").is_none());
+    }
+
+    #[test]
+    fn builds_group_list_and_info_bodies() {
+        let list = build_get_group_list_v3_body(0, 0, "imei-x", 160);
+        assert_eq!(list["page"], 1);
+        assert_eq!(list["count"], 100);
+        assert_eq!(list["avatar_size"], 160);
+        assert_eq!(list["imei"], "imei-x");
+        let info = build_get_group_info_v2_body("g123", 2, 50, "imei-x", 160);
+        assert_eq!(info["grid"], "123");
+        assert_eq!(info["mpage"], 2);
+        assert_eq!(info["mcount"], 50);
+        assert_eq!(info["member_avatar_size"], 160);
     }
 
     #[test]

@@ -10912,6 +10912,8 @@ impl eframe::App for ZaloGuiApp {
         }
         #[cfg(target_os = "macos")]
         crate::os_notify::set_macos_dock_badge(0);
+        #[cfg(target_os = "windows")]
+        crate::os_notify::set_windows_taskbar_badge(self.win_hwnd, 0);
         #[cfg(windows)]
         drop(self.windows_tray.take());
         #[cfg(not(windows))]
@@ -10986,6 +10988,15 @@ impl ZaloGuiApp {
             self.unread_counts.values().sum::<usize>()
                 + self.background_unread.values().sum::<usize>(),
         );
+        #[cfg(target_os = "windows")]
+        if !self.is_parked_in_windows_tray() {
+            let hwnd = self.resolve_windows_hwnd();
+            if hwnd != 0 {
+                let total_unread = self.unread_counts.values().sum::<usize>()
+                    + self.background_unread.values().sum::<usize>();
+                crate::os_notify::set_windows_taskbar_badge(hwnd, total_unread);
+            }
+        }
         if !self.app_locked
             && self.app_lock_config.enabled
             && ctx.input(|i| {
@@ -13878,6 +13889,7 @@ impl ZaloGuiApp {
     fn restore_windows_tray(&mut self, ctx: &egui::Context) {
         if let Some(tray) = self.windows_tray.take() {
             tray.restore_window();
+            crate::os_notify::reset_windows_taskbar_badge_cache();
             if self.app_locked {
                 self.app_lock_ui.focus_requested = true;
             }

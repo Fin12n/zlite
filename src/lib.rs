@@ -90,6 +90,8 @@ pub mod llm;
 /// Shared backend for chat/message/reaction banners
 /// (DailyNotifier is intentionally NOT used: its payload is hardcoded generic).
 pub mod os_notify;
+/// Native Windows 11 WinRT Toast Notifications with rounded avatar and inline Quick Reply (#288).
+pub mod windows_toast;
 /// OS light/dark preference for the GUI "system" theme mode (Linux via gsettings).
 pub mod os_theme;
 pub mod thread_script;

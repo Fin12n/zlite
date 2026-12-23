@@ -2585,6 +2585,8 @@ pub(crate) struct AppSettings {
     pub(crate) custom_bubble_in_bg: Option<String>,
     enable_notifications: bool,
     play_notification_sound: bool,
+    #[serde(default = "settings_default_true")]
+    pub(crate) use_windows_native_toast: bool,
     #[serde(default)]
     pub(crate) tray_bubble_mode: TrayBubbleMode,
     quick_messages_enabled: bool,
@@ -2706,6 +2708,7 @@ impl Default for AppSettings {
             custom_bubble_in_bg: None,
             enable_notifications: true,
             play_notification_sound: true,
+            use_windows_native_toast: true,
             tray_bubble_mode: TrayBubbleMode::Full,
             quick_messages_enabled: true,
             quick_reply_enabled: true,
@@ -6696,6 +6699,67 @@ impl ZaloGuiApp {
         self.dispatch_seen_receipt_target(target);
     }
 
+    /// Drain pending Windows 11 Native Toast click / Quick Reply actions into the GUI.
+    #[cfg(target_os = "windows")]
+    fn drain_windows_toast_actions(&mut self, ctx: &egui::Context) {
+        let actions = crate::windows_toast::take_pending_actions();
+        if actions.is_empty() {
+            return;
+        }
+        for action in actions {
+            match action {
+                crate::windows_toast::ToastAction::OpenThread { thread_id } => {
+                    if self.is_parked_in_windows_tray() {
+                        self.restore_windows_tray(ctx);
+                    } else {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    }
+                    if let Some(idx) = self.threads.iter().position(|t| t.id == thread_id) {
+                        self.switch_thread_with_draft(idx);
+                        self.user_engaged_active_thread = true;
+                        self.unread_counts.remove(&thread_id);
+                        self.reaction_unread_counts.remove(&thread_id);
+                    }
+                    ctx.request_repaint();
+                }
+                crate::windows_toast::ToastAction::QuickReply { thread_id, text } => {
+                    if self.app_locked || text.trim().is_empty() {
+                        continue;
+                    }
+                    let is_group = self
+                        .threads
+                        .iter()
+                        .find(|t| t.id == thread_id)
+                        .map(|t| t.is_group)
+                        .unwrap_or(false);
+                    if let Some(tx) = WORKER_TX.get() {
+                        let _ = tx.send(WorkerCmd::SendMessage {
+                            to_id: thread_id.clone(),
+                            text,
+                            is_group,
+                        });
+                    }
+                    if let Some(idx) = self.threads.iter().position(|t| t.id == thread_id) {
+                        self.unread_counts.remove(&thread_id);
+                        self.reaction_unread_counts.remove(&thread_id);
+                        if let Some(t) = self.threads.get_mut(idx) {
+                            if let Some(mid) = advance_thread_read_point(t) {
+                                self.persist_gui_db_write_async(worker::GuiDbWrite::SetThreadRead {
+                                    thread_id: thread_id.clone(),
+                                    last_msg_id: mid,
+                                });
+                            }
+                        }
+                        self.maybe_send_seen_receipt(idx);
+                    }
+                    ctx.request_repaint();
+                }
+            }
+        }
+    }
+
     /// Report foreground/background active presence to Zalo via `CMD_PING` / `SUB_KEEP_ACTIVE`
     /// matching Zalo PC's `pingActiveViaKeepAlive` when `show_online_status` is enabled.
     fn sync_active_presence_ping(&mut self, ctx: &egui::Context) {
@@ -7860,15 +7924,44 @@ impl ZaloGuiApp {
                             #[cfg(not(target_os = "windows"))]
                             crate::os_notify::notify_chat_batch(&chat_banners);
                             #[cfg(target_os = "windows")]
-                            if let Some((title, body, _)) = chat_banners.last() {
-                                let total_unread: usize = self.unread_counts.values().sum();
-                                self.notify_windows_tray_with_banner(
-                                    Some(title),
-                                    body,
-                                    total_unread,
-                                );
-                            } else {
-                                self.notify_windows_tray();
+                            {
+                                let mut native_sent = false;
+                                if self.settings.use_windows_native_toast
+                                    && (!is_focused || parked)
+                                    && self.settings.tray_bubble_mode != TrayBubbleMode::Off
+                                {
+                                    if let Some((title, body, icon)) = chat_banners.last() {
+                                        let tid = self
+                                            .incoming_popup
+                                            .as_ref()
+                                            .map(|p| p.thread_id.clone())
+                                            .unwrap_or_default();
+                                        let req = crate::windows_toast::ToastRequest {
+                                            thread_id: tid,
+                                            title: title.clone(),
+                                            body: body.clone(),
+                                            avatar_path: icon.clone(),
+                                            masked: mask_notifications,
+                                            allow_quick_reply: !mask_notifications
+                                                && self.settings.tray_bubble_mode
+                                                    == TrayBubbleMode::Full,
+                                        };
+                                        native_sent =
+                                            crate::windows_toast::show_chat_toast(&req).is_ok();
+                                    }
+                                }
+                                if !native_sent {
+                                    if let Some((title, body, _)) = chat_banners.last() {
+                                        let total_unread: usize = self.unread_counts.values().sum();
+                                        self.notify_windows_tray_with_banner(
+                                            Some(title),
+                                            body,
+                                            total_unread,
+                                        );
+                                    } else {
+                                        self.notify_windows_tray();
+                                    }
+                                }
                             }
                             ctx.request_repaint();
                             if !is_focused && !parked {
@@ -11092,6 +11185,11 @@ impl ZaloGuiApp {
             self.unread_counts.values().sum::<usize>()
                 + self.background_unread.values().sum::<usize>(),
         );
+        #[cfg(target_os = "windows")]
+        {
+            crate::windows_toast::init_aumid();
+            self.drain_windows_toast_actions(ctx);
+        }
         #[cfg(target_os = "windows")]
         if !self.is_parked_in_windows_tray() {
             let hwnd = self.resolve_windows_hwnd();

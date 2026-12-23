@@ -6229,6 +6229,25 @@ impl ZaloGuiApp {
                                                     &mut self.settings.play_notification_sound,
                                                     pal,
                                                 );
+                                                #[cfg(target_os = "windows")]
+                                                {
+                                                    settings_row_divider(ui, card_w, pal);
+                                                    let prev_native =
+                                                        self.settings.use_windows_native_toast;
+                                                    settings_toggle_row(
+                                                        ui,
+                                                        card_w,
+                                                        "Thông báo Windows 11 gốc (Native Toast + Quick Reply)",
+                                                        Some("Hiển thị trong Notification Center, tôn trọng Do Not Disturb và trả lời nhanh ngay trên thông báo"),
+                                                        &mut self.settings.use_windows_native_toast,
+                                                        pal,
+                                                    );
+                                                    if self.settings.use_windows_native_toast
+                                                        != prev_native
+                                                    {
+                                                        self.settings.save();
+                                                    }
+                                                }
                                             });
                                             ui.add_space(16.0);
 

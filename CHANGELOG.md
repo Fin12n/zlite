@@ -3,6 +3,28 @@
 Mọi thay đổi đáng chú ý của `ctdozlite` được ghi nhận tại tệp này theo chuẩn [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/) và [Semantic Versioning](https://semver.org/).
 Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes](docs/adr/0003-changelog-policy.md).
 
+## [0.2.0] - 2026-12-23
+
+> **Phát hành chính thức `v0.2.0`:** Nâng cấp toàn diện lên `eframe`/`egui 0.38.1`, ra mắt hệ thống **Chủ đề (Theme Engine) & Nền tảng Plugin/Extension thuần Rust** (`plugin/theme` + `plugin/extension`), thanh định dạng văn bản RTF (`Ctrl+Shift+X`), thông báo gốc **Windows 11 WinRT Toast** + **huy hiệu Taskbar**, popup **Thông tin tài khoản**, thanh **Khôi phục (5s)** khi xóa/thu hồi tin nhắn, tìm kiếm không dấu **FTS5**, webcam native và hàng loạt bản vá ổn định & bảo mật.
+
+### Điểm nổi bật & Tính năng mới
+
+- **Hệ thống Chủ đề (Theme Plugin Engine) & Hiệu ứng theo mùa (`#327`, `3fa12f9`, `df1a8e1`):** Hỗ trợ chủ đề Giáng sinh, Tết, Trung thu kèm trang trí nền sinh động (ông già Noel, người tuyết, cây thông, hoa mai/đào, tuyết rơi — tự dừng 0% CPU khi cửa sổ ẩn hoặc tắt chuyển động), xuất plugin mẫu 1 bấm và tải chủ đề cộng đồng trực tiếp.
+- **Nền tảng Tiện ích mở rộng & Plugin thuần Rust (`1713e2a`, `5837737`, `8f35e13`):** Kiến trúc Hybrid Extension kiểu Chrome/Obsidian (Manifest v1, Kho cộng đồng cookieless, JSON-RPC sidecar host, native `egui` UI Kit, kèm 3 gói cộng đồng khởi đầu `quick-replies-vi`, `cyberpunk-neon`, `halloween-night`). Thống nhất gọn trong thư mục `plugin/` (`plugin/extension/` và `plugin/theme/`, tự động di chuyển dữ liệu cũ).
+- **Định dạng văn bản RTF (`Ctrl+Shift+X`) & ~85 mã cảm xúc Zalo cổ điển (`8760d12`, `e67d060`, `fa80687`):** Thanh công cụ 1 hàng chuẩn Zalo PC (In đậm, Nghiêng, Gạch chân, Gạch ngang, Cỡ chữ, Màu chữ, Danh sách, Thụt lề) áp dụng theo vùng bôi đen trực tiếp trong ô nhập; hỗ trợ đầy đủ bảng mã cảm xúc Zalo cổ điển (`:B`, `:D`, `:)`, `/-beer`, `/-cake`…).
+- **Thông báo gốc Windows 11 WinRT Toast (`#288`) & Huy hiệu chưa đọc trên Taskbar/Dock (`#354`):** Thông báo Windows 11 hiển thị logo `ctdozlite`, avatar tròn (kèm avatar chữ cái dự phòng), hỗ trợ **Trả lời nhanh** trực tiếp từ thông báo, khử trùng thông báo kép, nhận tin tức thì khi thu nhỏ; hiển thị số tin chưa đọc trên icon Taskbar Windows và Dock macOS.
+- **Popup Thông tin tài khoản (`#315`), Popover gọn & Thanh Khôi phục 5s (`857a93e`, `33685e2`, `57c9f96`):** Xem hồ sơ tài khoản (ảnh bìa, avatar, giới tính, ngày sinh, giới thiệu) trực tiếp từ avatar sidebar, popover tài khoản phẳng tối giản, và thanh nổi **`Khôi phục (5s)`** khi bấm *Xóa chỉ ở phía tôi* hoặc *Thu hồi tin nhắn*.
+- **Trải nghiệm tập tin & Xem trước nâng cấp (`0da5d8e`, `5ed7a0d`, `75eae4f`):** Thiết kế lại thẻ file theo Zalo Web, bấm mở ngay trong trình xem tài liệu nội bộ (nâng giới hạn lên `64 MB`), bổ sung hộp thoại *Lưu thành (Save As)* chuẩn hệ thống và tiếp tục tải file bị đứt ([PR #345](https://github.com/ctdoteam1110/ctdozlite/pull/345)).
+- **Nâng cấp `egui 0.38.1`, Tìm kiếm FTS5, Webcam Native & Độ tin cậy mạng:** Nâng cấp toàn bộ giao diện lên `eframe`/`egui 0.38.1` ([PR #340](https://github.com/ctdoteam1110/ctdozlite/pull/340), RAM khi chờ ~10,6–12,9 MB), tìm kiếm không dấu SQLite FTS5 ([PR #346](https://github.com/ctdoteam1110/ctdozlite/pull/346)), ghi delta FIFO tuần tự + delete tombstones (`20101c3`), webcam native ([PR #325](https://github.com/ctdoteam1110/ctdozlite/pull/325)), tối ưu tìm kiếm sidebar/LRU/ThinLTO ([PR #319](https://github.com/ctdoteam1110/ctdozlite/pull/319)), định tuyến proxy WebSocket ([PR #344](https://github.com/ctdoteam1110/ctdozlite/pull/344)) và phát hiện đứt kết nối WS ([PR #343](https://github.com/ctdoteam1110/ctdozlite/pull/343)).
+
+### Sửa lỗi & Bảo mật
+
+- **Sửa mất hiển thị IME Tiếng Việt trong khung soạn thảo (`#350`, `dc171fa`)** và sửa chọn/sao chép văn bản trong khung chat ([PR #319](https://github.com/ctdoteam1110/ctdozlite/pull/319)).
+- **Sửa lỗi xuất hiện ô trống sau khi bấm *"Xóa chỉ ở phía tôi"* (`#353`, `60b7cd4`)** bằng lọc `MessageKind::Delete`/bản ghi rỗng và delete tombstones SQLite.
+- **Sửa lỗi cuộc gọi đã nghe trên điện thoại bị hiện 2 thẻ *"Cuộc gọi nhỡ"* (`#355`, `60b7cd4`)** và tự thay thế thẻ cục bộ bằng thẻ chính thức từ máy chủ.
+- **Trạng thái trực tuyến & chống tự động đánh dấu đã xem (`0f9681e`, `8d6feaf`, `8481583`):** Gửi gói `KEEP_ACTIVE` (`cmd=2, subCmd=2`) + `/api/social/profile/ping` để hiển thị đúng trạng thái online trên máy đối phương; chặn tự gửi `seen` khi cửa sổ không focus hoặc chưa tương tác.
+- **Bảo mật (CodeQL & Hardening — `97984a4`, Code Scanning `#39`):** Cô lập thread MCP, kiểm soát allowlist URL tải/xem trước, giới hạn `doc_preview`, làm sạch tên file `Save As` và loại bỏ việc ghi URL/token vào thông báo lỗi khi tải xem trước (khắc phục cảnh báo `rust/cleartext-logging` `#39`).
+
 ## [0.2.0-beta] - 2026-12-21
 
 > **Bản thử nghiệm (Pre-release / Beta):** Nâng cấp toàn bộ tầng giao diện từ `eframe`/`egui 0.29.1` lên **`0.38.1`** ([PR #340](https://github.com/ctdoteam1110/ctdozlite/pull/340)), bổ sung **macOS Dock unread badge** (`f7f1fe1`), nâng cấp các thư viện bảo mật (`rsa 0.10`, `rusqlite 0.44`, `windows-sys 0.101`, `ratatui 0.30` / `lru 0.18.5`) và bảo tồn nhánh `legacy/egui-0.29` cho bản `0.29`. Bản này **không tự động nhắc cập nhật** cho người dùng kênh ổn định (`0.1.9`).

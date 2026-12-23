@@ -29,21 +29,21 @@ Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối 
 
 ---
 
-## Có gì mới trong v0.2.0-beta & v0.1.9
+## Có gì mới trong v0.2.0
 
-- **Thử nghiệm ([`v0.2.0-beta`](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.2.0-beta) — `eframe`/`egui 0.38.1`):** Nâng cấp toàn bộ tầng GUI lên `egui 0.38.1` ([PR #340](https://github.com/ctdoteam1110/ctdozlite/pull/340), dựng chữ `harfrust`/`skrifa`, sửa IME Telex Linux upstream), thêm **macOS Dock unread badge** (`1..99`, `99+`) và nén RAM mạnh hơn (**~10,6 – 12,9 MB** Private WS khi chờ, tự trim về **~31 MB** sau thao tác). Nhánh cũ `egui 0.29` được bảo tồn tại [`legacy/egui-0.29`](https://github.com/ctdoteam1110/ctdozlite/tree/legacy/egui-0.29).
-- **Ổn định ([`v0.1.9`](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.9) — mới nhất cho mọi người dùng):**
-  - **Tin nhắn thoại (Voice) native, Cài đặt mới, Nhãn dán/Emoji nổi & gợi ý `:emoji` shortcode (`#285`, [#318](https://github.com/ctdoteam1110/ctdozlite/pull/318)):** Ghi âm/gửi/phát tin thoại tốc độ `1x`–`2x`, giao diện Cài đặt theo nhóm thẻ, popover Nhãn dán & Emoji nổi và gợi ý `:emoji` kèm đồng bộ vòng đời bản nháp/trả lời.
-  - **Sao chép ảnh clipboard (`#306`), lưới album mosaic (`#280`), zoom `±25%` ([#282](https://github.com/ctdoteam1110/ctdozlite/pull/282)) & Tiếng Việt / English (`#261`):** Copy ảnh bitmap/PNG bằng `Ctrl+C`, lưu toàn bộ album và chuyển ngôn ngữ bền vững qua restart.
-  - **Cửa sổ không viền Win32 DWM Windows 11 ([#293](https://github.com/ctdoteam1110/ctdozlite/pull/293)) & loạt bản vá Windows (`#301`–`#304`, `#309`, `#314`):** Bo góc hệ thống, Snap Layouts, hit-test mượt, thông báo tray giữ đủ nội dung/avatar, đồng bộ trạng thái đã đọc `seenv2` thời gian thực và chẩn đoán OpenGL/Win32 SEH.
-  - **Hoàn thiện desktop Linux Wayland/X11/GNOME ([#311](https://github.com/ctdoteam1110/ctdozlite/pull/311), [#312](https://github.com/ctdoteam1110/ctdozlite/pull/312), [#313](https://github.com/ctdoteam1110/ctdozlite/pull/313), [#316](https://github.com/ctdoteam1110/ctdozlite/pull/316), [#317](https://github.com/ctdoteam1110/ctdozlite/pull/317), [#323](https://github.com/ctdoteam1110/ctdozlite/pull/323), [#324](https://github.com/ctdoteam1110/ctdozlite/pull/324)) & nền tảng video native ([#320](https://github.com/ctdoteam1110/ctdozlite/pull/320)–[#322](https://github.com/ctdoteam1110/ctdozlite/pull/322)):** Theme "Hệ thống" theo OS, gom nhóm thông báo D-Bus + avatar, mở cửa sổ từ tray, Wayland `app_id`, chống treo khi thoát Wayland/mất X11 và tách crate thu/giải mã video native. Xem chi tiết tại [Changelog v0.1.9](CHANGELOG.md#019---2026-12-21).
-- *Các bản phát hành trước ([`v0.1.8`](CHANGELOG.md#018---2026-12-15) · [`v0.1.7`](CHANGELOG.md#017---2026-12-12) · [`v0.1.6`](CHANGELOG.md#016---2026-12-08)):* Nâng cấp gọi thoại/video OpenH264 native & in ảnh trực tiếp (`#277`), Pure-Rust Phone Sync V2 ([#274](https://github.com/ctdoteam1110/ctdozlite/pull/274)), mã hóa `session_vault`, SQLite v8 đa tài khoản và trình xem trước 40+ định dạng.
+- **Chính thức ([`v0.2.0`](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.2.0) — `eframe`/`egui 0.38.1`):**
+  - **Chủ đề (Theme Engine) & Nền tảng Plugin/Extension thuần Rust (`plugin/theme` + `plugin/extension`):** Hỗ trợ chủ đề Giáng sinh, Tết, Trung thu kèm hiệu ứng nền 0% CPU khi ẩn; kiến trúc Extension kiểu Chrome/Obsidian (Kho cộng đồng cookieless, JSON-RPC sidecar host, native `egui` UI Kit, 3 gói khởi đầu `quick-replies-vi`, `cyberpunk-neon`, `halloween-night`).
+  - **Định dạng văn bản RTF (`Ctrl+Shift+X`) & ~85 mã cảm xúc Zalo cổ điển:** In đậm/nghiêng/gạch chân/màu chữ theo vùng chọn ngay trong khung nhập + đầy đủ `:B`, `:D`, `:)`, `/-beer`…
+  - **Windows 11 WinRT Toast (`#288`) & Huy hiệu chưa đọc trên Taskbar/Dock (`#354`):** Thông báo góc gốc Windows 11 kèm logo app, avatar tròn, trả lời nhanh và badge số tin chưa đọc trên Taskbar Windows / Dock macOS.
+  - **Popup Thông tin tài khoản (`#315`), Thanh Khôi phục 5s & Trải nghiệm File:** Xem hồ sơ từ avatar sidebar, khôi phục tin nhắn trong 5 giây khi xóa/thu hồi, xem file nội bộ tới 64 MB kèm *Save As* native.
+  - **Tìm kiếm FTS5 không dấu, Webcam Native, `egui 0.38.1` & Vá lỗi (`#350`, `#353`, `#355`):** RAM khi chờ chỉ **~10,6 – 12,9 MB**, giữ IME Tiếng Việt ổn định, hết ô trống sau khi xóa, hết lặp thẻ cuộc gọi nhỡ, chống auto-seen khi ẩn cửa sổ và đạt 0 cảnh báo bảo mật CodeQL. Nhánh cũ `egui 0.29` được bảo tồn tại [`legacy/egui-0.29`](https://github.com/ctdoteam1110/ctdozlite/tree/legacy/egui-0.29). Xem đầy đủ tại [Changelog v0.2.0](CHANGELOG.md#020---2026-12-23).
+- *Các bản phát hành trước ([`v0.1.9`](CHANGELOG.md#019---2026-12-21) · [`v0.1.8`](CHANGELOG.md#018---2026-12-15) · [`v0.1.7`](CHANGELOG.md#017---2026-12-12) · [`v0.1.6`](CHANGELOG.md#016---2026-12-08)):* Tin nhắn thoại native (`#285`), copy ảnh clipboard (`#306`), lưới album mosaic (`#280`), Win32 DWM Windows 11, Linux Wayland/D-Bus, Pure-Rust Phone Sync V2 (`#274`), mã hóa `session_vault` và SQLite WAL đa tài khoản.
 
-## ⚡ Hiệu năng thực tế (`v0.1.4` → `v0.2.0-beta`)
+## ⚡ Hiệu năng thực tế (`v0.1.4` → `v0.2.0`)
 
 | Chỉ số (Windows 11) | Zalo PC (Electron) | `ctdozlite` (Rust Native) |
 | :--- | :--- | :--- |
-| **RAM khi chờ (Private WS / Task Manager)** | 1.800 – 1.975 MB | **~10,6 – 12,9 MB** *(v0.2.0-beta `egui 0.38.1`; tự trim về ~31 MB sau thao tác, đỉnh ~96,7 MB khi lướt ảnh/chat — tiết kiệm >95%)* |
+| **RAM khi chờ (Private WS / Task Manager)** | 1.800 – 1.975 MB | **~10,6 – 12,9 MB** *(v0.2.0 `egui 0.38.1`; tự trim về ~31 MB sau thao tác, đỉnh ~96,7 MB khi lướt ảnh/chat — tiết kiệm >95%)* |
 | **RAM Total Working Set** | 1.800 – 1.975 MB | **~25,7 – 30 MB** khi chờ · **~70,7 MB** trung bình 30s *(v0.1.8: ~97 MB)* |
 | **Số tiến trình nền** | 7 tiến trình | **1 tiến trình duy nhất** |
 | **Kích thước binary** | ~136 MB | **~47,6 MB** *(~17,2 MB khi strip symbols)* |

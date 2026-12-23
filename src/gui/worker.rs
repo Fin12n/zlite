@@ -10364,16 +10364,25 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
-                                let res = crate::chat::report_abuse(
-                                    &s, &uid_to, is_group, reason, &content,
+                                let v2 = crate::chat::report_abuse_v2(
+                                    &s, &uid_to, is_group, reason, &content, &[], &[],
                                 )
-                                .await
-                                .map(|_| {
-                                    format!(
+                                .await;
+                                let res = match v2 {
+                                    Ok(_) => Ok(format!(
                                         "Đã gửi báo xấu \"{display_name}\" tới hệ thống Zalo"
+                                    )),
+                                    Err(_) => crate::chat::report_abuse(
+                                        &s, &uid_to, is_group, reason, &content,
                                     )
-                                })
-                                .map_err(|e| e.to_string());
+                                    .await
+                                    .map(|_| {
+                                        format!(
+                                            "Đã gửi báo xấu \"{display_name}\" tới hệ thống Zalo"
+                                        )
+                                    })
+                                    .map_err(|e| e.to_string()),
+                                };
                                 let _ = gui_tx_clone.send(GuiEvent::P0ActionFinished {
                                     action: "Báo xấu".to_string(),
                                     result: res,

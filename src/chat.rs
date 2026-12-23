@@ -15743,6 +15743,187 @@ pub async fn report_abuse(
     board_reject_nonzero(resp)
 }
 
+/// Build an `abuse-v2` report payload (cmd 15295, Zalo PC `submitReport`):
+/// `{idTo, objId:"person.profile", reason, content[, imgList, msgList]}`.
+pub fn build_report_abuse_v2_params(
+    uid_to: &str,
+    is_group: bool,
+    reason: i32,
+    content: &str,
+    selected_photos: &[Value],
+    selected_messages: &[Value],
+) -> Value {
+    let target = if is_group {
+        board_grid(uid_to, true)
+    } else {
+        clean_seen_uid_for_status(uid_to)
+    };
+    let mut body = json!({
+        "idTo": target,
+        "objId": "person.profile",
+        "reason": reason.to_string(),
+        "content": content.trim(),
+    });
+    if let Some(map) = body.as_object_mut() {
+        if !selected_photos.is_empty() {
+            map.insert("imgList".into(), json!(selected_photos));
+        }
+        if !selected_messages.is_empty() {
+            map.insert("msgList".into(), json!(selected_messages));
+        }
+    }
+    body
+}
+
+/// Submit an abuse-v2 report (`POST profile /api/report/abuse-v2`, cmd `15295`).
+/// Sends the AES `params` form field like Zalo PC `reportUserV2(t)` on FormData;
+/// attachment files are not uploaded by this client.
+pub async fn report_abuse_v2(
+    s: &Session,
+    uid_to: &str,
+    is_group: bool,
+    reason: i32,
+    content: &str,
+    selected_photos: &[Value],
+    selected_messages: &[Value],
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = build_report_abuse_v2_params(uid_to, is_group, reason, content, selected_photos, selected_messages);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/report/abuse-v2?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("profile", &path, format!("params={enc}"))
+        .await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+/// Build a `grOfl` offline-query body (cmd 12300, Zalo PC `getConvHasMessageOffline`):
+/// `{queueInfo, lastActId, lastMsgId}`.
+pub fn build_gr_ofl_body(queue_info: &Value, last_msg_id: &str, last_act_id: &str) -> Value {
+    json!({
+        "queueInfo": queue_info,
+        "lastActId": last_act_id,
+        "lastMsgId": last_msg_id,
+    })
+}
+
+/// Parse a `grOfl` response into `(group_ids, evict)` (`data.grids`, `data.evict`).
+pub fn parse_gr_ofl(resp: &Value) -> (Vec<String>, bool) {
+    let data = resp.get("data").unwrap_or(resp);
+    let grids = data
+        .get("grids")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| match v {
+                    Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+                    Value::Number(n) => Some(n.to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let evict = data
+        .get("evict")
+        .and_then(|v| v.as_bool().or_else(|| v.as_i64().map(|n| n != 0)))
+        .unwrap_or(false);
+    (grids, evict)
+}
+
+/// Query groups with offline messages (`GET {conversation}/api/conv/cm/grOfl`, cmd 12300).
+pub async fn fetch_conv_has_message_offline(
+    s: &Session,
+    queue_info: &Value,
+    last_msg_id: &str,
+    last_act_id: &str,
+) -> Result<(Vec<String>, bool)> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = build_gr_ofl_body(queue_info, last_msg_id, last_act_id);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/conv/cm/grOfl?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("conversation", &path).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    Ok(parse_gr_ofl(&dec))
+}
+
+/// Build a `get_crossdb` body (cmd 12412, Zalo PC `getCrossDB`):
+/// `{pc_name, sync_session}`.
+pub fn build_get_crossdb_body(pc_name: &str, sync_session: &str) -> Value {
+    json!({ "pc_name": pc_name, "sync_session": sync_session })
+}
+
+/// Cross-device DB info (`GET {file}/api/message/get_crossdb`, cmd 12412) for a sync session.
+pub async fn fetch_crossdb_info(s: &Session, sync_session: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    if sync_session.trim().is_empty() {
+        anyhow::bail!("thiếu sync session");
+    }
+    let body = build_get_crossdb_body(&s.computer_name, sync_session.trim());
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/message/get_crossdb?{}&params={enc}", s.common_params());
+    let resp = s.get_endpoint("file", &path).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(dec)
+}
+
+/// Build a product-photo upload endpoint (cmd 12036, Zalo PC `UploadPersist`):
+/// `{file}/api/product/upload/photo?{common}` (chunked `chunkContent` like photo upload).
+pub fn product_photo_upload_url(file_host: &str, common_params: &str) -> String {
+    format!(
+        "{}/api/product/upload/photo?{}",
+        file_host.trim_end_matches('/'),
+        common_params
+    )
+}
+
+/// Upload a product photo (`POST {file}/api/product/upload/photo`, cmd 12036)
+/// as a single chunk; returns the decrypted payload (url fields if present).
+pub async fn upload_product_photo(
+    s: &Session,
+    file_name: &str,
+    mime_type: &str,
+    bytes: &[u8],
+    client_id: u64,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    if bytes.is_empty() {
+        anyhow::bail!("ảnh rỗng");
+    }
+    let body = json!({
+        "totalChunk": 1,
+        "fileName": file_name,
+        "clientId": client_id,
+        "totalSize": bytes.len() as u64,
+        "imei": s.imei,
+        "chunkId": 1,
+    });
+    let enc = s.encoded_params(&body)?;
+    let file_host = if s.domains.file.is_empty() {
+        "https://tt-files-wpa.zaloapp.com"
+    } else {
+        s.domains.file.trim_end_matches('/')
+    };
+    let url = format!(
+        "{}/api/product/upload/photo?{}&params={enc}",
+        file_host,
+        s.common_params()
+    );
+    let raw = s
+        .post_multipart(&url, "chunkContent", file_name, mime_type, bytes)
+        .await?;
+    let dec = s.maybe_decrypt(raw, s.session_key_bytes()).await;
+    board_reject_nonzero(dec)
+}
+
 /// Block or unblock a user (`POST friend /api/friend/block` cmd `11422` / `unblock` cmd `11433`).
 pub async fn set_block_friend(s: &Session, uid: &str, block: bool) -> Result<Value> {
     if s.login.is_none() {
@@ -15941,6 +16122,37 @@ mod p0_bde_tests {
 
         let unnamed = build_create_group_params("", &["u1".into()], 123, "imei").unwrap();
         assert_eq!(unnamed["nameChanged"], 0);
+    }
+
+    #[test]
+    fn builds_remaining_endpoint_bodies() {
+        let v2 = build_report_abuse_v2_params("g999", true, 3, " spam ", &[], &[]);
+        assert_eq!(v2["idTo"], "999");
+        assert_eq!(v2["objId"], "person.profile");
+        assert_eq!(v2["reason"], "3");
+        assert_eq!(v2["content"], "spam");
+        assert!(v2.get("imgList").is_none());
+        let v2u = build_report_abuse_v2_params("u111", false, 0, "", &[json!({"filename": "a.jpg"})], &[json!({"gmi": "5"})]);
+        assert_eq!(v2u["idTo"], "111");
+        assert_eq!(v2u["imgList"][0]["filename"], "a.jpg");
+        assert_eq!(v2u["msgList"][0]["gmi"], "5");
+
+        let gr = build_gr_ofl_body(&json!({"queueId": "q1"}), "501", "9");
+        assert_eq!(gr["lastMsgId"], "501");
+        assert_eq!(gr["lastActId"], "9");
+        assert_eq!(gr["queueInfo"]["queueId"], "q1");
+        let (grids, evict) = parse_gr_ofl(&json!({"data": {"grids": ["2001", 2002], "evict": 1}}));
+        assert_eq!(grids, vec!["2001".to_string(), "2002".to_string()]);
+        assert!(evict);
+
+        let cross = build_get_crossdb_body("PC-1", "sess-1");
+        assert_eq!(cross["pc_name"], "PC-1");
+        assert_eq!(cross["sync_session"], "sess-1");
+
+        assert_eq!(
+            product_photo_upload_url("https://tt-files-wpa.zaloapp.com/", "zpw_ver=1&zpw_type=30"),
+            "https://tt-files-wpa.zaloapp.com/api/product/upload/photo?zpw_ver=1&zpw_type=30"
+        );
     }
 
     #[test]

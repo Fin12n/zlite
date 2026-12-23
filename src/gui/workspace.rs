@@ -5356,6 +5356,9 @@ impl ZaloGuiApp {
                                                                 let _ = tx.send(WorkerCmd::FetchBoardReminder {
                                                                     event_id: ptopic.clone(),
                                                                 });
+                                                                let _ = tx.send(WorkerCmd::FetchBoardReminderResponses {
+                                                                    event_id: ptopic.clone(),
+                                                                });
                                                             }
                                                             self.show_toast("Đang tải chi tiết nhắc hẹn bảng tin…");
                                                         }
@@ -5391,6 +5394,78 @@ impl ZaloGuiApp {
                                                         self.show_toast("Đang xoá mục bảng tin…");
                                                     }
                                                 });
+                                                if d_is_group && !ptopic.is_empty() {
+                                                    let resp_rows: Vec<crate::gui::zalo_features::ParsedRow> =
+                                                        self.zf.p1_data.get("board_reminder_responses")
+                                                            .map(crate::gui::zalo_features::extract_structured_rows)
+                                                            .unwrap_or_default();
+                                                    if !resp_rows.is_empty() {
+                                                        ui.add_space(2.0);
+                                                        ui.label(
+                                                            RichText::new("Đã trả lời nhắc hẹn:")
+                                                                .size(11.5)
+                                                                .color(pal.text_secondary)
+                                                                .strong(),
+                                                        );
+                                                        for row in resp_rows.iter().take(12) {
+                                                            let status = if row.subtitle.contains('1')
+                                                                || row.subtitle.to_lowercase().contains("accept")
+                                                                || row.subtitle.to_lowercase().contains("tham gia")
+                                                            {
+                                                                "Tham gia"
+                                                            } else if row.subtitle.contains('2')
+                                                                || row.subtitle.to_lowercase().contains("reject")
+                                                                || row.subtitle.to_lowercase().contains("từ chối")
+                                                            {
+                                                                "Không tham gia"
+                                                            } else if row.subtitle.is_empty() {
+                                                                ""
+                                                            } else {
+                                                                row.subtitle.as_str()
+                                                            };
+                                                            ui.label(
+                                                                RichText::new(if status.is_empty() {
+                                                                    format!("• {}", row.title)
+                                                                } else {
+                                                                    format!("• {} — {}", row.title, status)
+                                                                })
+                                                                .size(11.0)
+                                                                .color(pal.text_muted),
+                                                            );
+                                                        }
+                                                    }
+                                                    ui.add_space(4.0);
+                                                    ui.horizontal(|ui| {
+                                                        if ui
+                                                            .button(RichText::new("Tham gia").size(11.5))
+                                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                                            .clicked()
+                                                        {
+                                                            if let Some(tx) = WORKER_TX.get() {
+                                                                let _ = tx.send(WorkerCmd::RespondBoardReminder {
+                                                                    group_id: d_id.clone(),
+                                                                    event_id: ptopic.clone(),
+                                                                    resp_type: 1,
+                                                                });
+                                                            }
+                                                            self.show_toast("Đang gửi trả lời tham gia…");
+                                                        }
+                                                        if ui
+                                                            .button(RichText::new("Không tham gia").size(11.5))
+                                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                                            .clicked()
+                                                        {
+                                                            if let Some(tx) = WORKER_TX.get() {
+                                                                let _ = tx.send(WorkerCmd::RespondBoardReminder {
+                                                                    group_id: d_id.clone(),
+                                                                    event_id: ptopic.clone(),
+                                                                    resp_type: 2,
+                                                                });
+                                                            }
+                                                            self.show_toast("Đang gửi trả lời không tham gia…");
+                                                        }
+                                                    });
+                                                }
                                                 ui.add_space(4.0);
                                             }
                                             if let Some(br) = self.zf.p1_data.get("board_reminder") {

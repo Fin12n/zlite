@@ -1249,6 +1249,14 @@ pub enum WorkerCmd {
     FetchBoardReminder {
         event_id: String,
     },
+    FetchBoardReminderResponses {
+        event_id: String,
+    },
+    RespondBoardReminder {
+        group_id: String,
+        event_id: String,
+        resp_type: i64,
+    },
     UpsertOneOneBoardItem {
         object_data: serde_json::Value,
         is_update: bool,
@@ -10107,6 +10115,66 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     kind: "board_reminder".to_string(),
                                     result: res,
                                 });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::FetchBoardReminderResponses { event_id } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res =
+                                    crate::p1_features::fetch_board_reminder_responses(&s, &event_id)
+                                        .await
+                                        .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::P1DataLoaded {
+                                    kind: "board_reminder_responses".to_string(),
+                                    result: res,
+                                });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::RespondBoardReminder {
+                            group_id,
+                            event_id,
+                            resp_type,
+                        } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::p1_features::respond_board_reminder(
+                                    &s,
+                                    &group_id,
+                                    resp_type,
+                                    &event_id,
+                                )
+                                .await
+                                .map(|_| {
+                                    if resp_type == 1 {
+                                        "Bạn đã tham gia nhắc hẹn".to_string()
+                                    } else {
+                                        "Bạn đã từ chối nhắc hẹn".to_string()
+                                    }
+                                })
+                                .map_err(|e| e.to_string());
+                                let ok = res.is_ok();
+                                let _ = gui_tx_clone.send(GuiEvent::P0ActionFinished {
+                                    action: "Trả lời nhắc hẹn".to_string(),
+                                    result: res,
+                                });
+                                if ok {
+                                    if let Some(wtx) = WORKER_TX.get() {
+                                        let _ = wtx.send(WorkerCmd::FetchBoardReminderResponses {
+                                            event_id: event_id.clone(),
+                                        });
+                                        let _ = wtx.send(WorkerCmd::FetchBoardReminder {
+                                            event_id: event_id.clone(),
+                                        });
+                                    }
+                                }
                                 ctx_clone.request_repaint();
                             });
                         }

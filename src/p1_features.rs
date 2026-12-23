@@ -201,6 +201,44 @@ pub async fn fetch_board_reminder(s: &Session, event_id: &str) -> Result<Value> 
     reject_nonzero(dec, "fetch_board_reminder")
 }
 
+/// Fetch reminder RSVP responders (`GET group_board /api/board/topic/listResponseEvent`, cmd `12086`).
+pub async fn fetch_board_reminder_responses(s: &Session, event_id: &str) -> Result<Value> {
+    require_login(s)?;
+    let body = json!({ "eventId": event_id.trim() });
+    let enc = s.encoded_params(&body)?;
+    let path = format!(
+        "/api/board/topic/listResponseEvent?{}&params={enc}",
+        s.common_params()
+    );
+    let resp = s.get_endpoint("group_board", &path).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    reject_nonzero(dec, "fetch_board_reminder_responses")
+}
+
+/// Answer a group reminder (`POST group_board /api/board/topic/updateEventResponse`, cmd `12087`).
+/// `resp_type`: 1 = accept (Tham gia), 2 = reject (Không tham gia) — `EVENT_STATUS` in Zalo PC.
+pub async fn respond_board_reminder(
+    s: &Session,
+    group_id: &str,
+    resp_type: i64,
+    event_id: &str,
+) -> Result<Value> {
+    require_login(s)?;
+    let body = json!({
+        "grid": strip_group_prefix(group_id),
+        "type": resp_type,
+        "eventId": event_id.trim(),
+        "imei": s.imei,
+    });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/board/topic/updateEventResponse?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("group_board", &path, format!("params={enc}"))
+        .await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    reject_nonzero(dec, "respond_board_reminder")
+}
+
 /// Create or update a 1-1 board reminder/note
 /// (`POST group_board /api/board/oneone/create` cmd `12429` or `update` cmd `12430`).
 pub async fn upsert_oneone_board_item(

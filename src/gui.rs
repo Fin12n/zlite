@@ -1631,6 +1631,16 @@ pub enum GuiEvent {
     RelatedGroupsLoaded {
         result: Result<Vec<(String, String)>, String>,
     },
+    BizProfileLoaded {
+        fid: String,
+        result: Result<serde_json::Value, String>,
+    },
+    EnterpriseProfilesLoaded {
+        result: Result<serde_json::Value, String>,
+    },
+    FriendActivePcWebLoaded {
+        result: Result<Vec<String>, String>,
+    },
     ReadPointsSynced {
         account: String,
         epoch: u64,
@@ -3587,6 +3597,10 @@ pub struct ZaloGuiApp {
     conv_purposes: HashMap<String, String>,
     related_groups: Vec<(String, String)>,
     related_groups_loading: bool,
+    biz_profiles: HashMap<String, serde_json::Value>,
+    enterprise_profiles: Option<serde_json::Value>,
+    friend_active_pcweb: Vec<String>,
+    friend_active_pcweb_loaded: bool,
     last_keepalive_at: Option<f64>,
     was_effectively_focused: bool,
     /// Tin đang chờ dịch (translate_request_key) → disable menu Dịch.
@@ -4226,6 +4240,10 @@ impl ZaloGuiApp {
             conv_purposes: HashMap::new(),
             related_groups: Vec::new(),
             related_groups_loading: false,
+            biz_profiles: HashMap::new(),
+            enterprise_profiles: None,
+            friend_active_pcweb: Vec::new(),
+            friend_active_pcweb_loaded: false,
             last_keepalive_at: None,
             was_effectively_focused: false,
             translate_pending: HashSet::new(),
@@ -6625,6 +6643,10 @@ impl ZaloGuiApp {
         self.conv_purposes.clear();
         self.related_groups.clear();
         self.related_groups_loading = false;
+        self.biz_profiles.clear();
+        self.enterprise_profiles = None;
+        self.friend_active_pcweb.clear();
+        self.friend_active_pcweb_loaded = false;
         self.suggested_conversations_loading = false;
         self.voice_recorder = None;
         self.voice_player = None;
@@ -6749,6 +6771,10 @@ impl ZaloGuiApp {
             self.conv_purposes.clear();
             self.related_groups.clear();
             self.related_groups_loading = false;
+            self.biz_profiles.clear();
+            self.enterprise_profiles = None;
+            self.friend_active_pcweb.clear();
+            self.friend_active_pcweb_loaded = false;
             self.suggested_conversations_loading = false;
         }
         self.last_sent_delivered.insert(tid.clone(), key);
@@ -6894,6 +6920,27 @@ impl ZaloGuiApp {
         }
     }
 
+    pub(super) fn maybe_fetch_biz_profile(&mut self, fid: &str) {
+        let clean = crate::chat::clean_seen_uid_for_status(fid);
+        if clean.is_empty() || self.biz_profiles.contains_key(&clean) {
+            return;
+        }
+        self.biz_profiles.insert(clean.clone(), serde_json::Value::Null);
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::FetchBizProfile { fid: clean });
+        }
+    }
+
+    pub(super) fn maybe_fetch_friend_active_pcweb(&mut self) {
+        if self.friend_active_pcweb_loaded {
+            return;
+        }
+        self.friend_active_pcweb_loaded = true;
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::FetchFriendActivePcWeb);
+        }
+    }
+
     pub(super) fn maybe_fetch_related_groups(&mut self, friend_id: &str) {
         if self.related_groups_loading {
             return;
@@ -6979,6 +7026,10 @@ impl ZaloGuiApp {
             self.conv_purposes.clear();
             self.related_groups.clear();
             self.related_groups_loading = false;
+            self.biz_profiles.clear();
+            self.enterprise_profiles = None;
+            self.friend_active_pcweb.clear();
+            self.friend_active_pcweb_loaded = false;
             self.suggested_conversations_loading = false;
         }
         self.last_fetched_msg_status.insert(tid.clone(), key);
@@ -7486,6 +7537,10 @@ impl ZaloGuiApp {
                         self.conv_purposes.clear();
                         self.related_groups.clear();
                         self.related_groups_loading = false;
+                        self.biz_profiles.clear();
+                        self.enterprise_profiles = None;
+                        self.friend_active_pcweb.clear();
+                        self.friend_active_pcweb_loaded = false;
                         self.suggested_conversations_loading = false;
                         self.voice_recorder = None;
                         self.voice_player = None;
@@ -8220,6 +8275,10 @@ impl ZaloGuiApp {
                     self.conv_purposes.clear();
                     self.related_groups.clear();
                     self.related_groups_loading = false;
+                    self.biz_profiles.clear();
+                    self.enterprise_profiles = None;
+                    self.friend_active_pcweb.clear();
+                    self.friend_active_pcweb_loaded = false;
                     self.suggested_conversations_loading = false;
                     self.voice_recorder = None;
                     self.voice_player = None;
@@ -8342,6 +8401,10 @@ impl ZaloGuiApp {
                     self.conv_purposes.clear();
                     self.related_groups.clear();
                     self.related_groups_loading = false;
+                    self.biz_profiles.clear();
+                    self.enterprise_profiles = None;
+                    self.friend_active_pcweb.clear();
+                    self.friend_active_pcweb_loaded = false;
                     self.suggested_conversations_loading = false;
                     self.voice_recorder = None;
                     self.voice_player = None;
@@ -9200,6 +9263,25 @@ impl ZaloGuiApp {
                             }
                             let _ = patched;
                         }
+                    }
+                    ctx.request_repaint();
+                }
+                GuiEvent::BizProfileLoaded { fid, result } => {
+                    if let Ok(v) = result {
+                        self.biz_profiles.insert(fid, v);
+                    }
+                    ctx.request_repaint();
+                }
+                GuiEvent::EnterpriseProfilesLoaded { result } => {
+                    if let Ok(v) = result {
+                        self.enterprise_profiles = Some(v);
+                    }
+                    ctx.request_repaint();
+                }
+                GuiEvent::FriendActivePcWebLoaded { result } => {
+                    self.friend_active_pcweb_loaded = true;
+                    if let Ok(list) = result {
+                        self.friend_active_pcweb = list;
                     }
                     ctx.request_repaint();
                 }

@@ -14815,6 +14815,122 @@ pub fn parse_related_groups(resp: &Value) -> Vec<(String, String)> {
     out
 }
 
+/// Business profile for a friend (`POST {profile}/api/social/friend/get-bizacc`,
+/// cmd 12074): `{fid}` (Zalo PC `_getBizInfo`).
+pub async fn fetch_biz_profile(s: &Session, fid: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let clean = clean_seen_uid_for_status(fid);
+    if clean.is_empty() || clean == "0" {
+        anyhow::bail!("thiếu mã người dùng");
+    }
+    let body = obj(&[("fid", json!(clean))]);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/social/friend/get-bizacc?{}", s.common_params());
+    let resp = s.post_endpoint_form("profile", &path, format!("params={enc}")).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
+/// Enterprise profiles (`POST {profile}/api/enterprise/profiles`, cmd 12193):
+/// `{uids:[...]}`.
+pub async fn fetch_enterprise_profiles(s: &Session, uids: &[String]) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let clean: Vec<String> = uids
+        .iter()
+        .map(|u| clean_seen_uid_for_status(u))
+        .filter(|u| !u.is_empty() && u != "0")
+        .collect();
+    if clean.is_empty() {
+        return Ok(json!({"error_code": 0, "data": {}}));
+    }
+    let body = obj(&[("uids", json!(clean))]);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/enterprise/profiles?{}", s.common_params());
+    let resp = s.post_endpoint_form("profile", &path, format!("params={enc}")).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
+/// Friends active on PC/Web (`GET {profile}/api/social/friend/active-pcweb`, cmd 12072).
+pub async fn fetch_friend_active_pcweb(s: &Session) -> Result<Vec<String>> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let path = format!("/api/social/friend/active-pcweb?{}", s.common_params());
+    let resp = s.get_endpoint("profile", &path).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    Ok(parse_friend_onlines(&dec))
+}
+
+/// Register a business trial (`POST {profile}/api/social/profile/biz-register-trial`, cmd 12130): `{uid}`.
+pub async fn register_biz_trial(s: &Session, uid: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = obj(&[("uid", json!(clean_seen_uid_for_status(uid)))]);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/social/profile/biz-register-trial?{}", s.common_params());
+    let resp = s.post_endpoint_form("profile", &path, format!("params={enc}")).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
+/// Register a business trial v2 (`POST {profile}/api/social/profile/biz-register-trial-v2`, cmd 12152):
+/// `{uid, language}`.
+pub async fn register_biz_trial_v2(s: &Session, uid: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = obj(&[
+        ("uid", json!(clean_seen_uid_for_status(uid))),
+        ("language", json!("vi")),
+    ]);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/social/profile/biz-register-trial-v2?{}", s.common_params());
+    let resp = s.post_endpoint_form("profile", &path, format!("params={enc}")).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
+/// Turn off the search-phone limit reminder (`POST {profile}/api/social/profile/biz-off-remind`,
+/// cmd 12131): `{uid}`.
+pub async fn off_biz_remind(s: &Session, uid: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = obj(&[("uid", json!(clean_seen_uid_for_status(uid)))]);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/social/profile/biz-off-remind?{}", s.common_params());
+    let resp = s.post_endpoint_form("profile", &path, format!("params={enc}")).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
+/// Push a profile verification message to an OA (`POST {profile}/api/social/ekyc/push-oa`,
+/// cmd 12151): `{uid, groupName, type}`.
+pub async fn push_profile_verification_message(
+    s: &Session,
+    uid: &str,
+    group_name: &str,
+    typ: i64,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let clean = clean_seen_uid_for_status(uid);
+    if clean.is_empty() || clean == "0" {
+        anyhow::bail!("thiếu mã người dùng");
+    }
+    let body = obj(&[
+        ("uid", json!(clean)),
+        ("groupName", json!(group_name)),
+        ("type", json!(typ)),
+    ]);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/social/ekyc/push-oa?{}", s.common_params());
+    let resp = s.post_endpoint_form("profile", &path, format!("params={enc}")).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
 /// Fetch a group poll (`GET group_poll /api/poll/detail`, cmd `12081`).
 ///
 /// # Errors

@@ -7458,6 +7458,20 @@ impl ZaloGuiApp {
                                     }
                                 }
                                 if !d_is_group && !d_name.contains("Cloud của tôi") {
+                                    self.maybe_fetch_biz_profile(d_id.as_str());
+                                    self.maybe_fetch_friend_active_pcweb();
+                                    if self
+                                        .friend_active_pcweb
+                                        .iter()
+                                        .any(|u| u == d_id.as_str())
+                                    {
+                                        ui.label(
+                                            RichText::new("Đang hoạt động trên PC/Web")
+                                                .size(11.5)
+                                                .color(pal.text_muted),
+                                        );
+                                        ui.add_space(6.0);
+                                    }
                                     self.maybe_fetch_related_groups(d_id.as_str());
                                     if !self.related_groups.is_empty() {
                                         ui.label(

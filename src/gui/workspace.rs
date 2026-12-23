@@ -9340,6 +9340,46 @@ impl ZaloGuiApp {
                             self.dismissed_emoji_suggest_for.clear();
                         }
                     }
+                    let quick_rows: Vec<(String, String)> =
+                        if self.settings.quick_messages_enabled {
+                            self.zf.quick_shortcut_rows()
+                        } else {
+                            Vec::new()
+                        };
+                    let quick_query: Option<String> = {
+                        let t = self.input_message.trim_start();
+                        t.strip_prefix('/').and_then(|q| {
+                            if q.is_empty() || q.chars().any(char::is_whitespace) {
+                                None
+                            } else {
+                                Some(q.to_string())
+                            }
+                        })
+                    };
+                    let quick_candidates: Vec<(String, String)> = match &quick_query {
+                        Some(q)
+                            if self.settings.quick_messages_enabled
+                                && mention_candidates.is_empty()
+                                && emoji_candidates.is_empty() =>
+                        {
+                            super::zalo_features::quick_shortcut_matches(q, &quick_rows)
+                                .into_iter()
+                                .take(6)
+                                .cloned()
+                                .collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                    if quick_query.is_some() && !self.zf.quick_fetch_requested {
+                        self.zf.quick_fetch_requested = true;
+                        if let Some(tx) = WORKER_TX.get() {
+                            let _ = tx.send(WorkerCmd::FetchQuickMessages { version: 0 });
+                        }
+                    }
+                    if quick_query.is_none() {
+                        self.zf.quick_fetch_requested = false;
+                    }
+
                     let composer_focused = ui.memory(|m| m.has_focus(composer_id));
                     let chat_modal_open = self.settings_modal_open
                         || self.sync_popover_open
@@ -9373,6 +9413,7 @@ impl ZaloGuiApp {
 
                     let contextual_stickers = if posting_restricted
                         || !emoji_candidates.is_empty()
+                        || !quick_candidates.is_empty()
                     {
                         if !emoji_candidates.is_empty() {
                             self.note_composer_text_edit();
@@ -13400,7 +13441,16 @@ impl ZaloGuiApp {
                                             .drain(..)
                                             .map(|a| a.path)
                                             .collect();
-                                        let cap = self.input_message.trim().to_string();
+                                        let cap_raw = self.input_message.trim().to_string();
+                                        let cap = if self.settings.quick_messages_enabled {
+                                            super::zalo_features::expand_quick_shortcut(
+                                                &cap_raw,
+                                                &quick_rows,
+                                            )
+                                            .unwrap_or(cap_raw)
+                                        } else {
+                                            cap_raw
+                                        };
                                         self.input_message.clear();
                                         self.dismissed_sticker_suggest_for.clear();
                                         self.composer_sticker_selected = None;
@@ -13415,7 +13465,19 @@ impl ZaloGuiApp {
                                             });
                                         }
                                     } else if (send_clicked || enter_pressed) && can_send {
-                                        let text = self.input_message.trim().to_string();
+                                        let raw_text = self.input_message.trim().to_string();
+                                        let text =
+                                            if self.settings.quick_messages_enabled
+                                                && self.editing_message.is_none()
+                                            {
+                                                super::zalo_features::expand_quick_shortcut(
+                                                    &raw_text,
+                                                    &quick_rows,
+                                                )
+                                                .unwrap_or(raw_text)
+                                            } else {
+                                                raw_text
+                                            };
                                         self.input_message.clear();
                                         self.dismissed_sticker_suggest_for.clear();
                                         self.composer_sticker_selected = None;
@@ -13503,6 +13565,7 @@ impl ZaloGuiApp {
 
                     let mut click_chosen_mention = None;
                     let mut click_chosen_emoji: Option<String> = None;
+                    let mut click_chosen_quick: Option<String> = None;
                     if !mention_candidates.is_empty() {
                         if let Some(chosen) = self.render_mention_suggestion_popover(
                             ctx,
@@ -13522,6 +13585,15 @@ impl ZaloGuiApp {
                             pal,
                         ) {
                             click_chosen_emoji = Some(glyph);
+                        }
+                    } else if !quick_candidates.is_empty() {
+                        if let Some(body) = self.render_quick_message_popover(
+                            ctx,
+                            composer_frame.response.rect,
+                            &quick_candidates,
+                            pal,
+                        ) {
+                            click_chosen_quick = Some(body);
                         }
                     } else if !contextual_stickers.is_empty() && !self.sticker_picker_open {
                         self.render_contextual_sticker_popover(
@@ -13554,6 +13626,16 @@ impl ZaloGuiApp {
                                 pal,
                             );
                         }
+                    }
+                    if let Some(body) = click_chosen_quick {
+                        self.input_message = body;
+                        if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), composer_id) {
+                            let cc = egui::text::CCursor::new(self.input_message.chars().count());
+                            st.cursor
+                                .set_char_range(Some(egui::text::CCursorRange::one(cc)));
+                            st.store(ui.ctx(), composer_id);
+                        }
+                        self.composer_focus_pending = true;
                     }
                     if let Some(mention_name) = click_chosen_mention {
                         if let Some((new_text, new_cursor_char)) =
@@ -14963,6 +15045,111 @@ impl ZaloGuiApp {
                             RichText::new("Lên/xuống duyệt · Enter/Tab chèn · Esc huỷ")
                                 .size(10.5)
                                 .color(pal.text_muted),
+                        );
+                    });
+            });
+
+        chosen
+    }
+
+    pub(super) fn render_quick_message_popover(
+        &mut self,
+        ctx: &egui::Context,
+        composer_rect: Rect,
+        candidates: &[(String, String)],
+        pal: &ThemePalette,
+    ) -> Option<String> {
+        if candidates.is_empty() {
+            return None;
+        }
+
+        let item_h = 40.0_f32;
+        let content_h = (candidates.len() as f32 * item_h) + 66.0;
+        let raw_comp_w = composer_rect.width();
+        let popover_w = if raw_comp_w.is_finite() {
+            raw_comp_w.clamp(280.0, 380.0_f32.max(280.0))
+        } else {
+            320.0
+        };
+        let pos = Pos2::new(
+            composer_rect.left() + 8.0,
+            (composer_rect.top() - content_h - 4.0).max(48.0),
+        );
+
+        let mut chosen = None;
+
+        egui::Area::new(Id::new("zalo_composer_quick_popover"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(pal.bg_elevated)
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .corner_radius(CornerRadius::same(10))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, -4],
+                        blur: 16,
+                        spread: 0,
+                        color: Color32::from_black_alpha(if pal.is_dark { 120 } else { 35 }),
+                    })
+                    .inner_margin(Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(popover_w - 20.0);
+
+                        ui.label(
+                            RichText::new("TIN NHẮN NHANH (/shortcut)")
+                                .size(11.0)
+                                .color(pal.primary)
+                                .strong(),
+                        );
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(2.0);
+
+                        for (idx, (kw, body)) in candidates.iter().enumerate() {
+                            let (row_rect, row_resp) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), item_h),
+                                Sense::click(),
+                            );
+                            if row_resp.hovered() || idx == 0 {
+                                ui.painter().rect_filled(
+                                    row_rect,
+                                    CornerRadius::same(6),
+                                    if row_resp.hovered() {
+                                        pal.bg_hover
+                                    } else {
+                                        pal.bg_selected
+                                    },
+                                );
+                            }
+                            ui.painter().text(
+                                Pos2::new(row_rect.left() + 10.0, row_rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                format!("/{kw}"),
+                                FontId::proportional(13.0),
+                                pal.primary_hover,
+                            );
+                            ui.painter().text(
+                                Pos2::new(row_rect.left() + 118.0, row_rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                truncate_chars(body, 40),
+                                FontId::proportional(12.5),
+                                pal.text_secondary,
+                            );
+                            if row_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                chosen = Some(body.clone());
+                            }
+                        }
+
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new(
+                                "Nhấn để chèn vào khung soạn · Enter gửi luôn theo từ khoá",
+                            )
+                            .size(10.5)
+                            .color(pal.text_muted),
                         );
                     });
             });

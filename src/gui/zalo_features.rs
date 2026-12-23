@@ -316,6 +316,7 @@ pub(super) struct ZaloFeatureHub {
     pub(super) quick_msg_keyword: String,
     pub(super) quick_msg_body: String,
     pub(super) quick_msg_editing_id: Option<i64>,
+    pub(super) quick_fetch_requested: bool,
     pub(super) label_new_name: String,
     pub(super) alias_uid_input: String,
     pub(super) alias_name_input: String,
@@ -446,6 +447,23 @@ impl ZaloFeatureHub {
             let _ = tx.send(WorkerCmd::FetchQuickMessages { version: 0 });
         }
         self.active_modal = Some(ZaloFeatureModal::QuickMessages);
+    }
+
+    pub(super) fn quick_shortcut_rows(&self) -> Vec<(String, String)> {
+        self.p1_data
+            .get("quick_messages")
+            .map(extract_structured_rows)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| {
+                let body = if row.subtitle.is_empty() {
+                    row.title.clone()
+                } else {
+                    row.subtitle
+                };
+                (row.title, body)
+            })
+            .collect()
     }
 
     pub(super) fn open_conversation_labels(&mut self) {
@@ -761,6 +779,28 @@ fn hub_settings_label(key: &str) -> String {
         "display_on_recommend_friend" => "Hiện trong gợi ý kết bạn".to_string(),
         _ => key.replace('_', " "),
     }
+}
+
+pub(super) fn expand_quick_shortcut(text: &str, rows: &[(String, String)]) -> Option<String> {
+    let t = text.trim();
+    let kw = t.strip_prefix('/')?;
+    if kw.is_empty() || kw.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let kw_lc = kw.to_lowercase();
+    rows.iter()
+        .find(|(k, _)| k.to_lowercase() == kw_lc)
+        .map(|(_, b)| b.clone())
+}
+
+pub(super) fn quick_shortcut_matches<'a>(
+    query: &str,
+    rows: &'a [(String, String)],
+) -> Vec<&'a (String, String)> {
+    let q = query.to_lowercase();
+    rows.iter()
+        .filter(|(k, _)| k.to_lowercase().starts_with(&q))
+        .collect()
 }
 
 fn hub_settings_value(v: &str) -> String {
@@ -3221,5 +3261,34 @@ mod tests {
             extract_group_link_str(&link_json).as_deref(),
             Some("https://zalo.me/g/abc123")
         );
+    }
+
+    #[test]
+    fn quick_shortcut_expansion_and_matches() {
+        let rows: Vec<(String, String)> = vec![
+            ("chao".to_string(), "Chào anh/chị!".to_string()),
+            ("camon".to_string(), "Cảm ơn anh/chị nhiều!".to_string()),
+            ("hop".to_string(), "Hẹn gặp lại sau nhé".to_string()),
+        ];
+
+        assert_eq!(
+            expand_quick_shortcut("/chao", &rows).as_deref(),
+            Some("Chào anh/chị!")
+        );
+        assert_eq!(
+            expand_quick_shortcut("  /CAMON  ", &rows).as_deref(),
+            Some("Cảm ơn anh/chị nhiều!")
+        );
+        assert_eq!(expand_quick_shortcut("/chao them chu", &rows), None);
+        assert_eq!(expand_quick_shortcut("/khongco", &rows), None);
+        assert_eq!(expand_quick_shortcut("chao", &rows), None);
+        assert_eq!(expand_quick_shortcut("/", &rows), None);
+
+        let m = quick_shortcut_matches("c", &rows);
+        assert_eq!(m.len(), 2);
+        let m2 = quick_shortcut_matches("cha", &rows);
+        assert_eq!(m2.len(), 1);
+        assert_eq!(m2[0].0, "chao");
+        assert!(quick_shortcut_matches("xyz", &rows).is_empty());
     }
 }

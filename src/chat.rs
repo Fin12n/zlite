@@ -3655,6 +3655,16 @@ pub(crate) async fn send_group_message_with_client_id_and_effect(
     Ok(resp)
 }
 
+/// Return `true` when `s` is a bare formatted byte size such as `"12.1 KB"` or `"1.4 MB"`.
+fn is_formatted_file_size_label(s: &str) -> bool {
+    let Some((num, unit)) = s.trim().split_once(' ') else {
+        return false;
+    };
+    matches!(unit, "B" | "KB" | "MB" | "GB" | "TB" | "KiB" | "MiB" | "GiB")
+        && !num.is_empty()
+        && num.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+}
+
 /// Format a byte count into a human-readable size string (e.g. `"1.4 MB"`, `"320 KB"`).
 pub fn format_file_size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {
@@ -11211,7 +11221,10 @@ pub(crate) fn parse_chat_message_for_account(
             || is_hash_image_filename
         {
             if let Some(cap) = link_desc.as_deref().map(str::trim).filter(|d| {
-                !d.is_empty() && !d.starts_with("http://") && !d.starts_with("https://")
+                !d.is_empty()
+                    && !d.starts_with("http://")
+                    && !d.starts_with("https://")
+                    && !is_formatted_file_size_label(d)
             }) {
                 content = format!("[Hình ảnh] {cap}");
             } else {

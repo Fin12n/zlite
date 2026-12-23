@@ -4408,10 +4408,25 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 let s = session_clone.lock().await.clone();
                                 let result =
                                     crate::chat::list_board_topics(&s, &thread_id, is_group).await;
-                                let (topics, error) = match result {
+                                let (mut topics, error) = match result {
                                     Ok(list) => (list, None),
                                     Err(e) => (Vec::new(), Some(e.to_string())),
                                 };
+                                if is_group && error.is_none() {
+                                    if let Ok(reminders) = crate::chat::list_group_reminders(
+                                        &s, &thread_id, 0, 0, 50, 0, 0,
+                                    )
+                                    .await
+                                    {
+                                        let existing: std::collections::HashSet<String> =
+                                            topics.iter().map(|t| t.id.clone()).collect();
+                                        for topic in reminders {
+                                            if !existing.contains(topic.id.as_str()) {
+                                                topics.push(topic);
+                                            }
+                                        }
+                                    }
+                                }
                                 let _ = gui_tx_clone.send(GuiEvent::BoardPinsUpdated {
                                     epoch,
                                     thread_id,

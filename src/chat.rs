@@ -14747,6 +14747,54 @@ pub async fn list_board_topics_with_version(
     anyhow::bail!("{}", errors.join(" · "))
 }
 
+pub fn group_reminder_list_body(
+    grid: &str,
+    board_type: i64,
+    page: i64,
+    count: i64,
+    last_id: i64,
+    last_type: i64,
+    imei: &str,
+) -> Value {
+    let object_data = json!({
+        "group_id": grid,
+        "board_type": board_type,
+        "page": page,
+        "count": count,
+        "last_id": last_id,
+        "last_type": last_type,
+    })
+    .to_string();
+    json!({ "objectData": object_data, "imei": imei })
+}
+
+/// Fetch group reminders (`GET group_board /api/board/listReminder`, cmd `12425`).
+/// Zalo PC sends the board query as a JSON string inside `objectData`, plus `imei`.
+pub async fn list_group_reminders(
+    s: &Session,
+    group_id: &str,
+    board_type: i64,
+    page: i64,
+    count: i64,
+    last_id: i64,
+    last_type: i64,
+) -> Result<Vec<BoardTopic>> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let grid = board_grid(group_id, true);
+    let body = group_reminder_list_body(&grid, board_type, page, count, last_id, last_type, &s.imei);
+    let params = s.encoded_params(&body)?;
+    let url = format!(
+        "{}/api/board/listReminder?{}&params={params}",
+        crate::endpoints::GROUP_BOARD,
+        s.common_params()
+    );
+    let dec = board_get_json(s, &url).await?;
+    board_trace("listReminder", &format!("topics={}", parse_board_topics(&dec).len()));
+    Ok(parse_board_topics(&dec))
+}
+
 /// Fetch the pinned board items of a conversation, so pins made elsewhere show up here too.
 pub async fn list_board_topics(
     s: &Session,
@@ -18735,6 +18783,20 @@ mod community_roster_tests {
 #[cfg(test)]
 mod board_pin_protocol_tests {
     use super::*;
+
+    #[test]
+    fn group_reminder_list_body_matches_zalo_pc_object_data_shape() {
+        let body = group_reminder_list_body("555000", 4, 2, 50, 123, 1, "imei-1");
+        let object_data: Value =
+            serde_json::from_str(body["objectData"].as_str().expect("objectData string")).unwrap();
+        assert_eq!(object_data["group_id"], "555000");
+        assert_eq!(object_data["board_type"], 4);
+        assert_eq!(object_data["page"], 2);
+        assert_eq!(object_data["count"], 50);
+        assert_eq!(object_data["last_id"], 123);
+        assert_eq!(object_data["last_type"], 1);
+        assert_eq!(body["imei"], "imei-1");
+    }
 
     #[test]
     fn oneone_pin_body_uses_nested_topic_and_conversation_id() {

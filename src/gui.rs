@@ -1613,6 +1613,12 @@ pub enum GuiEvent {
     SuggestedConversationsLoaded {
         result: Result<Vec<crate::chat::SuggestedConversation>, String>,
     },
+    QrProfilesLoaded {
+        result: Result<Vec<crate::chat::QrProfile>, String>,
+    },
+    LastReadContactsTabLoaded {
+        result: Result<i64, String>,
+    },
     ReadPointsSynced {
         account: String,
         epoch: u64,
@@ -3558,6 +3564,10 @@ pub struct ZaloGuiApp {
     friend_onlines_loading: bool,
     suggested_conversations: Vec<crate::chat::SuggestedConversation>,
     suggested_conversations_loading: bool,
+    qr_profiles: HashMap<String, crate::chat::QrProfile>,
+    qr_profiles_loading: HashSet<String>,
+    last_read_contacts_tab_ts: i64,
+    contacts_tab_read_synced: bool,
     /// Tin đang chờ dịch (translate_request_key) → disable menu Dịch.
     translate_pending: HashSet<String>,
     /// `(thread_id, msg_id)` awaiting an `AiTranslateManual` result.
@@ -4184,6 +4194,10 @@ impl ZaloGuiApp {
             friend_onlines_loading: false,
             suggested_conversations: Vec::new(),
             suggested_conversations_loading: false,
+            qr_profiles: HashMap::new(),
+            qr_profiles_loading: HashSet::new(),
+            last_read_contacts_tab_ts: 0,
+            contacts_tab_read_synced: false,
             translate_pending: HashSet::new(),
             pending_ai_translate: None,
             translate_generation: HashMap::new(),
@@ -6570,6 +6584,10 @@ impl ZaloGuiApp {
         self.last_fetched_msg_status.clear();
         self.last_sent_delivered.clear();
         self.suggested_conversations.clear();
+        self.qr_profiles.clear();
+        self.qr_profiles_loading.clear();
+        self.last_read_contacts_tab_ts = 0;
+        self.contacts_tab_read_synced = false;
         self.suggested_conversations_loading = false;
         self.voice_recorder = None;
         self.voice_player = None;
@@ -6683,6 +6701,10 @@ impl ZaloGuiApp {
         if self.last_sent_delivered.len() > 512 {
             self.last_sent_delivered.clear();
             self.suggested_conversations.clear();
+            self.qr_profiles.clear();
+            self.qr_profiles_loading.clear();
+            self.last_read_contacts_tab_ts = 0;
+            self.contacts_tab_read_synced = false;
             self.suggested_conversations_loading = false;
         }
         self.last_sent_delivered.insert(tid.clone(), key);
@@ -6692,6 +6714,44 @@ impl ZaloGuiApp {
                 is_group,
                 seen: false,
             });
+        }
+    }
+
+    /// Sync contacts-tab read state once per session when the tab opens:
+    /// fetch last-read (12230), then mark now (12231). Mirrors Zalo PC
+    /// `onOpenContactTab` → `readContactTab(ts)`.
+    pub(super) fn maybe_sync_contacts_tab_read(&mut self) {
+        if self.contacts_tab_read_synced {
+            return;
+        }
+        self.contacts_tab_read_synced = true;
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::FetchLastReadContactsTab);
+            let ts = crate::login::unix_now() as i64;
+            let _ = tx.send(WorkerCmd::MarkContactsTabRead { ts });
+        }
+    }
+
+    /// Fetch QR payloads for unseen friend ids (Zalo PC `getQRProfileUser`).
+    pub(super) fn maybe_fetch_qr_profiles(&mut self, fids: &[String]) {
+        let missing: Vec<String> = fids
+            .iter()
+            .map(|u| crate::chat::clean_seen_uid_for_status(u))
+            .filter(|u| {
+                !u.is_empty()
+                    && u != "0"
+                    && !self.qr_profiles.contains_key(u)
+                    && !self.qr_profiles_loading.contains(u)
+            })
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        for uid in &missing {
+            self.qr_profiles_loading.insert(uid.clone());
+        }
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::FetchQrProfiles { fids: missing });
         }
     }
 
@@ -6757,6 +6817,10 @@ impl ZaloGuiApp {
             self.last_fetched_msg_status.clear();
             self.last_sent_delivered.clear();
             self.suggested_conversations.clear();
+            self.qr_profiles.clear();
+            self.qr_profiles_loading.clear();
+            self.last_read_contacts_tab_ts = 0;
+            self.contacts_tab_read_synced = false;
             self.suggested_conversations_loading = false;
         }
         self.last_fetched_msg_status.insert(tid.clone(), key);
@@ -7250,6 +7314,10 @@ impl ZaloGuiApp {
                         self.last_fetched_msg_status.clear();
                         self.last_sent_delivered.clear();
                         self.suggested_conversations.clear();
+                        self.qr_profiles.clear();
+                        self.qr_profiles_loading.clear();
+                        self.last_read_contacts_tab_ts = 0;
+                        self.contacts_tab_read_synced = false;
                         self.suggested_conversations_loading = false;
                         self.voice_recorder = None;
                         self.voice_player = None;
@@ -7973,6 +8041,10 @@ impl ZaloGuiApp {
                     self.last_fetched_msg_status.clear();
                     self.last_sent_delivered.clear();
                     self.suggested_conversations.clear();
+                    self.qr_profiles.clear();
+                    self.qr_profiles_loading.clear();
+                    self.last_read_contacts_tab_ts = 0;
+                    self.contacts_tab_read_synced = false;
                     self.suggested_conversations_loading = false;
                     self.voice_recorder = None;
                     self.voice_player = None;
@@ -8084,6 +8156,10 @@ impl ZaloGuiApp {
                     self.last_fetched_msg_status.clear();
                     self.last_sent_delivered.clear();
                     self.suggested_conversations.clear();
+                    self.qr_profiles.clear();
+                    self.qr_profiles_loading.clear();
+                    self.last_read_contacts_tab_ts = 0;
+                    self.contacts_tab_read_synced = false;
                     self.suggested_conversations_loading = false;
                     self.voice_recorder = None;
                     self.voice_player = None;
@@ -8917,6 +8993,22 @@ impl ZaloGuiApp {
                             }
                         }
                     }
+                    ctx.request_repaint();
+                }
+                GuiEvent::QrProfilesLoaded { result } => {
+                    self.qr_profiles_loading.clear();
+                    if let Ok(list) = result {
+                        for prof in list {
+                            self.qr_profiles.insert(prof.fid.clone(), prof);
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+                GuiEvent::LastReadContactsTabLoaded { result } => {
+                    if let Ok(ts) = result {
+                        self.last_read_contacts_tab_ts = ts.max(0);
+                    }
+                    self.contacts_tab_read_synced = true;
                     ctx.request_repaint();
                 }
                 GuiEvent::SuggestedConversationsLoaded { result } => {

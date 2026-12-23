@@ -13296,6 +13296,221 @@ pub async fn fetch_suggested_conversations(s: &Session, language: &str) -> Resul
     Ok(parse_suggested_conversations(&dec))
 }
 
+/// QR profile payloads keyed by fid (`mget-qr`, cmd 12128).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct QrProfile {
+    pub fid: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub qr_code: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub qr_url: String,
+}
+
+/// Parse `mget-qr` responses: `{data:{fid:{qr_code|qrCode|qrUrl|url}}}` maps,
+/// arrays of rows, or a JSON-string `data`.
+pub fn parse_qr_profiles(resp: &Value) -> Vec<QrProfile> {
+    fn row_key(v: &Value) -> String {
+        match v {
+            Value::String(_) | Value::Number(_) => value_as_id_string(Some(v)),
+            Value::Object(_) => pick_str(v, &["fid", "id", "uid", "userId"]).unwrap_or_default(),
+            _ => String::new(),
+        }
+    }
+    fn push(map: &serde_json::Map<String, Value>, fallback: &str, out: &mut Vec<QrProfile>) {
+        let fid = row_key(&Value::Object(map.clone()));
+        let fid = if fid.is_empty() { fallback.to_string() } else { fid };
+        if fid.is_empty() || fid == "0" {
+            return;
+        }
+        let qr_code = pick_str(
+            &Value::Object(map.clone()),
+            &["qr_code", "qrCode", "qrcode", "qr", "code"],
+        )
+        .unwrap_or_default();
+        let qr_url = pick_str(
+            &Value::Object(map.clone()),
+            &["qr_url", "qrUrl", "url", "link", "image", "img"],
+        )
+        .unwrap_or_default();
+        if (!qr_code.is_empty() || !qr_url.is_empty())
+            && !out.iter().any(|x| x.fid == fid)
+        {
+            out.push(QrProfile { fid, qr_code, qr_url });
+        }
+    }
+    fn collect(v: &Value, out: &mut Vec<QrProfile>, depth: u32) {
+        if depth > 6 {
+            return;
+        }
+        match v {
+            Value::Array(arr) => {
+                for item in arr {
+                    collect(item, out, depth + 1);
+                }
+            }
+            Value::Object(map) => {
+                for key in ["data", "profiles", "qrs", "list", "items"] {
+                    if let Some(inner) = map.get(key) {
+                        collect(inner, out, depth + 1);
+                    }
+                }
+                // Member-keyed map form.
+                for (k, child) in map.iter() {
+                    if k.chars().all(|c| c.is_ascii_digit()) && k.chars().any(|c| c != '0') {
+                        if let Value::Object(cm) = child {
+                            push(cm, k, out);
+                        }
+                    }
+                }
+                push(map, "", out);
+            }
+            Value::String(s) => {
+                if let Ok(parsed) = serde_json::from_str::<Value>(s) {
+                    collect(&parsed, out, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    collect(resp, &mut out, 0);
+    out
+}
+
+/// Fetch QR-code profile payloads (`POST {friend}/api/friend/mget-qr`, `cmd 12128`):
+/// `{fids:[...]}` only, Zalo PC `getQRProfileUser`.
+pub async fn fetch_qr_profiles(s: &Session, fids: &[String]) -> Result<Vec<QrProfile>> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let clean: Vec<String> = fids
+        .iter()
+        .map(|u| clean_seen_uid_for_status(u))
+        .filter(|u| !u.is_empty() && u != "0")
+        .collect();
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    let body = obj(&[("fids", json!(clean))]);
+    let enc = s.encoded_params(&body)?;
+    let host = if s.domains.friend.is_empty() {
+        "https://tt-profile-wpa.chat.zalo.me"
+    } else {
+        &s.domains.friend
+    };
+    let url = format!(
+        "{}/api/friend/mget-qr?{}",
+        host.trim_end_matches('/'),
+        s.common_params()
+    );
+    let resp = s.post_form(&url, format!("params={enc}")).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
+        if code != 0 {
+            anyhow::bail!(
+                "mget-qr error {code}: {}",
+                dec.get("error_message").and_then(Value::as_str).unwrap_or("")
+            );
+        }
+    }
+    Ok(parse_qr_profiles(&dec))
+}
+
+/// Mark the contacts tab read (`POST {friend}/api/friend/read-contact-tab`, `cmd 12231`): `{ts}`.
+pub async fn mark_contacts_tab_read(s: &Session, ts: i64) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = obj(&[("ts", json!(ts))]);
+    let host = if s.domains.friend.is_empty() {
+        "https://tt-profile-wpa.chat.zalo.me"
+    } else {
+        &s.domains.friend
+    };
+    let url = format!(
+        "{}/api/friend/read-contact-tab?{}",
+        host.trim_end_matches('/'),
+        s.common_params()
+    );
+    let enc = s.encoded_params(&body)?;
+    let resp = s.post_form(&url, format!("params={enc}")).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
+/// Last contacts-tab read timestamp (`GET {friend}/api/friend/last-read-contact-tab`, `cmd 12230`).
+pub async fn fetch_last_read_contacts_tab(s: &Session) -> Result<i64> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let host = if s.domains.friend.is_empty() {
+        "https://tt-profile-wpa.chat.zalo.me"
+    } else {
+        &s.domains.friend
+    };
+    let url = format!(
+        "{}/api/friend/last-read-contact-tab?{}",
+        host.trim_end_matches('/'),
+        s.common_params()
+    );
+    let resp = s.get(&url).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    Ok(parse_last_read_contacts_tab_ts(&dec))
+}
+
+/// Extract the last-read timestamp from `last-read-contact-tab` payloads
+/// (`data.ts`, `data.lastRead`, bare number, or JSON-string `data`).
+pub fn parse_last_read_contacts_tab_ts(resp: &Value) -> i64 {
+    fn pick(v: &Value) -> Option<i64> {
+        match v {
+            Value::Number(n) => n.as_i64().or_else(|| n.as_u64().and_then(|u| i64::try_from(u).ok())),
+            Value::String(s) => s.trim().parse::<i64>().ok(),
+            Value::Object(map) => {
+                value_as_i64(
+                    map.get("ts")
+                        .or_else(|| map.get("lastRead"))
+                        .or_else(|| map.get("last_read"))
+                        .or_else(|| map.get("readTs")),
+                )
+                .or_else(|| map.get("data").and_then(pick))
+            }
+            _ => None,
+        }
+    }
+    pick(resp).unwrap_or(0)
+}
+
+/// Clear unread friend requests (`POST {friend}/api/friend/recommendsv2/read-requests`, `cmd 12232`): `{uids_seen:[...]}`.
+pub async fn clear_unread_friend_requests(s: &Session, uids_seen: &[String]) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    if uids_seen.is_empty() {
+        return Ok(json!({"error_code": 0, "data": {}}));
+    }
+    let clean: Vec<String> = uids_seen
+        .iter()
+        .map(|u| clean_seen_uid_for_status(u))
+        .filter(|u| !u.is_empty() && u != "0")
+        .collect();
+    if clean.is_empty() {
+        return Ok(json!({"error_code": 0, "data": {}}));
+    }
+    let body = obj(&[("uids_seen", json!(clean))]);
+    let host = if s.domains.friend.is_empty() {
+        "https://tt-profile-wpa.chat.zalo.me"
+    } else {
+        &s.domains.friend
+    };
+    let url = format!(
+        "{}/api/friend/recommendsv2/read-requests?{}",
+        host.trim_end_matches('/'),
+        s.common_params()
+    );
+    let enc = s.encoded_params(&body)?;
+    let resp = s.post_form(&url, format!("params={enc}")).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
 /// Send a friend request to a target user (`/api/friend/sendreq`, cmd `11424`).
 pub async fn send_friend_request(s: &Session, to_id: &str, msg: &str) -> Result<Value> {
     if s.login.is_none() {
@@ -19706,6 +19921,28 @@ mod conv_message_status_tests {
         let op: Value = serde_json::from_str(one["param"].as_str().expect("param")).expect("param json");
         assert_eq!(op["data"][0]["tId"], "456");
         assert!(op["data"][0].get("ids").is_none());
+    }
+
+    #[test]
+    fn parses_qr_profiles_and_contacts_ts() {
+        let map = json!({
+            "error_code": 0,
+            "data": {
+                "1001": { "qr_code": "QR1", "qr_url": "https://x/1" },
+                "main": { "qr_url": "https://x/main" }
+            }
+        });
+        let rows = parse_qr_profiles(&map);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].fid, "1001");
+        assert_eq!(rows[0].qr_code, "QR1");
+        assert_eq!(rows[0].qr_url, "https://x/1");
+        let arr = json!({ "data": [{ "fid": "1002", "qrCode": "QR2" }] });
+        let rows = parse_qr_profiles(&arr);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].fid, "1002");
+        assert_eq!(parse_last_read_contacts_tab_ts(&json!({"data":{"ts":1700000000}})), 1700000000);
+        assert_eq!(parse_last_read_contacts_tab_ts(&json!({"data":1700000001})), 1700000001);
     }
 
     #[test]

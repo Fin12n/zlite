@@ -1103,6 +1103,12 @@ pub enum WorkerCmd {
     FetchFriendOnlines,
     /// Suggested conversations (`/api/suggestconvers/list`, cmd 11233).
     FetchSuggestedConversations { language: String },
+    /// QR profile payloads (`/api/friend/mget-qr`, cmd 12128).
+    FetchQrProfiles { fids: Vec<String> },
+    /// Contacts-tab read sync (cmds 12230/12231/12232).
+    FetchLastReadContactsTab,
+    MarkContactsTabRead { ts: i64 },
+    ClearUnreadFriendRequests { uids_seen: Vec<String> },
     FetchGroupMembers {
         group_id: String,
     },
@@ -9256,6 +9262,46 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                 }
                                 ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::FetchQrProfiles { fids } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::fetch_qr_profiles(&s, &fids)
+                                    .await
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::QrProfilesLoaded { result: res });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::FetchLastReadContactsTab => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::fetch_last_read_contacts_tab(&s)
+                                    .await
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::LastReadContactsTabLoaded { result: res });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::MarkContactsTabRead { ts } => {
+                            let session_clone = session.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let _ = crate::chat::mark_contacts_tab_read(&s, ts).await;
+                            });
+                        }
+                        WorkerCmd::ClearUnreadFriendRequests { uids_seen } => {
+                            let session_clone = session.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let _ = crate::chat::clear_unread_friend_requests(&s, &uids_seen).await;
                             });
                         }
                         WorkerCmd::FetchSuggestedConversations { language } => {

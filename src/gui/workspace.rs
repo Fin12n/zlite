@@ -1296,6 +1296,7 @@ impl ZaloGuiApp {
             });
 
         if self.contacts_view_open {
+            self.maybe_sync_contacts_tab_read();
             self.render_contacts_page(ui, pal);
             self.render_profile_popover(ctx, pal);
             self.render_sync_popover(ctx, pal);

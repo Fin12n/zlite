@@ -931,6 +931,9 @@ pub enum WorkerCmd {
     LookupPhone {
         phone: String,
     },
+    LookupUsername {
+        username: String,
+    },
     StartCall {
         partner_id: String,
         partner_name: String,
@@ -8850,6 +8853,29 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
                                             "Không thể gửi lời mời kết bạn tới {user_name}: {e}"
                                         )));
+                                    }
+                                }
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::LookupUsername { username } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                match crate::chat::find_user_by_username(&s, &username).await {
+                                    Ok(profile) => {
+                                        let _ = gui_tx_clone
+                                            .send(GuiEvent::PhoneLookupSuccess(profile));
+                                    }
+                                    Err(e) => {
+                                        crate::logger::log_error(
+                                            "gui::lookup_username",
+                                            &e.to_string(),
+                                        );
+                                        let _ = gui_tx_clone
+                                            .send(GuiEvent::PhoneLookupFailed(e.to_string()));
                                     }
                                 }
                                 ctx_clone.request_repaint();

@@ -2278,8 +2278,12 @@ impl ZaloGuiApp {
                         .trim()
                         .chars()
                         .all(|c| c.is_ascii_digit() || matches!(c, '+' | ' ' | '-' | '.'));
+                let is_username_like_query = !is_phone_like_query
+                    && crate::chat::normalize_username_for_lookup(&self.search_query).is_some()
+                    && self.search_query.trim().len() >= 3
+                    && self.search_query.trim().chars().any(|c| c.is_ascii_alphabetic());
 
-                if is_phone_like_query {
+                if is_phone_like_query || is_username_like_query {
                     let raw_q = self.search_query.trim().to_string();
                     egui::Frame::NONE
                         .fill(pal.primary.linear_multiply(0.14))
@@ -2299,10 +2303,13 @@ impl ZaloGuiApp {
                                 );
                                 ui.vertical(|ui| {
                                     ui.label(
-                                        RichText::new(format!("Tìm Zalo qua SĐT: {raw_q}"))
-                                            .size(12.2)
-                                            .color(pal.text_primary)
-                                            .strong(),
+                                        RichText::new(format!(
+                                            "Tìm Zalo qua {}: {raw_q}",
+                                            if is_phone_like_query { "SĐT" } else { "username" }
+                                        ))
+                                        .size(12.2)
+                                        .color(pal.text_primary)
+                                        .strong(),
                                     );
                                     ui.label(
                                         RichText::new("Nhấn nút Tìm hoặc phím Enter để tra cứu")
@@ -2312,7 +2319,11 @@ impl ZaloGuiApp {
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     let btn = egui::Button::new(
-                                        RichText::new("Tìm SĐT")
+                                        RichText::new(if is_phone_like_query {
+                                            "Tìm SĐT"
+                                        } else {
+                                            "Tìm username"
+                                        })
                                             .size(11.5)
                                             .color(Color32::WHITE)
                                             .strong(),
@@ -2330,8 +2341,14 @@ impl ZaloGuiApp {
                                         self.phone_lookup_error = None;
                                         self.phone_lookup_result = None;
                                         if let Some(tx) = WORKER_TX.get() {
-                                            let _ =
-                                                tx.send(WorkerCmd::LookupPhone { phone: raw_q });
+                                            if is_phone_like_query {
+                                                let _ =
+                                                    tx.send(WorkerCmd::LookupPhone { phone: raw_q });
+                                            } else {
+                                                let _ = tx.send(WorkerCmd::LookupUsername {
+                                                    username: raw_q,
+                                                });
+                                            }
                                         }
                                     }
                                 });

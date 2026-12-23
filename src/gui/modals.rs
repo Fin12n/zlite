@@ -2645,6 +2645,7 @@ impl ZaloGuiApp {
 
         let mut open = true;
         let mut trigger_lookup: Option<String> = None;
+        let mut trigger_username_lookup: Option<String> = None;
         let mut open_chat_user: Option<crate::chat::PhoneLookupResult> = None;
         let mut add_friend_user: Option<(String, String)> = None;
 
@@ -2664,7 +2665,7 @@ impl ZaloGuiApp {
             .show(ctx, |ui| {
                 ui.label(
                     RichText::new(
-                        "Nhập số điện thoại để tìm tài khoản Zalo (VD: 0912345678 hoặc +84...):",
+                        "Nhập số điện thoại hoặc tên người dùng Zalo (VD: 0912345678, +84..., hoặc username):",
                     )
                     .size(12.2)
                     .color(pal.text_secondary),
@@ -2673,7 +2674,7 @@ impl ZaloGuiApp {
 
                 ui.horizontal(|ui| {
                     let te = egui::TextEdit::singleline(&mut self.phone_modal_input)
-                        .hint_text("Số điện thoại Zalo...")
+                        .hint_text("SĐT hoặc username Zalo...")
                         .margin(Margin::symmetric(10, 7))
                         .desired_width(250.0);
                     let resp = ui.add(te);
@@ -2697,7 +2698,15 @@ impl ZaloGuiApp {
                         || enter)
                         && !self.phone_modal_input.trim().is_empty()
                     {
-                        trigger_lookup = Some(self.phone_modal_input.trim().to_string());
+                        let q = self.phone_modal_input.trim().to_string();
+                        let digits = q.chars().filter(|c| c.is_ascii_digit()).count();
+                        let looks_like_phone = digits >= 8
+                            && q.chars().all(|c| c.is_ascii_digit() || matches!(c, '+' | ' ' | '-' | '.'));
+                        if looks_like_phone {
+                            trigger_lookup = Some(q);
+                        } else {
+                            trigger_username_lookup = Some(q);
+                        }
                     }
                 });
 
@@ -2918,6 +2927,14 @@ impl ZaloGuiApp {
             self.phone_lookup_result = None;
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::LookupPhone { phone: phone_q });
+            }
+        }
+        if let Some(username_q) = trigger_username_lookup {
+            self.phone_lookup_loading = true;
+            self.phone_lookup_error = None;
+            self.phone_lookup_result = None;
+            if let Some(tx) = WORKER_TX.get() {
+                let _ = tx.send(WorkerCmd::LookupUsername { username: username_q });
             }
         }
 

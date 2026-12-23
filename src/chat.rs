@@ -8407,6 +8407,17 @@ mod recall_payload_tests {
     }
 
     #[test]
+    fn username_lookup_normalization() {
+        assert_eq!(
+            normalize_username_for_lookup("  nguyen.van_a  ").as_deref(),
+            Some("nguyen.van_a")
+        );
+        assert_eq!(normalize_username_for_lookup(""), None);
+        assert_eq!(normalize_username_for_lookup("co dau cach"), None);
+        assert_eq!(normalize_username_for_lookup(&"x".repeat(129)), None);
+    }
+
+    #[test]
     fn restored_recall_uses_live_client_id_when_archive_has_none() {
         let msg = ChatMessage {
             id: "backup:1".into(),
@@ -13305,6 +13316,76 @@ pub async fn find_user_by_phone(s: &Session, raw_phone: &str) -> Result<PhoneLoo
         friendship,
     })
 }
+pub fn normalize_username_for_lookup(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    if t.is_empty() || t.chars().any(char::is_whitespace) || t.len() > 128 {
+        return None;
+    }
+    Some(t.to_string())
+}
+
+/// Look up a Zalo user profile by username (`getUserByUsername`, cmd `10004`).
+pub async fn find_user_by_username(s: &Session, raw_username: &str) -> Result<PhoneLookupResult> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let username = normalize_username_for_lookup(raw_username)
+        .ok_or_else(|| anyhow::anyhow!("Tên người dùng không hợp lệ"))?;
+    let body = obj(&[
+        ("user_name", json!(username)),
+        ("avatar_size", json!(240)),
+    ]);
+    let enc = s.encoded_params(&body)?;
+    let host = if s.domains.friend.is_empty() {
+        "https://tt-friend-wpa.chat.zalo.me"
+    } else {
+        s.domains.friend.trim_end_matches('/')
+    };
+    let url = format!(
+        "{host}/api/friend/search/by-user-name?{}&params={enc}",
+        s.common_params()
+    );
+    let resp = s.get(&url).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
+        if code != 0 {
+            let err_msg = dec
+                .get("error_message")
+                .and_then(Value::as_str)
+                .unwrap_or("Không tìm thấy tài khoản");
+            anyhow::bail!("{err_msg} (mã {code})");
+        }
+    }
+    let data = dec.get("data").unwrap_or(&dec);
+    let Some(uid) = pick_str(data, &["uid", "userId", "id", "globalId"]) else {
+        anyhow::bail!("Không tìm thấy tài khoản Zalo ứng với tên người dùng này");
+    };
+    let display_name = pick_str(
+        data,
+        &["display_name", "displayName", "zalo_name", "zaloName"],
+    )
+    .unwrap_or_else(|| username.clone());
+    let zalo_name = pick_str(
+        data,
+        &["zalo_name", "zaloName", "display_name", "displayName"],
+    )
+    .unwrap_or_else(|| display_name.clone());
+    let avatar = pick_str(data, &["avatar", "avt"]).unwrap_or_default();
+    let status = pick_str(data, &["status"]).unwrap_or_default();
+    let friendship = check_friendship_status(s, &uid)
+        .await
+        .unwrap_or(FriendshipStatus::Unknown);
+    Ok(PhoneLookupResult {
+        user_id: uid,
+        display_name,
+        zalo_name,
+        phone: username,
+        avatar,
+        status,
+        friendship,
+    })
+}
+
 /// Fetch a group poll (`GET group_poll /api/poll/detail`, cmd `12081`).
 ///
 /// # Errors

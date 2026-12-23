@@ -3564,6 +3564,42 @@ pub(crate) async fn send_group_message_with_client_id(
     send_group_message_with_client_id_and_effect(s, grid, text, now, None).await
 }
 
+/// Parse `@Name` / `@All` tokens in group text into mention entries
+/// (`{uid, pos, len, type}`), resolving names against member display names.
+pub fn parse_group_mentions(text: &str, members: &[(String, String)]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    let mut search_from = 0usize;
+    while let Some(rel) = text[search_from..].find('@') {
+        let at = search_from + rel;
+        let rest = &text[at + 1..];
+        if rest.is_empty() {
+            break;
+        }
+        let mut end = at + 1;
+        for (i, ch) in rest.char_indices() {
+            if ch.is_whitespace() {
+                end = at + 1 + i;
+                break;
+            }
+            end = at + 1 + i + ch.len_utf8();
+        }
+        if end == at + 1 {
+            end = text.len();
+        }
+        let name = &text[at + 1..end];
+        if name.eq_ignore_ascii_case("all") || name.eq_ignore_ascii_case("tatca") {
+            out.push(json!({ "uid": "0", "pos": at, "len": end - at, "type": 1 }));
+        } else if let Some((uid, _)) = members
+            .iter()
+            .find(|(_, n)| n.trim().eq_ignore_ascii_case(name.trim()))
+        {
+            out.push(json!({ "uid": uid, "pos": at, "len": end - at, "type": 0 }));
+        }
+        search_from = end.max(at + 1);
+    }
+    out
+}
+
 /// Send a group text message with an explicit client ID and optional [`TextEffect`].
 pub(crate) async fn send_group_message_with_client_id_and_effect(
     s: &Session,
@@ -3572,6 +3608,23 @@ pub(crate) async fn send_group_message_with_client_id_and_effect(
     now: u64,
     text_effect: Option<&TextEffect>,
 ) -> Result<Value> {
+    send_group_message_with_mentions(s, grid, text, now, text_effect, &[]).await
+}
+
+/// Send a group text message, routing through `/api/group/mention` (cmd 11198)
+/// when `mentions` is non-empty.
+pub(crate) async fn send_group_message_with_mentions(
+    s: &Session,
+    grid: &str,
+    text: &str,
+    now: u64,
+    text_effect: Option<&TextEffect>,
+    mentions: &[Value],
+) -> Result<Value> {
+    if !mentions.is_empty() && text_effect.is_none() {
+        let (clean_text, _) = extract_zalo_rtf_text_properties_with_effect(text, None);
+        return send_group_mention_message(s, grid, &clean_text, now, mentions).await;
+    }
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
@@ -3650,6 +3703,53 @@ pub(crate) async fn send_group_message_with_client_id_and_effect(
         }
     }
     Ok(resp)
+}
+
+/// Build a group mention body (cmd 11198, Zalo PC `sendMentionMessage`):
+/// `{grid, message, clientId, mentionInfo: JSON, language, visibility}`.
+pub fn build_group_mention_body(grid: &str, text: &str, client_id: u64, mentions: &[Value]) -> Value {
+    obj(&[
+        ("grid", json!(canonical_group_id(grid))),
+        ("message", json!(text)),
+        ("clientId", json!(client_id)),
+        ("mentionInfo", json!(serde_json::to_string(&mentions).unwrap_or_else(|_| "[]".into()))),
+        ("language", json!("vi")),
+        ("visibility", json!(0)),
+    ])
+}
+
+/// Send a group mention message (`POST {group}/api/group/mention`, cmd 11198).
+pub async fn send_group_mention_message(
+    s: &Session,
+    grid: &str,
+    text: &str,
+    client_id: u64,
+    mentions: &[Value],
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    if mentions.is_empty() {
+        anyhow::bail!("thiếu thông tin mention");
+    }
+    let body = build_group_mention_body(grid, text, client_id, mentions);
+    let params = s.encoded_params(&body)?;
+    let url = format!(
+        "{}/api/group/mention?{}",
+        s.domains.group.trim_end_matches('/'),
+        s.common_params()
+    );
+    let resp = s.post_form(&url, format!("params={params}")).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
+        if code != 0 {
+            anyhow::bail!(
+                "mention error {code}: {}",
+                dec.get("error_message").and_then(Value::as_str).unwrap_or("")
+            );
+        }
+    }
+    Ok(dec)
 }
 
 /// Format a byte count into a human-readable size string (e.g. `"1.4 MB"`, `"320 KB"`).
@@ -21285,6 +21385,20 @@ mod conv_message_status_tests {
         let op: Value = serde_json::from_str(one["param"].as_str().expect("param")).expect("param json");
         assert_eq!(op["data"][0]["tId"], "456");
         assert!(op["data"][0].get("ids").is_none());
+    }
+
+    #[test]
+    fn builds_group_mention_body_and_parse() {
+        let body = build_group_mention_body("g123", "hi @All", 42, &[json!({"uid": "0", "pos": 3, "len": 4, "type": 1})]);
+        assert_eq!(body["grid"], "123");
+        assert_eq!(body["clientId"], 42);
+        let info: Value = serde_json::from_str(body["mentionInfo"].as_str().expect("mentionInfo")).expect("mention json");
+        assert_eq!(info[0]["uid"], "0");
+        let parsed = parse_group_mentions("hi @An và @All", &[("1001".into(), "An".into())]);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0]["uid"], "1001");
+        assert_eq!(parsed[1]["uid"], "0");
+        assert_eq!(parsed[1]["pos"], 11);
     }
 
     #[test]

@@ -7153,7 +7153,15 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
 
                                 let res = if is_group {
-                                    crate::chat::send_group_message_with_client_id(&s, &to_id, &text, client_id).await
+                                    let mentions = crate::chat::parse_group_mentions(&text, &[]);
+                                    if !mentions.is_empty() && text.contains('@') {
+                                        crate::chat::send_group_message_with_mentions(
+                                            &s, &to_id, &text, client_id, None, &mentions,
+                                        )
+                                        .await
+                                    } else {
+                                        crate::chat::send_group_message_with_client_id(&s, &to_id, &text, client_id).await
+                                    }
                                 } else {
                                     crate::chat::send_message_with_client_id(&s, &to_id, &text, client_id).await
                                 };

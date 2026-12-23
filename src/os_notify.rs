@@ -1330,7 +1330,7 @@ mod windows_taskbar_badge {
         LAST_HWND.store(0, Ordering::Relaxed);
     }
 
-    unsafe fn create_hicon_from_bgra(bgra: &[u8], size: i32) -> HICON {
+    pub(super) unsafe fn create_hicon_from_bgra(bgra: &[u8], size: i32) -> HICON {
         let mut bmi: BITMAPINFO = std::mem::zeroed();
         bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
         bmi.bmiHeader.biWidth = size;
@@ -1349,7 +1349,9 @@ mod windows_taskbar_badge {
         }
         std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits as *mut u8, bgra.len());
 
-        let hbm_mask = CreateBitmap(size, size, 1, 1, null());
+        let mask_stride = ((size as usize + 31) / 32) * 4;
+        let mask_bytes = vec![0u8; mask_stride * (size as usize)];
+        let hbm_mask = CreateBitmap(size, size, 1, 1, mask_bytes.as_ptr() as *const c_void);
         let info = ICONINFO {
             fIcon: 1,
             xHotspot: 0,
@@ -1474,6 +1476,22 @@ mod dock_badge_tests {
                 .count();
             assert!(white_pixels > 10, "count {count} must draw white glyph pixels");
             assert!(red_pixels > 200, "count {count} must draw red circle background");
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_taskbar_badge_hicon_and_com_init() {
+        let bgra = render_taskbar_badge_bgra(7).expect("badge bgra");
+        let hicon = unsafe {
+            super::windows_taskbar_badge::create_hicon_from_bgra(
+                &bgra,
+                TASKBAR_BADGE_SIZE as i32,
+            )
+        };
+        assert!(!hicon.is_null(), "CreateIconIndirect must return a valid HICON");
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon(hicon);
         }
     }
 }

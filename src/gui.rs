@@ -451,6 +451,8 @@ mod win32_frameless {
     extern "system" {
         fn WindowFromDC(hdc: usize) -> usize;
         fn GetActiveWindow() -> usize;
+        fn GetForegroundWindow() -> usize;
+        fn IsIconic(hwnd: usize) -> i32;
         fn EnumThreadWindows(
             dw_thread_id: u32,
             lpfn: unsafe extern "system" fn(usize, isize) -> i32,
@@ -845,6 +847,18 @@ mod win32_frameless {
             );
         }
         state.matched
+    }
+
+    pub(super) fn is_window_truly_foreground(hwnd: usize) -> bool {
+        if hwnd == 0 {
+            return false;
+        }
+        unsafe {
+            IsWindow(hwnd) != 0
+                && IsWindowVisible(hwnd) != 0
+                && IsIconic(hwnd) == 0
+                && GetForegroundWindow() == hwnd
+        }
     }
 
     pub(super) fn is_valid_window(hwnd: usize) -> bool {
@@ -3647,6 +3661,8 @@ pub struct ZaloGuiApp {
     notified_msg_ids: HashSet<String>,
     /// Last message ID (`gmi`) sent via `seenv2` per thread to avoid duplicate read-receipt calls.
     last_sent_seen: HashMap<String, String>,
+    /// True only after the user explicitly interacts with the active chat while the window is foreground.
+    user_engaged_active_thread: bool,
     /// `(uin, banner progress)`: persisted so replayed reactions do not re-banner.
     reaction_banner_mark: (String, crate::reactions::BannerMark),
     link_metadata_cache: HashMap<String, crate::chat::LinkMetadata>,
@@ -4284,6 +4300,7 @@ impl ZaloGuiApp {
             reaction_unread_counts: HashMap::new(),
             notified_msg_ids: HashSet::new(),
             last_sent_seen: HashMap::new(),
+            user_engaged_active_thread: false,
             reaction_banner_mark: (String::new(), Default::default()),
             link_metadata_cache: HashMap::new(),
             loading_link_previews: HashSet::new(),
@@ -6456,9 +6473,16 @@ impl ZaloGuiApp {
         }
     }
 
-    /// Return whether the window is effectively focused (always false while locked).
+    /// Return whether the window is effectively focused (always false while locked or backgrounded).
     pub(super) fn effective_window_focused(&self, ctx: &egui::Context) -> bool {
-        combine_effective_focus(ctx.input(|i| i.focused), self.app_locked)
+        if !combine_effective_focus(ctx.input(|i| i.focused), self.app_locked) {
+            return false;
+        }
+        #[cfg(target_os = "windows")]
+        if self.win_hwnd != 0 && !win32_frameless::is_window_truly_foreground(self.win_hwnd) {
+            return false;
+        }
+        true
     }
 
     /// Return whether notification previews and toast text must be masked while locked.
@@ -6666,9 +6690,16 @@ impl ZaloGuiApp {
         self.dispatch_seen_receipt_target(target);
     }
 
-    /// Clear active thread's unread badge and advance its read-point when focused (#146).
+    /// Clear active thread's unread badge and advance its read-point when focused and user-engaged (#146).
     fn mark_active_thread_read_if_focused(&mut self, ctx: &egui::Context) {
         if !self.effective_window_focused(ctx) {
+            self.user_engaged_active_thread = false;
+            return;
+        }
+        if ctx.input(|i| i.pointer.any_pressed() || !i.keys_down.is_empty()) {
+            self.user_engaged_active_thread = true;
+        }
+        if !self.user_engaged_active_thread {
             return;
         }
         let Some((tid, hidden)) = self
@@ -7470,7 +7501,10 @@ impl ZaloGuiApp {
                                         if self.notified_msg_ids.len() > 8192 {
                                             self.notified_msg_ids.clear();
                                         }
-                                        if existing.id == active_tid && is_focused {
+                                        if existing.id == active_tid
+                                            && is_focused
+                                            && self.user_engaged_active_thread
+                                        {
                                             for (mid, _, _) in &fresh_unread_ids {
                                                 self.notified_msg_ids.insert(mid.clone());
                                             }

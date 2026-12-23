@@ -7962,6 +7962,80 @@ pub async fn renew_media_link(
     parse_renew_link_result(&dec)
 }
 
+/// Build a `photo_url` send (`cmd 11775` 1-1 / `cmd 11830` group, Zalo PC
+/// `sendPhotoByUrl`): forward a photo by CDN URL without re-uploading bytes.
+pub fn build_photo_url_body(
+    to_id: &str,
+    is_group: bool,
+    title: &str,
+    ori_url: &str,
+    thumb_url: &str,
+    hd_url: &str,
+    width: u64,
+    height: u64,
+    client_id: u64,
+) -> Value {
+    let clean = clean_forward_target_id(to_id);
+    let mut body = json!({
+        "clientId": client_id.to_string(),
+        "title": title,
+        "oriUrl": ori_url,
+        "thumbUrl": thumb_url,
+        "hdUrl": hd_url,
+        "width": width,
+        "height": height,
+        "properties": json!({}).to_string(),
+    });
+    if is_group {
+        body.as_object_mut().map(|m| {
+            m.insert("grid".into(), json!(clean));
+            m.insert("visibility".into(), json!(0));
+        });
+    } else {
+        body.as_object_mut().map(|m| {
+            m.insert("toId".into(), json!(clean));
+        });
+    }
+    body
+}
+
+/// Send a photo by CDN URL (`POST {file}/api/(message|group)/photo_url`).
+pub async fn send_photo_by_url(
+    s: &Session,
+    to_id: &str,
+    is_group: bool,
+    title: &str,
+    ori_url: &str,
+    thumb_url: &str,
+    hd_url: &str,
+    width: u64,
+    height: u64,
+    client_id: u64,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    if ori_url.trim().is_empty() {
+        anyhow::bail!("thiếu url ảnh");
+    }
+    let body = build_photo_url_body(
+        to_id, is_group, title, ori_url, thumb_url, hd_url, width, height, client_id,
+    );
+    let path = if is_group {
+        "/api/group/photo_url"
+    } else {
+        "/api/message/photo_url"
+    };
+    let enc = s.encoded_params(&body)?;
+    let url = format!(
+        "{}{path}?{}",
+        s.domains.file.trim_end_matches('/'),
+        s.common_params()
+    );
+    let resp = s.post_form(&url, format!("params={enc}")).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
 /// Forward a message or sticker to another conversation (`forwardMultiMessage` @ `compact-app-pc.js:14323900`).
 pub async fn forward_message(
     s: &Session,
@@ -8161,6 +8235,28 @@ pub async fn forward_message_with_client_id(
                     None
                 };
                 if let Some(fresh_url) = fresh.filter(|u| is_safe_external_image_url(u) || is_zalo_photo_cdn_url(u)) {
+                    if msg.kind == crate::message_model::MessageKind::Photo {
+                        let caption = if clean_text == "[Hình ảnh]" { "" } else { clean_text };
+                        let thumb = if renewed.thumb.is_empty() { fresh_url.clone() } else { renewed.thumb.clone() };
+                        let hd = if renewed.hd.is_empty() { fresh_url.clone() } else { renewed.hd.clone() };
+                        if send_photo_by_url(
+                            s,
+                            target_id,
+                            target_is_group,
+                            caption,
+                            &fresh_url,
+                            &thumb,
+                            &hd,
+                            0,
+                            0,
+                            now,
+                        )
+                        .await
+                        .is_ok()
+                        {
+                            return Ok(json!({"error_code": 0, "data": {"clientId": now.to_string()}}));
+                        }
+                    }
                     if let Ok(resp_dl) = s.http.get(&fresh_url).send().await {
                         if let Ok(bytes) = resp_dl.bytes().await {
                             if !bytes.is_empty() {
@@ -20171,6 +20267,20 @@ mod conv_message_status_tests {
         let op: Value = serde_json::from_str(one["param"].as_str().expect("param")).expect("param json");
         assert_eq!(op["data"][0]["tId"], "456");
         assert!(op["data"][0].get("ids").is_none());
+    }
+
+    #[test]
+    fn builds_photo_url_bodies() {
+        let one = build_photo_url_body("u456", false, "cap", "https://x/o.jpg", "https://x/t.jpg", "https://x/h.jpg", 800, 600, 99);
+        assert_eq!(one["toId"], "u456");
+        assert_eq!(one["clientId"], "99");
+        assert_eq!(one["oriUrl"], "https://x/o.jpg");
+        assert_eq!(one["width"], 800);
+        assert!(one.get("grid").is_none());
+        let grp = build_photo_url_body("g123", true, "", "https://x/o.jpg", "https://x/t.jpg", "https://x/h.jpg", 0, 0, 7);
+        assert_eq!(grp["grid"], "123");
+        assert_eq!(grp["visibility"], 0);
+        assert!(grp.get("toId").is_none());
     }
 
     #[test]

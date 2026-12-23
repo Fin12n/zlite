@@ -4468,6 +4468,21 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     Ok(list) => (list, None),
                                     Err(e) => (Vec::new(), Some(e.to_string())),
                                 };
+                                if !is_group && error.is_none() {
+                                    if let Ok(oneone) = crate::chat::list_oneone_board_items(
+                                        &s, &thread_id, 0, 0, 50, 0, 0,
+                                    )
+                                    .await
+                                    {
+                                        let existing: std::collections::HashSet<String> =
+                                            topics.iter().map(|t| t.id.clone()).collect();
+                                        for topic in oneone {
+                                            if !existing.contains(topic.id.as_str()) {
+                                                topics.push(topic);
+                                            }
+                                        }
+                                    }
+                                }
                                 if is_group && error.is_none() {
                                     if let Ok(reminders) = crate::chat::list_group_reminders(
                                         &s, &thread_id, 0, 0, 50, 0, 0,

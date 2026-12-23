@@ -16354,6 +16354,123 @@ pub async fn list_group_reminders(
     Ok(parse_board_topics(&dec))
 }
 
+/// Build the 1-1 board list body (`cmd 12432`): query JSON-stringified in `objectData`.
+pub fn oneone_board_list_body(
+    uid: &str,
+    board_type: i64,
+    page: i64,
+    count: i64,
+    last_id: i64,
+    last_type: i64,
+) -> Value {
+    let object_data = json!({
+        "uid": clean_seen_uid_for_status(uid),
+        "board_type": board_type,
+        "page": page,
+        "count": count,
+        "last_id": last_id,
+        "last_type": last_type,
+    })
+    .to_string();
+    json!({ "objectData": object_data })
+}
+
+/// Fetch 1-1 board items (`GET group_board /api/board/oneone/list`, cmd `12432`).
+pub async fn list_oneone_board_items(
+    s: &Session,
+    uid: &str,
+    board_type: i64,
+    page: i64,
+    count: i64,
+    last_id: i64,
+    last_type: i64,
+) -> Result<Vec<BoardTopic>> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = oneone_board_list_body(uid, board_type, page, count, last_id, last_type);
+    let params = s.encoded_params(&body)?;
+    let url = format!(
+        "{}/api/board/oneone/list?{}&params={params}",
+        crate::endpoints::GROUP_BOARD,
+        s.common_params()
+    );
+    let dec = board_get_json(s, &url).await?;
+    Ok(parse_board_topics(&dec))
+}
+
+/// Reorder pinned topics (`POST group_board /api/board/pin/update`, cmd `12002`):
+/// `{groupId, topics, boardVersion}`.
+pub async fn reorder_pinned_topics(
+    s: &Session,
+    group_id: &str,
+    topics: &[String],
+    board_version: i64,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({
+        "groupId": board_grid(group_id, true),
+        "topics": topics,
+        "boardVersion": board_version,
+    });
+    let params = s.encoded_params(&body)?;
+    let url = format!(
+        "{}/api/board/pin/update?{}",
+        crate::endpoints::GROUP_BOARD,
+        s.common_params()
+    );
+    let resp = s.post_form(&url, format!("params={params}")).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(dec)
+}
+
+/// Update a group board topic (`POST group_board /api/board/topic/updatev2`,
+/// cmd `12008`). `pin_act`: 1 = pin, 2 = unpin (bundle `h.pinAct`).
+pub async fn update_group_board_topic_v2(
+    s: &Session,
+    group_id: &str,
+    topic_type: i64,
+    color: i64,
+    emoji: &str,
+    start_time: i64,
+    duration: i64,
+    params: &Value,
+    topic_id: &str,
+    repeat: i64,
+    pin_act: Option<i64>,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let mut body = json!({
+        "grid": board_grid(group_id, true),
+        "type": topic_type,
+        "color": color,
+        "emoji": emoji,
+        "startTime": start_time,
+        "duration": duration,
+        "params": params.to_string(),
+        "topicId": topic_id.trim(),
+        "repeat": repeat,
+        "imei": s.imei,
+    });
+    if let Some(act) = pin_act {
+        body.as_object_mut()
+            .map(|m| m.insert("pinAct".into(), json!(act)));
+    }
+    let params_enc = s.encoded_params(&body)?;
+    let url = format!(
+        "{}/api/board/topic/updatev2?{}",
+        crate::endpoints::GROUP_BOARD,
+        s.common_params()
+    );
+    let resp = s.post_form(&url, format!("params={params_enc}")).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(dec)
+}
+
 /// Fetch the pinned board items of a conversation, so pins made elsewhere show up here too.
 pub async fn list_board_topics(
     s: &Session,
@@ -20969,6 +21086,17 @@ mod conv_message_status_tests {
         let op: Value = serde_json::from_str(one["param"].as_str().expect("param")).expect("param json");
         assert_eq!(op["data"][0]["tId"], "456");
         assert!(op["data"][0].get("ids").is_none());
+    }
+
+    #[test]
+    fn builds_oneone_board_list_body() {
+        let body = oneone_board_list_body("u789", 0, 1, 20, 0, 0);
+        let inner: Value = serde_json::from_str(body["objectData"].as_str().expect("objectData")).expect("inner");
+        assert_eq!(inner["uid"], "789");
+        assert_eq!(inner["board_type"], 0);
+        assert_eq!(inner["page"], 1);
+        assert_eq!(inner["count"], 20);
+        assert!(body.get("imei").is_none());
     }
 
     #[test]

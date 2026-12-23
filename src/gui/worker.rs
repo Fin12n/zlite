@@ -915,6 +915,9 @@ pub enum WorkerCmd {
     ParseLinkPreview {
         url: String,
     },
+    ScanUrl {
+        url: String,
+    },
     TranslateMessage {
         thread_id: String,
         msg_id: String,
@@ -8151,6 +8154,22 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     &RepaintWakeup::from_ctx(&ctx_clone),
                                 )
                                 .await;
+                            });
+                        }
+                        WorkerCmd::ScanUrl { url } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::scan_url_is_safe(&s, &url)
+                                    .await
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::UrlScanFinished {
+                                    url: url.clone(),
+                                    result: res,
+                                });
+                                ctx_clone.request_repaint();
                             });
                         }
                         WorkerCmd::ParseLinkPreview { url } => {

@@ -383,6 +383,15 @@ pub(super) fn render_call_card_widget(
     action
 }
 
+pub(super) fn request_scan_url_open(url: &str) {
+    let Some(normalized) = crate::chat::normalize_scan_url(url) else {
+        return;
+    };
+    if let Some(tx) = WORKER_TX.get() {
+        let _ = tx.send(WorkerCmd::ScanUrl { url: normalized });
+    }
+}
+
 /// Open a URL in the user's default system browser. Trả `Err` thân thiện để
 /// caller toast cho user thay vì fail im lặng (#107).
 pub(super) fn open_external_url(url: &str) -> Result<(), String> {
@@ -2006,7 +2015,7 @@ fn render_markdown_inline_rich_opts_impl(
                 .on_hover_text(url)
                 .clicked()
             {
-                let _ = open_external_url(url);
+                request_scan_url_open(url);
             }
         } else {
             ui.add(egui::Label::new(job).wrap());
@@ -2042,7 +2051,7 @@ fn render_markdown_inline_rich_opts_impl(
                         .on_hover_text(url.as_str())
                         .clicked()
                     {
-                        let _ = open_external_url(url);
+                        request_scan_url_open(url);
                     }
                 }
                 InlineMdRun::Mention(s) if !is_all_mention(s) => {
@@ -3593,7 +3602,7 @@ pub(super) fn render_message_body(
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .on_hover_text(&url);
                 if resp.clicked() {
-                    let _ = open_external_url(&url);
+                    request_scan_url_open(&url);
                 }
                 rendered_thumb = true;
             }
@@ -3659,7 +3668,7 @@ pub(super) fn render_message_body(
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .on_hover_text(&url);
                 if link_resp.clicked() {
-                    let _ = open_external_url(&url);
+                    request_scan_url_open(&url);
                 }
                 if !domain.is_empty() && domain != display_title {
                     ui.add_space(1.0);
@@ -3723,7 +3732,7 @@ pub(super) fn render_message_body(
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text(&url);
             if resp.clicked() {
-                let _ = open_external_url(&url);
+                request_scan_url_open(&url);
             }
             ui.add_space(5.0);
         } else if is_remote && !failed_stickers.contains_key(&key) {
@@ -3771,7 +3780,7 @@ pub(super) fn render_message_body(
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(&url);
         if title_resp.clicked() {
-            let _ = open_external_url(&url);
+            request_scan_url_open(&url);
         }
     }
 
@@ -3803,7 +3812,7 @@ pub(super) fn render_message_body(
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(&url);
         if d_resp.clicked() {
-            let _ = open_external_url(&url);
+            request_scan_url_open(&url);
         }
     }
 
@@ -3823,7 +3832,7 @@ pub(super) fn render_message_body(
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(&url);
     if dom_resp.clicked() {
-        let _ = open_external_url(&url);
+        request_scan_url_open(&url);
     }
     dom_resp.context_menu(|ui| {
         style_context_menu(ui, pal, 164.0);
@@ -4259,7 +4268,7 @@ fn render_oa_rich_card(
                         .on_hover_text(tip);
                     if resp.clicked() {
                         if let Some(u) = primary_url {
-                            let _ = open_external_url(u);
+                            request_scan_url_open(u);
                         } else {
                             action = Some(BubbleAction::OpenImagePopup {
                                 tex_key: key.clone(),
@@ -4398,7 +4407,7 @@ fn render_oa_rich_card(
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text(u);
                     if resp.clicked() {
-                        let _ = open_external_url(u);
+                        request_scan_url_open(u);
                     }
                     attach_url_copy_menu(&resp, u);
                 }
@@ -4580,7 +4589,7 @@ fn render_oa_rich_card(
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text(u);
             if resp.clicked() {
-                let _ = open_external_url(u);
+                request_scan_url_open(u);
             }
             attach_url_copy_menu(&resp, u);
         }
@@ -4616,7 +4625,7 @@ fn render_oa_rich_card(
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text(u);
             if resp.clicked() {
-                let _ = open_external_url(u);
+                request_scan_url_open(u);
             }
             attach_url_copy_menu(&resp, u);
         }
@@ -4684,7 +4693,7 @@ fn render_oa_rich_card(
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .on_hover_text(u);
                         if lbl.clicked() {
-                            let _ = open_external_url(u);
+                            request_scan_url_open(u);
                         }
                         attach_url_copy_menu(&lbl, u);
                     }
@@ -4709,7 +4718,7 @@ fn render_oa_rich_card(
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .on_hover_text(u);
                         if dlbl.clicked() {
-                            let _ = open_external_url(u);
+                            request_scan_url_open(u);
                         }
                         attach_url_copy_menu(&dlbl, u);
                     }
@@ -4753,7 +4762,7 @@ fn render_oa_rich_card(
                                         .on_hover_cursor(CursorIcon::PointingHand)
                                         .on_hover_text(u);
                                     if r.clicked() {
-                                        let _ = open_external_url(u);
+                                        request_scan_url_open(u);
                                     }
                                     attach_url_copy_menu(&r, u);
                                 }
@@ -4785,7 +4794,7 @@ fn render_oa_rich_card(
                                     .on_hover_cursor(CursorIcon::PointingHand)
                                     .on_hover_text(u);
                                 if resp.clicked() {
-                                    let _ = open_external_url(u);
+                                    request_scan_url_open(u);
                                 }
                             }
                         }
@@ -4943,7 +4952,7 @@ fn render_oa_rich_card(
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(u);
         if fresp.clicked() {
-            let _ = open_external_url(u);
+            request_scan_url_open(u);
         }
         attach_url_copy_menu(&fresp, u);
     }
@@ -4991,7 +5000,7 @@ fn render_oa_action_button(
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(u);
         if resp.clicked() {
-            let _ = open_external_url(u);
+            request_scan_url_open(u);
         }
         attach_url_copy_menu(&resp, u);
     } else {

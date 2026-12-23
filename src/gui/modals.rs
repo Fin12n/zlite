@@ -6993,9 +6993,7 @@ impl ZaloGuiApp {
                                                                     .sense(Sense::click()),
                                                                 );
                                                                 if link_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                                                    if let Err(e) = open_external_url(&info.html_url) {
-                                                                        self.show_toast(format!("Lỗi: {e}"));
-                                                                    }
+                                                                    self.open_url_safely(&info.html_url);
                                                                 }
                                                             });
                                                         });
@@ -7987,9 +7985,7 @@ impl ZaloGuiApp {
                                 .on_hover_cursor(CursorIcon::PointingHand)
                                 .clicked()
                             {
-                                if let Err(e) = open_external_url(&info.html_url) {
-                                    self.show_toast(format!("⚠️ {e}"));
-                                }
+                                self.open_url_safely(&info.html_url);
                             }
 
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -17542,9 +17538,7 @@ fn render_markdown_bullet_line(
             .on_hover_text(&url)
             .clicked()
         {
-            if let Err(e) = open_external_url(&url) {
-                return Some(e);
-            }
+            messages::request_scan_url_open(&url);
         }
         None
     } else {

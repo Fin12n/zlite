@@ -1521,6 +1521,10 @@ pub enum GuiEvent {
         items: Vec<crate::chat::StickerItem>,
     },
     LinkPreviewReady(crate::chat::LinkMetadata),
+    UrlScanFinished {
+        url: String,
+        result: Result<bool, String>,
+    },
     MessageTranslated {
         thread_id: String,
         msg_id: String,
@@ -3527,6 +3531,8 @@ pub struct ZaloGuiApp {
     reaction_banner_mark: (String, crate::reactions::BannerMark),
     link_metadata_cache: HashMap<String, crate::chat::LinkMetadata>,
     loading_link_previews: HashSet<String>,
+    url_scan_cache: HashMap<String, bool>,
+    pending_open_url: Option<String>,
     /// Tin đang chờ dịch (translate_request_key) → disable menu Dịch.
     translate_pending: HashSet<String>,
     /// `(thread_id, msg_id)` awaiting an `AiTranslateManual` result.
@@ -4144,6 +4150,8 @@ impl ZaloGuiApp {
             reaction_banner_mark: (String::new(), Default::default()),
             link_metadata_cache: HashMap::new(),
             loading_link_previews: HashSet::new(),
+            url_scan_cache: HashMap::new(),
+            pending_open_url: None,
             translate_pending: HashSet::new(),
             pending_ai_translate: None,
             translate_generation: HashMap::new(),
@@ -9119,6 +9127,33 @@ impl ZaloGuiApp {
                         self.persist_threads_async();
                     }
                 }
+                GuiEvent::UrlScanFinished { url, result } => {
+                    let key = crate::chat::normalize_scan_url(&url).unwrap_or_else(|| url.clone());
+                    match result {
+                        Ok(safe) => {
+                            self.url_scan_cache.insert(key.clone(), safe);
+                            if self.pending_open_url.as_deref() == Some(key.as_str()) {
+                                self.pending_open_url = None;
+                                if safe {
+                                    match messages::open_external_url(&key) {
+                                        Ok(()) => {}
+                                        Err(e) => self.show_toast(e),
+                                    }
+                                } else {
+                                    self.show_toast(
+                                        "Liên kết không an toàn — đã chặn mở (Zalo scanurl)",
+                                    );
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            if self.pending_open_url.as_deref() == Some(key.as_str()) {
+                                self.pending_open_url = None;
+                            }
+                            self.show_toast(format!("Không kiểm tra được liên kết: {e}"));
+                        }
+                    }
+                }
                 GuiEvent::MessageTranslated {
                     thread_id,
                     msg_id,
@@ -13669,6 +13704,31 @@ impl ZaloGuiApp {
             let _ = tx.send(WorkerCmd::SwitchAccount {
                 target_uin: prev_uin,
             });
+        }
+    }
+
+    pub(super) fn open_url_safely(&mut self, url: &str) {
+        let Some(normalized) = crate::chat::normalize_scan_url(url) else {
+            self.show_toast("Liên kết không hợp lệ");
+            return;
+        };
+        if let Some(&safe) = self.url_scan_cache.get(&normalized) {
+            if safe {
+                match messages::open_external_url(&normalized) {
+                    Ok(()) => {}
+                    Err(e) => self.show_toast(e),
+                }
+            } else {
+                self.show_toast("Liên kết không an toàn — đã chặn mở (Zalo scanurl)");
+            }
+            return;
+        }
+        self.pending_open_url = Some(normalized.clone());
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::ScanUrl { url: normalized });
+        } else {
+            self.pending_open_url = None;
+            self.show_toast("Chưa kết nối được để kiểm tra liên kết");
         }
     }
 

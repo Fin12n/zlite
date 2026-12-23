@@ -2094,7 +2094,7 @@ impl ZaloGuiApp {
                                                         if let Some(u) = &row.url {
                                                             if btn_secondary(ui, "Mở", pal).clicked()
                                                             {
-                                                                let _ = open_external_url(u);
+                                                                let _ = self.open_url_safely(u);
                                                             }
                                                         }
                                                     },

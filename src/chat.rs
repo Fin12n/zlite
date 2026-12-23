@@ -5710,6 +5710,64 @@ pub fn is_placeholder_zalo_thumb(thumb: &str) -> bool {
         || thumb.contains("aHR0cHM6Ly9yZXMtemFsby56YWRuLnZuL3VwbG9hZC9tZWRpYS8yMDE5LzEwLzE1L2ZlZWRfdGh1bWJfbGlua19fMV9fMTU3MTEzMzEyMjc3OF85Mzc4MC5wbmc=")
 }
 
+pub fn scan_url_is_safe_value(val: &Value) -> bool {
+    fn find_is_safe(v: &Value) -> Option<bool> {
+        match v {
+            Value::Object(map) => {
+                if let Some(b) = map.get("isSafe").and_then(Value::as_bool) {
+                    return Some(b);
+                }
+                map.values().find_map(find_is_safe)
+            }
+            Value::Array(arr) => arr.iter().find_map(find_is_safe),
+            Value::String(s) => serde_json::from_str::<Value>(s).ok().and_then(|p| find_is_safe(&p)),
+            _ => None,
+        }
+    }
+    find_is_safe(val).unwrap_or(false)
+}
+
+pub fn normalize_scan_url(raw_url: &str) -> Option<String> {
+    let t = raw_url.trim();
+    if t.is_empty() || t.chars().any(char::is_whitespace) {
+        return None;
+    }
+    if let Some(rest) = t.strip_prefix("http://").or_else(|| t.strip_prefix("https://")) {
+        if rest.contains('.') {
+            Some(t.to_string())
+        } else {
+            None
+        }
+    } else if t.contains('.') && !t.contains("://") {
+        Some(format!("https://{t}"))
+    } else {
+        None
+    }
+}
+
+/// Ask Zalo whether a URL is safe to open (`POST file /api/message/scanurl`, cmd `12400`).
+pub async fn scan_url_is_safe(s: &Session, raw_url: &str) -> Result<bool> {
+    let url = normalize_scan_url(raw_url)
+        .ok_or_else(|| anyhow::anyhow!("Liên kết không hợp lệ"))?;
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({ "url": url });
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/message/scanurl?{}", s.common_params());
+    let resp = s.post_endpoint_form("file", &path, format!("params={enc}")).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
+        if code != 0 {
+            anyhow::bail!(
+                "scanurl error {code}: {}",
+                dec.get("error_message").and_then(Value::as_str).unwrap_or("")
+            );
+        }
+    }
+    Ok(scan_url_is_safe_value(&dec))
+}
+
 /// Parse rich link metadata (`title`, `desc`, `thumb`, `src`) via Zalo's `/api/message/parselink`
 /// (`cmd 11285`) combined with direct OpenGraph HTML scraping fallback.
 pub async fn parse_link_metadata(s: &Session, raw_url: &str) -> Result<LinkMetadata> {

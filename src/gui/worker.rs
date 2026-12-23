@@ -3271,6 +3271,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             if !react_evs.is_empty() {
                                                 let _ = gui_tx_ws
                                                     .send(GuiEvent::ReactionEventsReceived(react_evs));
+                                                super::URGENT_UI_WAKEUP.store(
+                                                    true,
+                                                    std::sync::atomic::Ordering::Release,
+                                                );
                                                 ctx_ws.request_repaint();
                                             }
                                             let archived_evs =
@@ -3372,6 +3376,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                             epoch: ws_gen,
                                                             threads: ws_threads.clone(),
                                                         },
+                                                    );
+                                                    super::URGENT_UI_WAKEUP.store(
+                                                        true,
+                                                        std::sync::atomic::Ordering::Release,
                                                     );
                                                     ctx_ws.request_repaint();
                                                     let needs_resolve = ws_threads.iter().any(|t| {

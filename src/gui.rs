@@ -11130,7 +11130,11 @@ fn file_uri(path: &str) -> String {
 // Main eframe::App Implementation
 
 /// Longest wait of a hidden window for its next UI pass.
-const HIDDEN_HEARTBEAT: Duration = Duration::from_millis(400);
+const HIDDEN_HEARTBEAT: Duration = Duration::from_millis(150);
+/// Set by background WS tasks when a live message/reaction arrives so hidden/minimized windows
+/// request an immediate UI pass without waiting for `HIDDEN_HEARTBEAT`.
+pub(super) static URGENT_UI_WAKEUP: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 impl eframe::App for ZaloGuiApp {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -11219,6 +11223,9 @@ impl ZaloGuiApp {
         });
         if !hidden || time > self.ui_clock_secs {
             return;
+        }
+        if URGENT_UI_WAKEUP.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            self.hidden_pass_asked = false;
         }
         if std::mem::take(&mut self.hidden_pass_asked) {
             ctx.request_repaint_after(HIDDEN_HEARTBEAT);

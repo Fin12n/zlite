@@ -3587,6 +3587,8 @@ pub struct ZaloGuiApp {
     llm_test_result: Option<String>,
     llm_test_pending: bool,
     profile_menu_open: bool,
+    account_profile_modal_open: bool,
+    account_profile_loading: bool,
     sync_popover_open: bool,
     sync_btn_rect: Option<Rect>,
     /// "Xoá dữ liệu tin nhắn cục bộ" is pending confirmation (#21).
@@ -4236,6 +4238,8 @@ impl ZaloGuiApp {
             llm_test_result: None,
             llm_test_pending: false,
             profile_menu_open: false,
+            account_profile_modal_open: false,
+            account_profile_loading: false,
             sync_popover_open: false,
             sync_btn_rect: None,
             wipe_confirm_open: false,
@@ -5144,6 +5148,24 @@ fn push_thread_chat_notification(
 }
 
 impl ZaloGuiApp {
+    /// Open the centered "Thông tin tài khoản" popup modal and refresh the logged-in profile.
+    pub(super) fn open_account_profile_modal(&mut self, force_refresh: bool) {
+        self.account_profile_modal_open = true;
+        self.profile_menu_open = false;
+        let matches_self = self
+            .feed_profile
+            .as_ref()
+            .is_some_and(|p| p.uid == self.user_uin && !self.user_uin.is_empty());
+        if force_refresh || !matches_self {
+            self.account_profile_loading = true;
+            if let Some(tx) = WORKER_TX.get() {
+                let _ = tx.send(WorkerCmd::FetchSocialProfile {
+                    target_uid: self.user_uin.clone(),
+                });
+            }
+        }
+    }
+
     /// Active UI localization resolved from persisted [`AppSettings::language`].
     pub(super) fn ui_lang(&self) -> UiLang {
         UiLang::from_setting(&self.settings.language)
@@ -6268,6 +6290,8 @@ impl ZaloGuiApp {
         self.feed_modal_open = false;
         self.saved_modal_open = false;
         self.profile_menu_open = false;
+        self.account_profile_modal_open = false;
+        self.account_profile_loading = false;
         self.sync_popover_open = false;
         self.sync_btn_rect = None;
         self.wipe_confirm_open = false;
@@ -10092,6 +10116,7 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::SocialProfileLoaded(res) => {
                     self.feed_loading_profile = false;
+                    self.account_profile_loading = false;
                     match res {
                         Ok(prof) => {
                             self.feed_profile = Some(prof);

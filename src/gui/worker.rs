@@ -8967,10 +8967,16 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
-                                let res = s
-                                    .get_friend_social_profile(&target_uid)
-                                    .await
-                                    .map_err(|e| e.to_string());
+                                let is_self = target_uid.trim().is_empty()
+                                    || s.login
+                                        .as_ref()
+                                        .is_some_and(|l| l.uin == target_uid.trim());
+                                let res = if is_self {
+                                    s.get_my_social_profile().await
+                                } else {
+                                    s.get_friend_social_profile(&target_uid).await
+                                }
+                                .map_err(|e| e.to_string());
                                 let _ = gui_tx_clone.send(GuiEvent::SocialProfileLoaded(res));
                                 ctx_clone.request_repaint();
                             });

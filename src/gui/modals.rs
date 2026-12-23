@@ -924,6 +924,357 @@ fn render_labeled_progress_bar(ui: &mut egui::Ui, frac: f32, label: &str, pal: &
 }
 
 impl ZaloGuiApp {
+    /// Centered Zalo-style "Thông tin tài khoản" popup modal (cover photo, overlapping avatar,
+    /// gender, birthday, Zalo ID, bio, and quick settings/refresh actions).
+    pub(super) fn render_account_profile_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        if !self.account_profile_modal_open {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.account_profile_modal_open = false;
+            return;
+        }
+
+        let lang = self.ui_lang();
+        let screen = ctx.content_rect();
+        let card_w = (screen.width() - 32.0).max(280.0).min(400.0);
+        let mut close_modal = false;
+        let mut refresh_now = false;
+        let mut open_settings_account = false;
+
+        egui::Area::new(Id::new("account_profile_modal_backdrop"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter().rect_filled(
+                    rect,
+                    CornerRadius::ZERO,
+                    Color32::from_black_alpha(150),
+                );
+                if resp.clicked() {
+                    close_modal = true;
+                }
+            });
+
+        let prof_opt = self
+            .feed_profile
+            .as_ref()
+            .filter(|p| p.uid == self.user_uin || self.user_uin.is_empty())
+            .cloned();
+        let display_name = prof_opt
+            .as_ref()
+            .map(|p| p.display_name.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(if self.user_name.is_empty() {
+                "Người dùng Zalo"
+            } else {
+                self.user_name.as_str()
+            })
+            .to_string();
+        let avatar_url = prof_opt
+            .as_ref()
+            .map(|p| p.avatar_url.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(|| self.user_avatar.clone());
+        let cover_url = prof_opt
+            .as_ref()
+            .map(|p| p.cover_url.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(ToOwned::to_owned);
+        let cover_key = cover_url.as_ref().map(|u| {
+            let k = format!("profile_cover_{}", crate::gui::avatar_cache_key(u).unwrap_or_else(|| "me".to_string()));
+            queue_sticker_fetch(
+                &self.sticker_textures,
+                &mut self.loading_stickers,
+                &self.failed_stickers,
+                k.clone(),
+                u.clone(),
+            );
+            k
+        });
+        let gender_text = match prof_opt.as_ref().map(|p| p.gender) {
+            Some(0) => lang.pick("Nam", "Male"),
+            Some(1) => lang.pick("Nữ", "Female"),
+            _ => lang.pick("Chưa cập nhật", "Not set"),
+        };
+        let birthday_text = prof_opt
+            .as_ref()
+            .map(|p| p.sdob.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(lang.pick("Chưa cập nhật", "Not set"))
+            .to_string();
+        let bio_text = prof_opt
+            .as_ref()
+            .map(|p| p.status.trim())
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let zalo_name = prof_opt
+            .as_ref()
+            .map(|p| p.zalo_name.trim())
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+
+        egui::Window::new("account_profile_modal_window")
+            .order(egui::Order::Foreground)
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .default_width(card_w)
+            .frame(
+                egui::Frame::NONE
+                    .fill(pal.bg_elevated)
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .corner_radius(CornerRadius::same(12))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 12],
+                        blur: 32,
+                        spread: 4,
+                        color: Color32::from_black_alpha(150),
+                    })
+                    .inner_margin(Margin::ZERO),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(card_w);
+                egui::Frame::NONE
+                    .inner_margin(Margin::symmetric(16, 12))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(lang.pick("Thông tin tài khoản", "Account Information"))
+                                    .size(15.5)
+                                    .strong()
+                                    .color(pal.text_primary),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let (xr, xresp) =
+                                    ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+                                if xresp.hovered() {
+                                    ui.painter().rect_filled(
+                                        xr,
+                                        CornerRadius::same(6),
+                                        pal.bg_hover,
+                                    );
+                                }
+                                ui.painter().text(
+                                    xr.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    lucide::X,
+                                    FontId::proportional(15.0),
+                                    pal.text_secondary,
+                                );
+                                if xresp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                    close_modal = true;
+                                }
+                            });
+                        });
+                    });
+
+                let cover_h = 152.0_f32;
+                let (cover_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(card_w, cover_h), Sense::hover());
+                if let Some(tex) = cover_key
+                    .as_deref()
+                    .and_then(|k| self.sticker_textures.get(k))
+                {
+                    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                    ui.painter()
+                        .image(tex.id(), cover_rect, uv, Color32::WHITE);
+                } else {
+                    ui.painter().rect_filled(
+                        cover_rect,
+                        CornerRadius::ZERO,
+                        pal.primary.linear_multiply(0.28),
+                    );
+                    ui.painter().rect_filled(
+                        Rect::from_min_max(
+                            Pos2::new(cover_rect.left(), cover_rect.center().y),
+                            cover_rect.max,
+                        ),
+                        CornerRadius::ZERO,
+                        Color32::from_black_alpha(60),
+                    );
+                }
+
+                let (header_row, _) =
+                    ui.allocate_exact_size(Vec2::new(card_w, 56.0), Sense::hover());
+                let av_center = Pos2::new(header_row.left() + 52.0, cover_rect.bottom() + 6.0);
+                ui.painter().circle_filled(av_center, 39.0, pal.bg_elevated);
+                paint_user_avatar(
+                    ui.painter(),
+                    av_center,
+                    36.0,
+                    &display_name,
+                    false,
+                    avatar_url.as_deref(),
+                    &self.sticker_textures,
+                    &mut self.loading_stickers,
+                );
+                ui.painter().circle_stroke(
+                    av_center,
+                    36.5,
+                    Stroke::new(1.5, pal.border),
+                );
+                if self.settings.show_online_status {
+                    let dot = Pos2::new(av_center.x + 25.0, av_center.y + 25.0);
+                    ui.painter().circle_filled(dot, 7.5, pal.bg_elevated);
+                    ui.painter().circle_filled(dot, 5.2, pal.accent_online);
+                }
+                ui.painter().text(
+                    Pos2::new(header_row.left() + 102.0, header_row.top() + 24.0),
+                    egui::Align2::LEFT_CENTER,
+                    truncate_chars(&display_name, 26),
+                    FontId::proportional(17.0),
+                    pal.text_primary,
+                );
+
+                ui.add_space(4.0);
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(ui.min_rect().left(), ui.cursor().top()),
+                        Pos2::new(ui.min_rect().left() + card_w, ui.cursor().top()),
+                    ],
+                    Stroke::new(1.0, pal.border.gamma_multiply(0.65)),
+                );
+
+                egui::Frame::NONE
+                    .inner_margin(Margin::symmetric(16, 14))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(lang.pick("Thông tin cá nhân", "Personal Information"))
+                                    .size(14.0)
+                                    .strong()
+                                    .color(pal.text_primary),
+                            );
+                            if self.account_profile_loading {
+                                ui.add_space(6.0);
+                                ui.spinner();
+                            }
+                        });
+                        ui.add_space(10.0);
+
+                        let label_w = 104.0_f32;
+                        let rows: Vec<(&str, String)> = {
+                            let mut v = vec![
+                                (lang.pick("Giới tính", "Gender"), gender_text.to_string()),
+                                (lang.pick("Ngày sinh", "Birthday"), birthday_text),
+                            ];
+                            if let Some(zn) = zalo_name {
+                                if zn != display_name {
+                                    v.push((lang.pick("Tên Zalo", "Zalo Name"), zn));
+                                }
+                            }
+                            if !self.user_uin.is_empty() {
+                                v.push(("Zalo UIN", self.user_uin.clone()));
+                            }
+                            if let Some(bio) = bio_text {
+                                v.push((lang.pick("Giới thiệu", "Bio"), bio));
+                            }
+                            v
+                        };
+
+                        for (lbl, val) in rows {
+                            ui.horizontal_top(|ui| {
+                                ui.add_sized(
+                                    [label_w, 20.0],
+                                    egui::Label::new(
+                                        RichText::new(lbl).size(13.0).color(pal.text_secondary),
+                                    ),
+                                );
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(val).size(13.0).color(pal.text_primary),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                            ui.add_space(6.0);
+                        }
+
+                        if let Some(ref err) = self.feed_profile_error {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!("Không tải được chi tiết hồ sơ: {err}"))
+                                    .size(11.5)
+                                    .color(pal.danger),
+                            );
+                        }
+
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(lang.pick(
+                                "Chỉ bạn bè có lưu số của bạn trong danh bạ máy xem được số điện thoại của bạn.",
+                                "Only friends who saved your number in their contacts can see your phone number.",
+                            ))
+                            .size(11.5)
+                            .color(pal.text_muted),
+                        );
+                        ui.add_space(12.0);
+                        ui.separator();
+                        ui.add_space(10.0);
+
+                        ui.horizontal(|ui| {
+                            let half_w = ((card_w - 40.0) * 0.5).max(110.0);
+                            if ui
+                                .add_sized(
+                                    [half_w, 34.0],
+                                    egui::Button::new(
+                                        RichText::new(format!(
+                                            "{}  {}",
+                                            lucide::REFRESH,
+                                            lang.pick("Tải lại", "Refresh")
+                                        ))
+                                        .size(13.0)
+                                        .color(pal.text_primary),
+                                    )
+                                    .fill(pal.bg_input)
+                                    .stroke(Stroke::new(1.0, pal.border))
+                                    .corner_radius(CornerRadius::same(8)),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                refresh_now = true;
+                            }
+                            if ui
+                                .add_sized(
+                                    [half_w, 34.0],
+                                    egui::Button::new(
+                                        RichText::new(format!(
+                                            "{}  {}",
+                                            lucide::SETTINGS,
+                                            lang.pick("Cài đặt", "Settings")
+                                        ))
+                                        .size(13.0)
+                                        .color(Color32::WHITE),
+                                    )
+                                    .fill(pal.primary)
+                                    .corner_radius(CornerRadius::same(8)),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                open_settings_account = true;
+                            }
+                        });
+                    });
+            });
+
+        if refresh_now {
+            self.open_account_profile_modal(true);
+        }
+        if open_settings_account {
+            self.account_profile_modal_open = false;
+            self.settings_modal_open = true;
+            self.settings_tab = SettingsTab::Account;
+        } else if close_modal {
+            self.account_profile_modal_open = false;
+        }
+    }
+
     pub(super) fn render_profile_popover(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         if !self.profile_menu_open {
             return;
@@ -1117,8 +1468,7 @@ impl ZaloGuiApp {
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
                         {
-                            self.settings_modal_open = true;
-                            self.settings_tab = SettingsTab::Account;
+                            self.open_account_profile_modal(false);
                             close_menu = true;
                         }
 

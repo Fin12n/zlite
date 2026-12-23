@@ -6706,16 +6706,28 @@ impl ZaloGuiApp {
         let fg = !self.is_parked_in_windows_tray() && self.effective_window_focused(ctx);
         let now = crate::login::unix_now();
         if fg && !self.was_foreground_for_active_ping {
-            if crate::socket::send_active_ping(crate::socket::ACTIVE_STATUS_FIRST_FOREGROUND) {
+            let status = crate::socket::ACTIVE_STATUS_FIRST_FOREGROUND;
+            let ws_ok = crate::socket::send_active_ping(status);
+            if let Some(tx) = WORKER_TX.get() {
+                let _ = tx.send(WorkerCmd::SendActivePing { status });
+            }
+            if ws_ok || WORKER_TX.get().is_some() {
                 self.was_foreground_for_active_ping = true;
                 self.last_active_ping_unix = now;
             }
         } else if fg && now.saturating_sub(self.last_active_ping_unix) >= 60 {
-            if crate::socket::send_active_ping(crate::socket::ACTIVE_STATUS_KEEP_FOREGROUND) {
-                self.last_active_ping_unix = now;
+            let status = crate::socket::ACTIVE_STATUS_KEEP_FOREGROUND;
+            let _ = crate::socket::send_active_ping(status);
+            if let Some(tx) = WORKER_TX.get() {
+                let _ = tx.send(WorkerCmd::SendActivePing { status });
             }
+            self.last_active_ping_unix = now;
         } else if !fg && self.was_foreground_for_active_ping {
-            let _ = crate::socket::send_active_ping(crate::socket::ACTIVE_STATUS_TO_BACKGROUND);
+            let status = crate::socket::ACTIVE_STATUS_TO_BACKGROUND;
+            let _ = crate::socket::send_active_ping(status);
+            if let Some(tx) = WORKER_TX.get() {
+                let _ = tx.send(WorkerCmd::SendActivePing { status });
+            }
             self.was_foreground_for_active_ping = false;
             self.last_active_ping_unix = now;
         }

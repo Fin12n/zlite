@@ -12467,6 +12467,22 @@ pub async fn get_user_online_status(s: &Session, uid: &str) -> Result<(bool, Str
     Ok((false, format!("Truy cập {days} ngày trước")))
 }
 
+/// Report active presence via HTTP `/api/social/profile/ping` (`cmd 11142`, `Zalo-26.11.12` `active(status)`).
+pub async fn send_profile_active_ping(s: &Session, status: u8) -> Result<Value> {
+    if s.login.is_none() || s.domains.profile.is_empty() {
+        return Ok(json!({}));
+    }
+    let body = obj(&[("status", json!(status)), ("imei", json!(s.imei))]);
+    let enc = s.encoded_params(&body)?;
+    let url = format!(
+        "{}/api/social/profile/ping?{}&params={enc}",
+        s.domains.profile.trim_end_matches('/'),
+        s.common_params()
+    );
+    let resp = s.get(&url).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
 /// Send a friend request to a target user (`/api/friend/sendreq`, cmd `11424`).
 pub async fn send_friend_request(s: &Session, to_id: &str, msg: &str) -> Result<Value> {
     if s.login.is_none() {

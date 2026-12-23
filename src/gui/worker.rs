@@ -1212,6 +1212,9 @@ pub enum WorkerCmd {
     SendSeen {
         target: crate::chat::SeenReceiptTarget,
     },
+    SendActivePing {
+        status: u8,
+    },
     SwitchAccount {
         target_uin: String,
     },
@@ -9974,6 +9977,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
                                 let _ = crate::chat::send_seen_v2_target(&s, &target).await;
+                            });
+                        }
+                        WorkerCmd::SendActivePing { status } => {
+                            let session_clone = session.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let _ = crate::chat::send_profile_active_ping(&s, status).await;
                             });
                         }
                     }

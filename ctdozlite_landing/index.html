@@ -215,12 +215,7 @@ code, .mono { font-family: var(--font-mono); }
   height: 6px;
   border-radius: 50%;
   background: var(--bulb, #FBBF24);
-  animation: xmasTwinkle 2.8s ease-in-out infinite;
-  animation-delay: var(--d, 0s);
-}
-@keyframes xmasTwinkle {
-  0%, 100% { opacity: 0.45; transform: scale(0.88); }
-  50% { opacity: 1; transform: scale(1.12); }
+  opacity: 0.88;
 }
 
 /* Status dot + subtle hero stage float */
@@ -924,10 +919,20 @@ footer {
   .ram-specs { grid-template-columns: repeat(2, 1fr); }
 }
 
+#xmasThreeCanvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  display: none;
+}
+[data-theme="christmas"] #xmasThreeCanvas { display: block; }
+
 @media (prefers-reduced-motion: reduce) {
   html:not([data-motion="full"]) .ribbon-track { transform: none !important; }
   html:not([data-motion="full"]) .stage-float,
-  html:not([data-motion="full"]) .xmas-bulb,
   html:not([data-motion="full"]) .term-cursor { animation: none !important; }
 }
 </style>
@@ -935,6 +940,7 @@ footer {
 <body>
 
 <canvas id="kineticCanvas" aria-hidden="true"></canvas>
+<canvas id="xmasThreeCanvas" aria-hidden="true"></canvas>
 <div class="cursor-glow" aria-hidden="true"></div>
 <div class="scroll-rail" aria-hidden="true"><div class="scroll-rail-fill" id="scrollRail"></div></div>
 
@@ -1767,6 +1773,336 @@ document.addEventListener('DOMContentLoaded', () => {
     scrollTrigger: { trigger: '#download', start: 'top 90%', toggleActions: 'play none none reverse' }
   });
 });
+</script>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.181.2/+esm';
+
+const canvas = document.getElementById('xmasThreeCanvas');
+const html = document.documentElement;
+if (canvas) {
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' });
+  } catch (_) {
+    renderer = null;
+  }
+
+  if (renderer) {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 0.4, 11.5);
+
+    // Balanced winter lighting
+    scene.add(new THREE.HemisphereLight(0xe2f4ff, 0x0b261b, 1.35));
+    const keyLight = new THREE.DirectionalLight(0xfff1d6, 1.45);
+    keyLight.position.set(5, 8, 7);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.65);
+    rimLight.position.set(-6, 4, -4);
+    scene.add(rimLight);
+
+    const mat = (color, roughness = 0.55, metalness = 0.08) =>
+      new THREE.MeshStandardMaterial({ color, roughness, metalness });
+
+    // 1. 3D Christmas Pine Tree + Star + Ornaments + Gift Boxes (bottom-left)
+    const treeGroup = new THREE.Group();
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.26, 0.85, 10), mat(0x6b3e26, 0.85));
+    trunk.position.y = 0.42;
+    treeGroup.add(trunk);
+
+    const tiers = [
+      { r: 1.25, h: 1.35, y: 1.35, c: 0x0f5132 },
+      { r: 1.02, h: 1.25, y: 2.15, c: 0x146c43 },
+      { r: 0.78, h: 1.1, y: 2.88, c: 0x198754 },
+      { r: 0.52, h: 0.85, y: 3.5, c: 0x20a065 }
+    ];
+    tiers.forEach((t) => {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(t.r, t.h, 12), mat(t.c, 0.65));
+      cone.position.y = t.y;
+      treeGroup.add(cone);
+    });
+
+    const starMat = new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.45,
+      roughness: 0.25,
+      metalness: 0.55
+    });
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), starMat);
+    star.position.y = 4.08;
+    treeGroup.add(star);
+
+    const orbColors = [0xf43f5e, 0xfbbf24, 0x38bdf8, 0xfb7185, 0x34d399];
+    const orbGeo = new THREE.SphereGeometry(0.1, 10, 10);
+    for (let i = 0; i < 14; i++) {
+      const tier = tiers[i % 3];
+      const ang = (i * 2.39996) % (Math.PI * 2);
+      const rad = tier.r * 0.74;
+      const orb = new THREE.Mesh(orbGeo, mat(orbColors[i % orbColors.length], 0.25, 0.4));
+      orb.position.set(Math.cos(ang) * rad, tier.y - 0.18 + (i % 2) * 0.18, Math.sin(ang) * rad);
+      treeGroup.add(orb);
+    }
+
+    // Gift boxes under the tree
+    const makeGift = (x, z, s, boxCol, ribCol) => {
+      const g = new THREE.Group();
+      const box = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), mat(boxCol, 0.45));
+      const r1 = new THREE.Mesh(new THREE.BoxGeometry(s + 0.03, s + 0.03, s * 0.2), mat(ribCol, 0.35, 0.2));
+      const r2 = new THREE.Mesh(new THREE.BoxGeometry(s * 0.2, s + 0.03, s + 0.03), mat(ribCol, 0.35, 0.2));
+      g.add(box, r1, r2);
+      g.position.set(x, s * 0.5, z);
+      g.rotation.y = x * 0.7;
+      return g;
+    };
+    treeGroup.add(makeGift(0.88, 0.55, 0.46, 0xe11d48, 0xfbbf24));
+    treeGroup.add(makeGift(-0.82, 0.62, 0.38, 0x0ea5e9, 0xf8fafc));
+    treeGroup.add(makeGift(0.28, 0.95, 0.34, 0xf59e0b, 0xbe123c));
+    scene.add(treeGroup);
+
+    // 2. 3D Snowman with Scarf, Top Hat, Carrot Nose & Waving Arms (bottom-right)
+    const snowmanGroup = new THREE.Group();
+    const snowMat = mat(0xf1f5f9, 0.72, 0.02);
+    const coalMat = mat(0x1e293b, 0.6);
+    const bodyBase = new THREE.Mesh(new THREE.SphereGeometry(0.74, 16, 14), snowMat);
+    bodyBase.position.y = 0.7;
+    const bodyMid = new THREE.Mesh(new THREE.SphereGeometry(0.54, 16, 14), snowMat);
+    bodyMid.position.y = 1.68;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.39, 16, 14), snowMat);
+    head.position.y = 2.46;
+    snowmanGroup.add(bodyBase, bodyMid, head);
+
+    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.09, 10, 20), mat(0xe11d48, 0.55));
+    scarf.rotation.x = Math.PI / 2;
+    scarf.position.y = 2.12;
+    const scarfTail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, 0.08), mat(0xe11d48, 0.55));
+    scarfTail.position.set(0.24, 1.9, 0.32);
+    scarfTail.rotation.z = -0.25;
+    snowmanGroup.add(scarf, scarfTail);
+
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.38, 10), mat(0xf97316, 0.45));
+    nose.rotation.x = Math.PI / 2;
+    nose.position.set(0, 2.46, 0.48);
+    snowmanGroup.add(nose);
+
+    const eyeGeo = new THREE.SphereGeometry(0.048, 8, 8);
+    const eyeL = new THREE.Mesh(eyeGeo, coalMat);
+    eyeL.position.set(-0.14, 2.57, 0.34);
+    const eyeR = new THREE.Mesh(eyeGeo, coalMat);
+    eyeR.position.set(0.14, 2.57, 0.34);
+    snowmanGroup.add(eyeL, eyeR);
+
+    for (let i = 0; i < 3; i++) {
+      const btn = new THREE.Mesh(eyeGeo, coalMat);
+      btn.position.set(0, 1.48 + i * 0.2, 0.52 - Math.abs(i - 1) * 0.03);
+      snowmanGroup.add(btn);
+    }
+
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.06, 16), coalMat);
+    brim.position.y = 2.79;
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.29, 0.44, 16), coalMat);
+    crown.position.y = 3.03;
+    const hatBand = new THREE.Mesh(new THREE.CylinderGeometry(0.295, 0.295, 0.08, 16), mat(0xfbbf24, 0.35, 0.3));
+    hatBand.position.y = 2.86;
+    snowmanGroup.add(brim, crown, hatBand);
+
+    const armMat = mat(0x78350f, 0.85);
+    const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.85, 8), armMat);
+    armL.position.set(-0.74, 1.88, 0.05);
+    armL.rotation.z = 1.05;
+    const armR = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.85, 8), armMat);
+    armR.position.set(0.74, 1.88, 0.05);
+    armR.rotation.z = -1.05;
+    snowmanGroup.add(armL, armR);
+    scene.add(snowmanGroup);
+
+    // 3. 3D Santa Claus & Rudolph Reindeer Sleigh (gliding across upper night sky)
+    const santaSleigh = new THREE.Group();
+    const sleighBody = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.42, 0.56), mat(0xbe123c, 0.4, 0.15));
+    sleighBody.position.set(-0.4, 0.22, 0);
+    const sleighBack = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.48, 0.56), mat(0x9f1239, 0.4));
+    sleighBack.position.set(-0.92, 0.54, 0);
+    const runnerGeo = new THREE.BoxGeometry(1.45, 0.07, 0.06);
+    const runnerMat = mat(0xfbbf24, 0.28, 0.55);
+    const runnerL = new THREE.Mesh(runnerGeo, runnerMat);
+    runnerL.position.set(-0.35, 0.0, 0.26);
+    const runnerR = new THREE.Mesh(runnerGeo, runnerMat);
+    runnerR.position.set(-0.35, 0.0, -0.26);
+    santaSleigh.add(sleighBody, sleighBack, runnerL, runnerR);
+
+    // Santa sitting in sleigh
+    const santaTorso = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 12), mat(0xe11d48, 0.5));
+    santaTorso.position.set(-0.48, 0.62, 0);
+    const santaHead = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 12), mat(0xfed7aa, 0.6));
+    santaHead.position.set(-0.46, 0.96, 0);
+    const santaBeard = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.26, 10), snowMat);
+    santaBeard.rotation.x = Math.PI;
+    santaBeard.rotation.z = 0.25;
+    santaBeard.position.set(-0.32, 0.84, 0);
+    const santaHat = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.38, 10), mat(0xe11d48, 0.5));
+    santaHat.position.set(-0.5, 1.24, 0);
+    santaHat.rotation.z = 0.22;
+    const santaPom = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), snowMat);
+    santaPom.position.set(-0.58, 1.42, 0);
+    const giftBag = new THREE.Mesh(new THREE.SphereGeometry(0.25, 10, 10), mat(0x16a34a, 0.65));
+    giftBag.position.set(-0.8, 0.58, 0);
+    santaSleigh.add(santaTorso, santaHead, santaBeard, santaHat, santaPom, giftBag);
+
+    // Rudolph reindeer pulling the sleigh
+    const deer = new THREE.Group();
+    const deerMat = mat(0x92400e, 0.72);
+    const deerBody = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.34, 0.28), deerMat);
+    deerBody.position.set(0.95, 0.38, 0);
+    const deerHead = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.22), deerMat);
+    deerHead.position.set(1.36, 0.64, 0);
+    const rudolphNose = new THREE.Mesh(
+      new THREE.SphereGeometry(0.065, 8, 8),
+      new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xe11d48, emissiveIntensity: 0.7 })
+    );
+    rudolphNose.position.set(1.52, 0.63, 0);
+    const antlerGeo = new THREE.CylinderGeometry(0.02, 0.025, 0.26, 6);
+    const antlerL = new THREE.Mesh(antlerGeo, mat(0xd6d3d1, 0.6));
+    antlerL.position.set(1.32, 0.86, 0.1);
+    antlerL.rotation.x = 0.35;
+    const antlerR = new THREE.Mesh(antlerGeo, mat(0xd6d3d1, 0.6));
+    antlerR.position.set(1.32, 0.86, -0.1);
+    antlerR.rotation.x = -0.35;
+    const rein = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.025, 0.025), runnerMat);
+    rein.position.set(0.32, 0.56, 0);
+    deer.add(deerBody, deerHead, rudolphNose, antlerL, antlerR, rein);
+    santaSleigh.add(deer);
+    santaSleigh.scale.setScalar(0.66);
+    scene.add(santaSleigh);
+
+    // 4. Deterministic 3D Snowfall Points
+    const snowCount = window.innerWidth < 768 ? 90 : 180;
+    const baseSnow = new Float32Array(snowCount * 3);
+    const snowPos = new Float32Array(snowCount * 3);
+    const snowSpeed = new Float32Array(snowCount);
+    let seed = 12252026;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < snowCount; i++) {
+      baseSnow[i * 3] = (rand() - 0.5) * 20;
+      baseSnow[i * 3 + 1] = (rand() - 0.5) * 12;
+      baseSnow[i * 3 + 2] = (rand() - 0.5) * 8;
+      snowSpeed[i] = 0.45 + rand() * 0.95;
+    }
+    const snowGeo = new THREE.BufferGeometry();
+    snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+    const snowPoints = new THREE.Points(
+      snowGeo,
+      new THREE.PointsMaterial({ color: 0xf8fafc, size: 0.11, transparent: true, opacity: 0.78 })
+    );
+    scene.add(snowPoints);
+
+    const ptr = { x: 0, y: 0 };
+    window.addEventListener('pointermove', (e) => {
+      ptr.x = (e.clientX / Math.max(window.innerWidth, 1) - 0.5) * 2;
+      ptr.y = (e.clientY / Math.max(window.innerHeight, 1) - 0.5) * 2;
+    }, { passive: true });
+
+    const layoutScene = () => {
+      const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+      camera.aspect = aspect;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+      const isNarrow = window.innerWidth < 768;
+      const edgeX = Math.min(Math.max(aspect * 3.4, 2.3), 6.2);
+      const sc = isNarrow ? 0.58 : 0.88;
+      treeGroup.scale.setScalar(sc);
+      treeGroup.position.set(-edgeX, -3.65, -0.6);
+      snowmanGroup.scale.setScalar(sc * 0.92);
+      snowmanGroup.position.set(edgeX, -3.65, -0.4);
+      snowmanGroup.rotation.y = -0.35;
+    };
+    layoutScene();
+    window.addEventListener('resize', layoutScene, { passive: true });
+
+    // Deterministic renderAt(time) compatible with HyperFrames hf-seek
+    function renderAt(time) {
+      if (html.getAttribute('data-theme') !== 'christmas') return;
+      const isFull = html.getAttribute('data-motion') === 'full';
+      const t = isFull ? time : time * 0.25;
+
+      // Tree gentle sway + spinning star
+      treeGroup.rotation.y = Math.sin(t * 0.35) * 0.14;
+      star.rotation.y = t * 1.4;
+
+      // Snowman cheerful wave
+      snowmanGroup.rotation.y = -0.35 + Math.sin(t * 0.7) * 0.12;
+      armL.rotation.z = 1.05 + Math.sin(t * 2.4) * 0.22;
+      armR.rotation.z = -1.05 - Math.sin(t * 2.4 + 0.8) * 0.16;
+
+      // Santa sleigh gliding across upper night sky
+      const cycle = ((t * 0.085) % 1 + 1) % 1;
+      const span = Math.min(Math.max(camera.aspect * 5.2, 5.5), 11.5);
+      santaSleigh.position.x = -span + cycle * span * 2;
+      santaSleigh.position.y = 2.65 + Math.sin(t * 1.5) * 0.32;
+      santaSleigh.position.z = -1.5;
+      santaSleigh.rotation.z = Math.cos(t * 1.5) * 0.07;
+      deer.position.y = Math.sin(t * 4.5) * 0.07;
+
+      // 3D Snowfall positions derived deterministically from time
+      for (let i = 0; i < snowCount; i++) {
+        const bx = baseSnow[i * 3];
+        const by = baseSnow[i * 3 + 1];
+        const bz = baseSnow[i * 3 + 2];
+        const sp = snowSpeed[i];
+        let y = ((by - t * sp + 6) % 12 + 12) % 12 - 6;
+        let x = bx + Math.sin(t * 0.8 + i) * 0.45;
+        snowPos[i * 3] = x;
+        snowPos[i * 3 + 1] = y;
+        snowPos[i * 3 + 2] = bz;
+      }
+      snowGeo.attributes.position.needsUpdate = true;
+
+      // Subtle camera parallax
+      camera.position.x = isFull ? ptr.x * 0.32 : 0;
+      camera.position.y = 0.4 - (isFull ? ptr.y * 0.18 : 0);
+      camera.lookAt(0, 0, 0);
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('hf-seek', (ev) => {
+      renderAt((ev.detail && ev.detail.time) || 0);
+    });
+
+    let simTime = window.__hfThreeTime || 0;
+    let lastTs = 0;
+    let raf = 0;
+    const loop = (ts) => {
+      if (!document.hidden && html.getAttribute('data-theme') === 'christmas') {
+        const dt = lastTs ? Math.min((ts - lastTs) / 1000, 0.05) : 0.016;
+        lastTs = ts;
+        simTime += dt;
+        renderAt(simTime);
+      } else {
+        lastTs = 0;
+      }
+      raf = requestAnimationFrame(loop);
+    };
+
+    const startOrStop = () => {
+      cancelAnimationFrame(raf);
+      lastTs = 0;
+      if (!document.hidden && html.getAttribute('data-theme') === 'christmas') {
+        renderAt(simTime);
+        raf = requestAnimationFrame(loop);
+      }
+    };
+
+    document.addEventListener('visibilitychange', startOrStop);
+    new MutationObserver(startOrStop).observe(html, { attributes: true, attributeFilter: ['data-theme', 'data-motion'] });
+    startOrStop();
+  }
+}
 </script>
 </body>
 </html>

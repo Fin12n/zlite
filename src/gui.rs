@@ -1619,6 +1619,12 @@ pub enum GuiEvent {
     LastReadContactsTabLoaded {
         result: Result<i64, String>,
     },
+    AvatarUrlsLoaded {
+        result: Result<std::collections::HashMap<String, String>, String>,
+    },
+    ProfileVerificationLoaded {
+        result: Result<String, String>,
+    },
     ReadPointsSynced {
         account: String,
         epoch: u64,
@@ -3568,6 +3574,10 @@ pub struct ZaloGuiApp {
     qr_profiles_loading: HashSet<String>,
     last_read_contacts_tab_ts: i64,
     contacts_tab_read_synced: bool,
+    avatar_url_cache: HashMap<String, String>,
+    avatar_url_loading: HashSet<String>,
+    profile_verification_status: Option<String>,
+    profile_verification_loading: bool,
     /// Tin đang chờ dịch (translate_request_key) → disable menu Dịch.
     translate_pending: HashSet<String>,
     /// `(thread_id, msg_id)` awaiting an `AiTranslateManual` result.
@@ -4198,6 +4208,10 @@ impl ZaloGuiApp {
             qr_profiles_loading: HashSet::new(),
             last_read_contacts_tab_ts: 0,
             contacts_tab_read_synced: false,
+            avatar_url_cache: HashMap::new(),
+            avatar_url_loading: HashSet::new(),
+            profile_verification_status: None,
+            profile_verification_loading: false,
             translate_pending: HashSet::new(),
             pending_ai_translate: None,
             translate_generation: HashMap::new(),
@@ -6588,6 +6602,10 @@ impl ZaloGuiApp {
         self.qr_profiles_loading.clear();
         self.last_read_contacts_tab_ts = 0;
         self.contacts_tab_read_synced = false;
+        self.avatar_url_cache.clear();
+        self.avatar_url_loading.clear();
+        self.profile_verification_status = None;
+        self.profile_verification_loading = false;
         self.suggested_conversations_loading = false;
         self.voice_recorder = None;
         self.voice_player = None;
@@ -6705,6 +6723,10 @@ impl ZaloGuiApp {
             self.qr_profiles_loading.clear();
             self.last_read_contacts_tab_ts = 0;
             self.contacts_tab_read_synced = false;
+            self.avatar_url_cache.clear();
+            self.avatar_url_loading.clear();
+            self.profile_verification_status = None;
+            self.profile_verification_loading = false;
             self.suggested_conversations_loading = false;
         }
         self.last_sent_delivered.insert(tid.clone(), key);
@@ -6752,6 +6774,55 @@ impl ZaloGuiApp {
         }
         if let Some(tx) = WORKER_TX.get() {
             let _ = tx.send(WorkerCmd::FetchQrProfiles { fids: missing });
+        }
+    }
+
+    /// Fetch batch avatar URLs for threads/profiles missing one (cmd 12153).
+    pub(super) fn maybe_fetch_avatar_urls(&mut self) {
+        let mut missing: Vec<String> = Vec::new();
+        let mut push = |uid: &str, has: bool, missing: &mut Vec<String>| {
+            if has {
+                return;
+            }
+            let uid = crate::chat::clean_seen_uid_for_status(uid);
+            if !uid.is_empty()
+                && uid != "0"
+                && !self.avatar_url_cache.contains_key(&uid)
+                && !self.avatar_url_loading.contains(&uid)
+                && !missing.contains(&uid)
+            {
+                missing.push(uid);
+            }
+        };
+        for t in &self.threads {
+            let has = t.avatar.as_deref().is_some_and(|a| !a.trim().is_empty());
+            push(&t.id, has, &mut missing);
+        }
+        if let Some(prof) = &self.feed_profile {
+            push(&prof.uid, !prof.avatar_url.trim().is_empty(), &mut missing);
+        }
+        if missing.is_empty() {
+            return;
+        }
+        for uid in &missing {
+            self.avatar_url_loading.insert(uid.clone());
+        }
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::FetchAvatarUrls {
+                friend_ids: missing,
+                avatar_size: 240,
+            });
+        }
+    }
+
+    /// Fetch own verification status once per session (cmd 12150).
+    pub(super) fn maybe_fetch_profile_verification(&mut self) {
+        if self.profile_verification_status.is_some() || self.profile_verification_loading {
+            return;
+        }
+        self.profile_verification_loading = true;
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::FetchProfileVerificationStatus);
         }
     }
 
@@ -6821,6 +6892,10 @@ impl ZaloGuiApp {
             self.qr_profiles_loading.clear();
             self.last_read_contacts_tab_ts = 0;
             self.contacts_tab_read_synced = false;
+            self.avatar_url_cache.clear();
+            self.avatar_url_loading.clear();
+            self.profile_verification_status = None;
+            self.profile_verification_loading = false;
             self.suggested_conversations_loading = false;
         }
         self.last_fetched_msg_status.insert(tid.clone(), key);
@@ -7321,6 +7396,10 @@ impl ZaloGuiApp {
                         self.qr_profiles_loading.clear();
                         self.last_read_contacts_tab_ts = 0;
                         self.contacts_tab_read_synced = false;
+                        self.avatar_url_cache.clear();
+                        self.avatar_url_loading.clear();
+                        self.profile_verification_status = None;
+                        self.profile_verification_loading = false;
                         self.suggested_conversations_loading = false;
                         self.voice_recorder = None;
                         self.voice_player = None;
@@ -8048,6 +8127,10 @@ impl ZaloGuiApp {
                     self.qr_profiles_loading.clear();
                     self.last_read_contacts_tab_ts = 0;
                     self.contacts_tab_read_synced = false;
+                    self.avatar_url_cache.clear();
+                    self.avatar_url_loading.clear();
+                    self.profile_verification_status = None;
+                    self.profile_verification_loading = false;
                     self.suggested_conversations_loading = false;
                     self.voice_recorder = None;
                     self.voice_player = None;
@@ -8163,6 +8246,10 @@ impl ZaloGuiApp {
                     self.qr_profiles_loading.clear();
                     self.last_read_contacts_tab_ts = 0;
                     self.contacts_tab_read_synced = false;
+                    self.avatar_url_cache.clear();
+                    self.avatar_url_loading.clear();
+                    self.profile_verification_status = None;
+                    self.profile_verification_loading = false;
                     self.suggested_conversations_loading = false;
                     self.voice_recorder = None;
                     self.voice_player = None;
@@ -8995,6 +9082,39 @@ impl ZaloGuiApp {
                                 }
                             }
                         }
+                    }
+                    ctx.request_repaint();
+                }
+                GuiEvent::AvatarUrlsLoaded { result } => {
+                    self.avatar_url_loading.clear();
+                    if let Ok(map) = result {
+                        for (uid, url) in map {
+                            if uid == self.user_uin {
+                                self.user_avatar = Some(url.clone());
+                            }
+                            self.avatar_url_cache.insert(uid.clone(), url.clone());
+                            let mut patched = false;
+                            for t in &mut self.threads {
+                                if t.id == uid {
+                                    t.avatar = Some(url.clone());
+                                    patched = true;
+                                }
+                            }
+                            if let Some(prof) = self.feed_profile.as_mut() {
+                                if prof.uid == uid {
+                                    prof.avatar_url = url;
+                                    patched = true;
+                                }
+                            }
+                            let _ = patched;
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+                GuiEvent::ProfileVerificationLoaded { result } => {
+                    self.profile_verification_loading = false;
+                    if let Ok(status) = result {
+                        self.profile_verification_status = Some(status);
                     }
                     ctx.request_repaint();
                 }

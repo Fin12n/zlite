@@ -1111,6 +1111,9 @@ pub enum WorkerCmd {
     ClearUnreadFriendRequests { uids_seen: Vec<String> },
     /// Presence heartbeat (profile ping/deactive, cmds 11142/11143).
     SendPresence { online: bool },
+    /// Batch avatar URLs (`profile/avatar-url`, cmd 12153) + verification (12150).
+    FetchAvatarUrls { friend_ids: Vec<String>, avatar_size: u32 },
+    FetchProfileVerificationStatus,
     FetchGroupMembers {
         group_id: String,
     },
@@ -9308,6 +9311,36 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
                                 let _ = crate::chat::clear_unread_friend_requests(&s, &uids_seen).await;
+                            });
+                        }
+                        WorkerCmd::FetchAvatarUrls { friend_ids, avatar_size } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = s
+                                    .get_avatar_urls_batch(&friend_ids, avatar_size)
+                                    .await
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::AvatarUrlsLoaded { result: res });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::FetchProfileVerificationStatus => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = async {
+                                    let dec = s.get_profile_verification_status().await.map_err(|e| e.to_string())?;
+                                    crate::feed::verification_status_label(&dec)
+                                        .ok_or_else(|| "unknown".to_string())
+                                }
+                                .await;
+                                let _ = gui_tx_clone.send(GuiEvent::ProfileVerificationLoaded { result: res });
+                                ctx_clone.request_repaint();
                             });
                         }
                         WorkerCmd::SendPresence { online } => {

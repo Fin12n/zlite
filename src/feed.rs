@@ -1726,6 +1726,106 @@ fn ensure_zalo_ok(dec: &Value, op: &str) -> Result<()> {
     Err(anyhow!("{op} failed (error_code={code:?}): {msg}"))
 }
 
+/// Parse `avatar-url` batch responses into `uid -> url` (map or row shapes,
+/// JSON-string `data` tolerated).
+pub fn parse_avatar_url_batch(dec: &Value) -> std::collections::HashMap<String, String> {
+    fn norm(v: &Value) -> String {
+        match v {
+            Value::String(s) => normalize_social_media_url(s),
+            Value::Object(_) => {
+                for key in ["avatar", "avatarUrl", "url", "fullAvt", "avt"] {
+                    if let Some(s) = v.get(key).and_then(Value::as_str) {
+                        let n = normalize_social_media_url(s);
+                        if !n.is_empty() {
+                            return n;
+                        }
+                    }
+                }
+                String::new()
+            }
+            _ => String::new(),
+        }
+    }
+    fn collect(v: &Value, out: &mut std::collections::HashMap<String, String>, depth: u32) {
+        if depth > 6 {
+            return;
+        }
+        match v {
+            Value::Array(arr) => {
+                for item in arr {
+                    collect(item, out, depth + 1);
+                }
+            }
+            Value::Object(map) => {
+                for key in ["data", "avatars", "list", "items", "profiles"] {
+                    if let Some(inner) = map.get(key) {
+                        collect(inner, out, depth + 1);
+                    }
+                }
+                for (k, child) in map.iter() {
+                    let is_uid_key = k.chars().all(|c| c.is_ascii_digit())
+                        && k.chars().any(|c| c != '0');
+                    if is_uid_key {
+                        let url = norm(child);
+                        if !url.is_empty() {
+                            out.entry(k.clone()).or_insert(url);
+                        }
+                    }
+                }
+                let uid = crate::chat::pick_str(
+                    v,
+                    &["uid", "fid", "id", "userId"],
+                )
+                .unwrap_or_default();
+                if !uid.is_empty() && uid != "0" && !out.contains_key(&uid) {
+                    let url = norm(v);
+                    if !url.is_empty() {
+                        out.insert(uid, url);
+                    }
+                }
+            }
+            Value::String(s) => {
+                if let Ok(parsed) = serde_json::from_str::<Value>(s) {
+                    collect(&parsed, out, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    collect(dec, &mut out, 0);
+    out
+}
+
+/// Verification status label from `verification/status` payloads
+/// (`data.status` preferred; bundle flags: VERIFIED needs no prompt).
+pub fn verification_status_label(dec: &Value) -> Option<String> {
+    fn pick(v: &Value) -> Option<String> {
+        match v {
+            Value::Object(map) => {
+                if let Some(s) = map
+                    .get("status")
+                    .or_else(|| map.get("verificationStatus"))
+                    .map(|x| match x {
+                        Value::String(s) => s.clone(),
+                        Value::Number(n) => n.to_string(),
+                        _ => String::new(),
+                    })
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    return Some(s);
+                }
+                map.get("data").and_then(pick)
+            }
+            Value::String(s) => {
+                serde_json::from_str::<Value>(s).ok().and_then(|p| pick(&p))
+            }
+            _ => None,
+        }
+    }
+    pick(dec)
+}
+
 fn extract_full_avatar_url(dec: &Value) -> Option<String> {
     let data = dec.get("data")?;
     if let Some(s) = data.as_str() {
@@ -1818,6 +1918,48 @@ impl crate::session::Session {
         ensure_zalo_ok(&dec, "get_full_avatar")?;
         extract_full_avatar_url(&dec)
             .ok_or_else(|| anyhow!("Missing avatar URL in get_full_avatar response: {dec}"))
+    }
+
+    /// Batch avatar URLs (`POST /api/social/profile/avatar-url`, cmd `12153`):
+    /// `{friend_ids, avatar_size, srcReq:-1}` (Zalo PC `getAvatarUrlProfile`).
+    pub async fn get_avatar_urls_batch(
+        &self,
+        friend_ids: &[String],
+        avatar_size: u32,
+    ) -> Result<std::collections::HashMap<String, String>> {
+        let clean: Vec<String> = friend_ids
+            .iter()
+            .map(|u| clean_feed_uid(u))
+            .filter(|u| !u.is_empty() && u != "0")
+            .collect();
+        if clean.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        let body = json!({
+            "friend_ids": clean,
+            "avatar_size": avatar_size,
+            "srcReq": -1,
+        });
+        let enc = self.encoded_params(&body)?;
+        let path_and_query = format!("/api/social/profile/avatar-url?{}", self.common_params());
+        let resp = self
+            .post_endpoint_form("profile", &path_and_query, format!("params={enc}"))
+            .await?;
+        let dec = self.maybe_decrypt(resp, self.session_key_bytes()).await;
+        ensure_zalo_ok(&dec, "get_avatar_urls_batch")?;
+        Ok(parse_avatar_url_batch(&dec))
+    }
+
+    /// Own profile verification status (`GET /api/social/profile/verification/status`, cmd `12150`).
+    pub async fn get_profile_verification_status(&self) -> Result<Value> {
+        let path_and_query = format!(
+            "/api/social/profile/verification/status?{}",
+            self.common_params()
+        );
+        let resp = self.get_endpoint("profile", &path_and_query).await?;
+        let dec = self.maybe_decrypt(resp, self.session_key_bytes()).await;
+        ensure_zalo_ok(&dec, "get_profile_verification_status")?;
+        Ok(dec)
     }
 
     /// Reuse a previous avatar from avatar history (`GET /api/social/reuse-avatar`, cmd `12453`).
@@ -2050,6 +2192,28 @@ mod profile_update_tests {
     }
 
     #[test]
+    fn parse_avatar_url_batch_and_verification() {
+        let map = json!({
+            "error_code": 0,
+            "data": { "1001": "https://x/a.jpg", "1002": { "avatar": "https://x/b.jpg" } }
+        });
+        let rows = parse_avatar_url_batch(&map);
+        assert_eq!(rows.get("1001").map(String::as_str), Some("https://x/a.jpg"));
+        assert_eq!(rows.get("1002").map(String::as_str), Some("https://x/b.jpg"));
+        let rows2 = parse_avatar_url_batch(&json!({
+            "data": [{ "uid": "1003", "avatarUrl": "https://x/c.jpg" }]
+        }));
+        assert_eq!(rows2.get("1003").map(String::as_str), Some("https://x/c.jpg"));
+        assert_eq!(
+            verification_status_label(&json!({"data":{"status":"VERIFIED"}})).as_deref(),
+            Some("VERIFIED")
+        );
+        assert_eq!(
+            verification_status_label(&json!({"data":{"status":1}})).as_deref(),
+            Some("1")
+        );
+    }
+
     fn extract_full_avatar_url_supports_string_and_object_shapes() {
         let obj = json!({ "error_code": 0, "data": { "avatar": "https://ava.zadn.vn/a.jxl" } });
         assert_eq!(

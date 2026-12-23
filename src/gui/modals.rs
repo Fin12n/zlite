@@ -1036,6 +1036,16 @@ impl ZaloGuiApp {
                                 .color(pal.text_primary)
                                 .strong(),
                         );
+                        self.maybe_fetch_profile_verification();
+                        if let Some(vs) = self.profile_verification_status.as_deref() {
+                            if !vs.is_empty() && vs != "unknown" {
+                                ui.label(
+                                    RichText::new(format!("Xác thực: {vs}"))
+                                        .size(10.5)
+                                        .color(pal.text_muted),
+                                );
+                            }
+                        }
                         ui.horizontal(|ui| {
                             let (dr, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
                             ui.painter()

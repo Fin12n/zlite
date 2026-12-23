@@ -7656,23 +7656,100 @@ pub fn icon_to_emoji(icon: &str) -> &'static str {
     }
 }
 
-/// Replace Zalo `/-code` emoticon tokens in message text with emoji for display
-/// (e.g. the quick "like" button sends the text `/-strong`). Only whole whitespace-separated
-/// tokens with a known code are replaced; unknown codes and all other text stay as typed.
+/// Replace Zalo classic emoticon tokens (`/-strong`, `:B`, `:D`, `:)`, etc.) in message text
+/// with Unicode emoji for display. Only whole whitespace-separated tokens with a known code are
+/// replaced; URLs, timestamps, code blocks, and unknown codes stay verbatim.
 pub fn text_emoticons_to_emoji(text: &str) -> std::borrow::Cow<'_, str> {
     fn emoji_for(token: &str) -> Option<&'static str> {
-        Some(match token {
+        if token.len() < 2 || token.len() > 12 || !token.is_ascii() {
+            return None;
+        }
+        let lower = token.to_ascii_lowercase();
+        Some(match lower.as_str() {
             "/-strong" => "👍",
-            "/-weak" => "👎",
+            "/-weak" | "/-bad" => "👎",
             "/-heart" => "❤️",
             "/-break" => "💔",
             "/-ok" => "👌",
-            "/-v" => "✌️",
+            "/-v" | "/-jj" => "✌️",
             "/-rose" => "🌹",
+            "/-fade" => "🥀",
+            "/-showlove" => "🥰",
+            "/-beer" => "🍺",
+            "/-coffee" => "☕",
+            "/-bd" => "🎂",
+            "/-cake" => "🍰",
+            "/-bome" => "💣",
+            "/-shit" => "💩",
+            "/-li" => "⚡",
+            "/-thanks" | "_()_" => "🙏",
+            "/-punch" => "👊",
+            "/-share" => "🤝",
+            "/-no" => "🙅",
+            "/-loveu" => "🤟",
+            "/-flag" => "🚩",
+            ":)" => "🙂",
+            ":))" | ":')" => "😂",
+            ":d" => "😀",
+            ":>" => "😆",
+            ":3" => "😗",
+            ":-*" => "😘",
+            ":*" => "😙",
+            ":b" | ";8" => "🤓",
+            ";d" => "😄",
+            ";-d" => "😁",
+            ";-)" => "😉",
+            ":p" => "😛",
+            ";p" => "😜",
+            ":$" => "😳",
+            ":~" | ":v" => "😏",
+            ":o" | ";o" => "😮",
+            ":-o" => "😲",
+            ":(" => "🙁",
+            ":((" => "😭",
+            ":-((" => "😢",
+            ":-h" => "😠",
+            "--b" => "😓",
+            "x-)" => "😍",
+            "8-)" | "b-)" => "😎",
+            ":q" => "🙄",
+            ";?" => "🤔",
+            ":|" | ":-|" => "😐",
+            ";xx" => "😵",
+            ":--|" => "😑",
+            ";g" | ":;" => "😬",
+            ":z" => "😴",
+            ":l" => "😒",
+            "p-(" => "😩",
+            ":-bye" => "👋",
+            ":x" => "🤐",
+            "|-)" => "😪",
+            ":wipe" => "😅",
+            ":!" => "😱",
+            "8*" | "8*)" => "🤩",
+            ":-dig" => "🤧",
+            ":t" => "🤢",
+            "&-(" => "🤕",
+            ":handclap" => "👏",
+            ">-|" | ":-l" => "😤",
+            ":-f" => "😡",
+            ":-r" => "😖",
+            ";-/" => "😕",
+            ";-x" => "😶",
+            ";-s" => "😰",
+            ";!" | ";-!" => "😨",
+            ";f" => "😈",
+            ";-a" => "😇",
+            ":-<" => "😞",
+            "$-)" => "🤑",
+            ":+" => "🥴",
             _ => return None,
         })
     }
-    if !text.contains("/-") {
+    if !text
+        .bytes()
+        .any(|b| matches!(b, b':' | b';' | b'/' | b'-' | b'_' | b'8'))
+    {
         return std::borrow::Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());

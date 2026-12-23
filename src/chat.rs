@@ -7859,6 +7859,109 @@ pub async fn forward_message_native(
     Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
 }
 
+/// Build a `renewlink` request (`cmd 12094`, Zalo PC `renewLink`): refresh
+/// expired CDN links for photo/file/video forwards. `msg_type` follows the
+/// bundle codes (1=file, 2=photo, 5=video); `msg_info` is the JSON-string
+/// content with `isE2EE`/`isOriginal` flags.
+pub fn build_renew_link_body(
+    to_id: &str,
+    is_group: bool,
+    msg_type: i64,
+    mut content: Value,
+    client_id: u64,
+    imei: &str,
+    is_e2ee: bool,
+    is_original: bool,
+) -> Value {
+    let clean = clean_forward_target_id(to_id);
+    if let Some(obj) = content.as_object_mut() {
+        for key in ["hdUrl", "thumbUrl", "normalUrl"] {
+            if let Some(v) = obj.get(key).and_then(Value::as_str) {
+                let stripped = v.replace("jxl:", "");
+                obj.insert(key.to_string(), json!(stripped));
+            }
+        }
+        if let Some(v) = obj.get("oriUrl").and_then(Value::as_str) {
+            let stripped = v.replace("jxl:", "");
+            obj.insert("url".to_string(), json!(stripped));
+        }
+        obj.insert("isE2EE".into(), json!(if is_e2ee { 1 } else { 0 }));
+        obj.insert("isOriginal".into(), json!(if is_original { 1 } else { 0 }));
+    }
+    json!({
+        "toId": clean,
+        "msgType": msg_type,
+        "msgInfo": content.to_string(),
+        "clientId": client_id.to_string(),
+        "imei": imei,
+        "isGroup": if is_group { 1 } else { 0 },
+    })
+}
+
+/// Parsed renewed-link payload (`data.fileUrl` for file/video,
+/// `data.normal/hd/thumb` for photo) from a `renewlink` response.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RenewedLink {
+    pub file_url: String,
+    pub normal: String,
+    pub hd: String,
+    pub thumb: String,
+    pub video_url: String,
+}
+
+pub fn parse_renew_link_result(dec: &Value) -> Option<RenewedLink> {
+    let data = dec.get("data")?;
+    let data = match data {
+        Value::String(s) => serde_json::from_str::<Value>(s).ok()?,
+        other => other.clone(),
+    };
+    if data.get("error_code").and_then(Value::as_i64).is_some_and(|c| c != 0) {
+        return None;
+    }
+    let out = RenewedLink {
+        file_url: pick_str(&data, &["fileUrl", "url"]).unwrap_or_default(),
+        normal: pick_str(&data, &["normal", "normalUrl"]).unwrap_or_default(),
+        hd: pick_str(&data, &["hd", "hdUrl"]).unwrap_or_default(),
+        thumb: pick_str(&data, &["thumb", "thumbUrl"]).unwrap_or_default(),
+        video_url: pick_str(&data, &["videoUrl", "video"]).unwrap_or_default(),
+    };
+    if out.file_url.is_empty()
+        && out.normal.is_empty()
+        && out.hd.is_empty()
+        && out.thumb.is_empty()
+        && out.video_url.is_empty()
+    {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// Call `POST {file}/api/message/renewlink` (`cmd 12094`) and return refreshed
+/// links, or `None` on any failure (callers keep their download fallback).
+pub async fn renew_media_link(
+    s: &Session,
+    to_id: &str,
+    is_group: bool,
+    msg_type: i64,
+    content: Value,
+    client_id: u64,
+) -> Option<RenewedLink> {
+    if s.login.is_none() {
+        return None;
+    }
+    let body = build_renew_link_body(to_id, is_group, msg_type, content, client_id, &s.imei, false, false);
+    let enc = s.encoded_params(&body).ok()?;
+    let url = format!(
+        "{}/api/message/renewlink?{}",
+        s.domains.file.trim_end_matches('/'),
+        s.common_params()
+    );
+    let resp = s.post_form(&url, format!("params={enc}")).await.ok()?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    parse_renew_link_result(&dec)
+}
+
 /// Forward a message or sticker to another conversation (`forwardMultiMessage` @ `compact-app-pc.js:14323900`).
 pub async fn forward_message(
     s: &Session,
@@ -7999,6 +8102,82 @@ pub async fn forward_message_with_client_id(
             send_link_message_with_client_id(s, target_id, text, &meta, target_is_group, now).await
         {
             return Ok(resp);
+        }
+    }
+
+    // Zalo PC ForwardAsync renew-cdn first (cmd 12094): refresh expired
+    // photo/file/video links server-side; fall back to download+re-upload.
+    let is_photo_fwd = matches!(
+        msg.kind,
+        crate::message_model::MessageKind::Photo
+            | crate::message_model::MessageKind::Video
+            | crate::message_model::MessageKind::File
+    );
+    if is_photo_fwd {
+        let content_url = msg
+            .link_url
+            .as_deref()
+            .filter(|u| !u.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| msg.photo_original_url.clone());
+        if let Some(url) = content_url {
+            let (msg_type, content) = if msg.kind == crate::message_model::MessageKind::File {
+                (
+                    1i64,
+                    json!({ "url": url, "fileName": msg.text.trim_start_matches("[Tập tin] ").trim() }),
+                )
+            } else if msg.kind == crate::message_model::MessageKind::Video {
+                (
+                    5i64,
+                    json!({ "videoUrl": url, "thumbUrl": msg.link_thumb.clone().unwrap_or_default() }),
+                )
+            } else {
+                (
+                    2i64,
+                    json!({
+                        "oriUrl": url.clone(),
+                        "hdUrl": url.clone(),
+                        "thumbUrl": url.clone(),
+                        "normalUrl": url,
+                    }),
+                )
+            };
+            if let Some(renewed) = renew_media_link(s, target_id, target_is_group, msg_type, content, now).await {
+                let fresh = if msg.kind == crate::message_model::MessageKind::Photo {
+                    if !renewed.normal.is_empty() {
+                        Some(renewed.normal.clone())
+                    } else if !renewed.file_url.is_empty() {
+                        Some(renewed.file_url.clone())
+                    } else if !renewed.hd.is_empty() {
+                        Some(renewed.hd.clone())
+                    } else {
+                        None
+                    }
+                } else if !renewed.file_url.is_empty() {
+                    Some(renewed.file_url.clone())
+                } else if !renewed.video_url.is_empty() {
+                    Some(renewed.video_url.clone())
+                } else {
+                    None
+                };
+                if let Some(fresh_url) = fresh.filter(|u| is_safe_external_image_url(u) || is_zalo_photo_cdn_url(u)) {
+                    if let Ok(resp_dl) = s.http.get(&fresh_url).send().await {
+                        if let Ok(bytes) = resp_dl.bytes().await {
+                            if !bytes.is_empty() {
+                                let temp_path = std::env::temp_dir().join(format!("zalo_fwd_{now}.bin"));
+                                if std::fs::write(&temp_path, &bytes).is_ok() {
+                                    let caption = if clean_text == "[Hình ảnh]" { "" } else { clean_text };
+                                    let res = send_attachment(s, target_id, target_is_group, &temp_path, caption).await;
+                                    let _ = std::fs::remove_file(&temp_path);
+                                    if let Ok((resp_v, _)) = res {
+                                        return Ok(resp_v);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -19950,6 +20129,36 @@ mod conv_message_status_tests {
         let op: Value = serde_json::from_str(one["param"].as_str().expect("param")).expect("param json");
         assert_eq!(op["data"][0]["tId"], "456");
         assert!(op["data"][0].get("ids").is_none());
+    }
+
+    #[test]
+    fn builds_and_parses_renew_link() {
+        let body = build_renew_link_body(
+            "g123",
+            true,
+            2,
+            json!({ "hdUrl": "jxl:https://x/hd.jpg", "oriUrl": "https://x/o.jpg", "thumbUrl": "https://x/t.jpg" }),
+            42,
+            "imei-x",
+            false,
+            false,
+        );
+        assert_eq!(body["toId"], "123");
+        assert_eq!(body["isGroup"], 1);
+        assert_eq!(body["msgType"], 2);
+        assert_eq!(body["clientId"], "42");
+        let info: Value = serde_json::from_str(body["msgInfo"].as_str().expect("msgInfo")).expect("msgInfo json");
+        assert_eq!(info["hdUrl"], "https://x/hd.jpg");
+        assert_eq!(info["url"], "https://x/o.jpg");
+        assert_eq!(info["isE2EE"], 0);
+        assert_eq!(info["isOriginal"], 0);
+        let dec = json!({ "error_code": 0, "data": { "error_code": 0, "fileUrl": "https://cdn/new", "normal": "https://cdn/n", "hd": "https://cdn/h", "thumb": "https://cdn/t" } });
+        let out = parse_renew_link_result(&dec).expect("renewed");
+        assert_eq!(out.file_url, "https://cdn/new");
+        assert_eq!(out.normal, "https://cdn/n");
+        assert_eq!(out.hd, "https://cdn/h");
+        assert_eq!(out.thumb, "https://cdn/t");
+        assert!(parse_renew_link_result(&json!({"data":{"error_code":7}})).is_none());
     }
 
     #[test]

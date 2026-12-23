@@ -1109,6 +1109,8 @@ pub enum WorkerCmd {
     FetchLastReadContactsTab,
     MarkContactsTabRead { ts: i64 },
     ClearUnreadFriendRequests { uids_seen: Vec<String> },
+    /// Presence heartbeat (profile ping/deactive, cmds 11142/11143).
+    SendPresence { online: bool },
     FetchGroupMembers {
         group_id: String,
     },
@@ -4236,6 +4238,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         WorkerCmd::Logout => {
                             if let Some(operation) = backup_operation.take() {
                                 operation.cancel();
+                            }
+                            {
+                                let s = session.lock().await.clone();
+                                let _ = crate::chat::send_presence_heartbeat(&s, false).await;
                             }
                             let cur_uin = {
                                 let s = session.lock().await;
@@ -9302,6 +9308,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
                                 let _ = crate::chat::clear_unread_friend_requests(&s, &uids_seen).await;
+                            });
+                        }
+                        WorkerCmd::SendPresence { online } => {
+                            let session_clone = session.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let _ = crate::chat::send_presence_heartbeat(&s, online).await;
                             });
                         }
                         WorkerCmd::FetchSuggestedConversations { language } => {

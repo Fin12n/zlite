@@ -7303,6 +7303,9 @@ impl ZaloGuiApp {
                     if avatar.is_some() {
                         self.user_avatar = avatar;
                     }
+                    if let Some(tx) = WORKER_TX.get() {
+                        let _ = tx.send(WorkerCmd::SendPresence { online: true });
+                    }
                     if !is_refresh {
                         self.threads.clear();
                         self.friend_ids.clear();
@@ -11468,6 +11471,9 @@ impl eframe::App for ZaloGuiApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::SendPresence { online: false });
+        }
         #[cfg(target_os = "linux")]
         crate::window_activate::clear_wayland_handles();
         crate::os_theme::shutdown();

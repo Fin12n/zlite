@@ -13511,6 +13511,35 @@ pub async fn clear_unread_friend_requests(s: &Session, uids_seen: &[String]) -> 
     Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
 }
 
+/// Presence heartbeat on the profile domain (Zalo PC `active`/`deactiveV2`):
+/// `GET /api/social/profile/ping {status:1,imei}` (cmd 11142) marks online;
+/// `GET /api/social/profile/deactive {status:0,imei}` (cmd 11143) marks offline.
+pub async fn send_presence_heartbeat(s: &Session, online: bool) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let status = if online { 1 } else { 0 };
+    let body = obj(&[("status", json!(status)), ("imei", json!(s.imei))]);
+    let enc = s.encoded_params(&body)?;
+    let host = if s.domains.profile.is_empty() {
+        "https://tt-profile-wpa.chat.zalo.me"
+    } else {
+        &s.domains.profile
+    };
+    let path = if online {
+        "/api/social/profile/ping"
+    } else {
+        "/api/social/profile/deactive"
+    };
+    let url = format!(
+        "{}{path}?{}&params={enc}",
+        host.trim_end_matches('/'),
+        s.common_params()
+    );
+    let resp = s.get(&url).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
 /// Send a friend request to a target user (`/api/friend/sendreq`, cmd `11424`).
 pub async fn send_friend_request(s: &Session, to_id: &str, msg: &str) -> Result<Value> {
     if s.login.is_none() {

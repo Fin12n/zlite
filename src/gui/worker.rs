@@ -5602,6 +5602,50 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     if session_matches_activation(&s, &refresh_uin, req_epoch) {
                                         spawn_archived_chat_sync_for_session(&s, &gui_tx_clone, &ctx_clone);
                                     }
+                                    // Server read cursors for unread threads (cmd 12009),
+                                    // mirroring Zalo PC `signalGetLastseen` -> ReadPointsSynced.
+                                    {
+                                        let mut gids: Vec<String> = Vec::new();
+                                        let mut oids: Vec<String> = Vec::new();
+                                        for t in list.iter().filter(|t| {
+                                            t.unread.has_badge()
+                                                || crate::unread::compare_ids(
+                                                    t.messages.last().map(|m| m.id.as_str()).unwrap_or(""),
+                                                    t.unread.last_seen_id.as_deref().unwrap_or(""),
+                                                )
+                                                .is_some_and(|o| o == std::cmp::Ordering::Greater)
+                                        }) {
+                                            if t.is_group {
+                                                gids.push(t.id.clone());
+                                            } else {
+                                                oids.push(t.id.clone());
+                                            }
+                                        }
+                                        if (!gids.is_empty() || !oids.is_empty())
+                                            && session_matches_activation(&s, &refresh_uin, req_epoch)
+                                        {
+                                            if let Ok(points) = crate::chat::fetch_last_seen_points(&s, &gids, &oids).await {
+                                                if !points.is_empty() {
+                                                    let db_points = points.clone();
+                                                    let db_uin = refresh_uin.clone();
+                                                    let _ = tokio::task::spawn_blocking(move || {
+                                                        if let Ok(mut store) = crate::store::MessageStore::open(
+                                                            &crate::store::db_path_for_account(&db_uin),
+                                                        ) {
+                                                            for pt in &db_points {
+                                                                let _ = store.set_thread_read(&pt.thread_id, &pt.last_msg_id);
+                                                            }
+                                                        }
+                                                    }).await;
+                                                    let _ = gui_tx_clone.send(GuiEvent::ReadPointsSynced {
+                                                        account: refresh_uin.clone(),
+                                                        epoch: req_epoch,
+                                                        points,
+                                                    });
+                                                }
+                                            }
+                                        }
+                                    }
                                     let total_msgs: usize =
                                         list.iter().map(|t| t.messages.len()).sum();
                                     if total_msgs > before_msgs {

@@ -8771,6 +8771,81 @@ pub async fn recall_message(
     Ok(dec)
 }
 
+/// Build the `get-last-seen` request body (cmd 12009, Zalo PC `getLastSeen`):
+/// `{param: JSON{group:[...], oneone:[...]}}` with bare numeric ids.
+pub fn build_get_last_seen_body(group_ids: &[String], oneone_ids: &[String]) -> Value {
+    let clean = |ids: &[String], group: bool| -> Vec<String> {
+        ids.iter()
+            .filter_map(|id| {
+                let c = if group {
+                    canonical_group_id(id)
+                } else {
+                    clean_seen_uid_for_status(id)
+                };
+                (!c.is_empty() && c != "0").then_some(c)
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    };
+    let param = json!({
+        "group": clean(group_ids, true),
+        "oneone": clean(oneone_ids, false),
+    });
+    obj(&[("param", json!(param.to_string()))])
+}
+
+/// `GET {chat}/api/preloadconvers/get-last-seen` (cmd 12009): server read
+/// cursors (`data.clearUnreadInfo[]` of `{idTo,lastMsgId}`) for unread convs.
+pub async fn fetch_last_seen_points(
+    s: &Session,
+    group_ids: &[String],
+    oneone_ids: &[String],
+) -> Result<Vec<crate::unread::ClearUnreadEvent>> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let mut points = Vec::new();
+    // Zalo PC batches 50 per list (`_fetchLastSeenThenProcess`).
+    let group_chunks: Vec<&[String]> = group_ids.chunks(50).collect();
+    let one_chunks: Vec<&[String]> = oneone_ids.chunks(50).collect();
+    let pair_count = group_chunks.len().max(one_chunks.len());
+    for idx in 0..pair_count {
+        let g: &[String] = group_chunks.get(idx).copied().unwrap_or(&[]);
+        let o: &[String] = one_chunks.get(idx).copied().unwrap_or(&[]);
+        if g.is_empty() && o.is_empty() {
+            continue;
+        }
+        let body = build_get_last_seen_body(g, o);
+        let enc = s.encoded_params(&body)?;
+        let url = format!(
+            "{}/api/preloadconvers/get-last-seen?{}&params={enc}",
+            s.domains.chat.trim_end_matches('/'),
+            s.common_params()
+        );
+        let resp = s.get(&url).await?;
+        let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+        if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
+            if code != 0 {
+                anyhow::bail!(
+                    "get-last-seen error {code}: {}",
+                    dec.get("error_message").and_then(Value::as_str).unwrap_or("")
+                );
+            }
+        }
+        let mut batch = crate::unread::extract_clear_unreads_with_default(&dec, false);
+        // Bare array rows without isGroup: reclassify by membership in `g`.
+        for ev in &mut batch {
+            if g.iter().any(|id| canonical_group_id(id) == ev.thread_id) {
+                ev.is_group = true;
+                ev.thread_id = canonical_group_id(&ev.thread_id);
+            }
+        }
+        points.extend(batch);
+    }
+    Ok(points)
+}
+
 /// `GET /api/preloadconvers/get-last-msgs` (cmd 10053).
 ///
 /// [O] request: GET `{convers_api}/api/preloadconvers/get-last-msgs?{common}&params={encodeAES(json)}`
@@ -20267,6 +20342,14 @@ mod conv_message_status_tests {
         let op: Value = serde_json::from_str(one["param"].as_str().expect("param")).expect("param json");
         assert_eq!(op["data"][0]["tId"], "456");
         assert!(op["data"][0].get("ids").is_none());
+    }
+
+    #[test]
+    fn builds_get_last_seen_body() {
+        let body = build_get_last_seen_body(&["g123".into(), "456".into()], &["u789".into(), "789".into(), "0".into()]);
+        let param: Value = serde_json::from_str(body["param"].as_str().expect("param")).expect("param json");
+        assert_eq!(param["group"], json!(["123", "456"]));
+        assert_eq!(param["oneone"], json!(["789"]));
     }
 
     #[test]

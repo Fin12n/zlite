@@ -15535,6 +15535,11 @@ impl ZaloGuiApp {
                         lucide::USERS,
                         "Lời mời vào nhóm và cộng đồng",
                     ),
+                    (
+                        ContactsSubTab::Suggested,
+                        lucide::SPARKLES,
+                        "Gợi ý trò chuyện",
+                    ),
                 ] {
                     let active = self.contacts_sub_tab == tab;
                     let (row_r, row_resp) = ui
@@ -15585,6 +15590,7 @@ impl ZaloGuiApp {
                     ContactsSubTab::GroupInvites => {
                         (lucide::USERS, "Lời mời vào nhóm và cộng đồng")
                     }
+                    ContactsSubTab::Suggested => (lucide::SPARKLES, "Gợi ý trò chuyện"),
                 };
 
                 let (hdr_rect, _) =
@@ -15830,6 +15836,117 @@ impl ZaloGuiApp {
                                                     }
                                                 }
                                             });
+                                    }
+                                    ContactsSubTab::Suggested => {
+                                        if !self.suggested_conversations_loading
+                                            && self.suggested_conversations.is_empty()
+                                        {
+                                            self.suggested_conversations_loading = true;
+                                            if let Some(tx) = WORKER_TX.get() {
+                                                let _ = tx.send(
+                                                    WorkerCmd::FetchSuggestedConversations {
+                                                        language: "vi".to_string(),
+                                                    },
+                                                );
+                                            }
+                                        }
+                                        let suggestions: Vec<crate::chat::SuggestedConversation> =
+                                            self.suggested_conversations
+                                                .iter()
+                                                .filter(|s| {
+                                                    matches_vn_query(&s.name, &q_low, &q_fold)
+                                                })
+                                                .cloned()
+                                                .collect();
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "Gợi ý trò chuyện ({})",
+                                                suggestions.len()
+                                            ))
+                                            .size(13.5)
+                                            .color(pal.text_primary)
+                                            .strong(),
+                                        );
+                                        ui.add_space(10.0);
+                                        egui::Frame::NONE
+                                            .fill(pal.bg_sidebar)
+                                            .stroke(Stroke::new(1.0_f32, pal.border))
+                                            .corner_radius(CornerRadius::same(10))
+                                            .inner_margin(Margin::symmetric(20, 16))
+                                            .show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                if self.suggested_conversations_loading {
+                                                    ui.label(
+                                                        RichText::new("Đang tải gợi ý...")
+                                                            .size(13.0)
+                                                            .color(pal.text_muted),
+                                                    );
+                                                } else if suggestions.is_empty() {
+                                                    ui.label(
+                                                        RichText::new("Chưa có gợi ý trò chuyện nào.")
+                                                            .size(13.0)
+                                                            .color(pal.text_muted),
+                                                    );
+                                                } else {
+                                                    for sug in suggestions.iter().take(30) {
+                                                        let known = self
+                                                            .threads
+                                                            .iter()
+                                                            .find(|t| {
+                                                                t.id == sug.id
+                                                                    || crate::chat::canonical_group_id(&t.id) == sug.id
+                                                                    || crate::chat::canonical_group_id(&t.id) == crate::chat::canonical_group_id(&sug.id)
+                                                            })
+                                                            .map(|t| t.id.clone());
+                                                        let title = if sug.name.trim().is_empty() {
+                                                            known.as_deref()
+                                                                .and_then(|tid| {
+                                                                    self.threads.iter().find(|t| t.id == tid).map(|t| t.name.clone())
+                                                                })
+                                                                .unwrap_or_else(|| sug.id.clone())
+                                                        } else {
+                                                            sug.name.clone()
+                                                        };
+                                                        let subtitle = if known.is_some() {
+                                                            "Bấm để mở cuộc trò chuyện"
+                                                        } else {
+                                                            "Chưa có trong danh sách — lịch sử sẽ tải khi gửi tin đầu tiên"
+                                                        };
+                                                        let (resp_r, resp) = ui.allocate_exact_size(
+                                                            Vec2::new(ui.available_width(), 52.0),
+                                                            Sense::click(),
+                                                        );
+                                                        if resp.hovered() {
+                                                            ui.painter().rect_filled(
+                                                                resp_r,
+                                                                CornerRadius::same(8),
+                                                                pal.bg_hover,
+                                                            );
+                                                        }
+                                                        ui.painter().text(
+                                                            Pos2::new(resp_r.left() + 12.0, resp_r.center().y - 8.0),
+                                                            egui::Align2::LEFT_CENTER,
+                                                            &title,
+                                                            FontId::proportional(14.0),
+                                                            pal.text_primary,
+                                                        );
+                                                        ui.painter().text(
+                                                            Pos2::new(resp_r.left() + 12.0, resp_r.center().y + 10.0),
+                                                            egui::Align2::LEFT_CENTER,
+                                                            subtitle,
+                                                            FontId::proportional(12.0),
+                                                            pal.text_muted,
+                                                        );
+                                                        if let Some(tid) = known.clone() {
+                                                            if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                                                open_thread_id = Some((tid, sug.is_group));
+                                                            }
+                                                        }
+                                                        ui.add_space(2.0);
+                                                    }
+                                                }
+                                            });
+                                        ui.add_space(8.0);
                                     }
                                     ContactsSubTab::FriendRequests
                                     | ContactsSubTab::GroupInvites => {

@@ -1101,6 +1101,8 @@ pub enum WorkerCmd {
     },
     /// Batch online friends (`/api/social/friend/onlines`, cmd 11290).
     FetchFriendOnlines,
+    /// Suggested conversations (`/api/suggestconvers/list`, cmd 11233).
+    FetchSuggestedConversations { language: String },
     FetchGroupMembers {
         group_id: String,
     },
@@ -9253,6 +9255,19 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         });
                                     }
                                 }
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::FetchSuggestedConversations { language } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::fetch_suggested_conversations(&s, &language)
+                                    .await
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::SuggestedConversationsLoaded { result: res });
                                 ctx_clone.request_repaint();
                             });
                         }

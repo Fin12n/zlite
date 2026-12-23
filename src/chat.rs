@@ -13195,6 +13195,107 @@ pub fn parse_friend_onlines(resp: &Value) -> Vec<String> {
     out
 }
 
+/// One suggested conversation from `suggestconvers/list` (`cmd 11233`,
+/// Zalo PC `getNightChat`/`getChatNight`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SuggestedConversation {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    #[serde(default)]
+    pub is_group: bool,
+}
+
+/// Parse `data` rows of `GET /api/suggestconvers/list` → suggested threads
+/// (accepts arrays, `{convers:[...]}`, `{id|uid|userId: ...}` rows).
+pub fn parse_suggested_conversations(resp: &Value) -> Vec<SuggestedConversation> {
+    fn row_id(v: &Value) -> String {
+        match v {
+            Value::String(s) => s.trim().to_string(),
+            Value::Number(n) => n.to_string(),
+            Value::Object(m) => pick_str(v, &["id", "uid", "userId", "convId", "threadId", "grid"])
+                .unwrap_or_default(),
+            _ => String::new(),
+        }
+    }
+    fn collect(v: &Value, out: &mut Vec<SuggestedConversation>, depth: u32) {
+        if depth > 6 {
+            return;
+        }
+        match v {
+            Value::Array(arr) => {
+                for item in arr {
+                    collect(item, out, depth + 1);
+                }
+            }
+            Value::Object(map) => {
+                for key in ["convers", "conversations", "data", "list", "items", "suggests"] {
+                    if let Some(inner) = map.get(key) {
+                        collect(inner, out, depth + 1);
+                    }
+                }
+                let id = row_id(v);
+                if !id.is_empty() && id != "0" && !out.iter().any(|x| x.id == id) {
+                    let name = pick_str(v, &["name", "displayName", "dName", "title"])
+                        .unwrap_or_default();
+                    let avatar = pick_str(v, &["avatar", "avatarUrl", "thumb"])
+                        .filter(|s| !s.trim().is_empty());
+                    let is_group = map
+                        .get("isGroup")
+                        .or_else(|| map.get("is_group"))
+                        .and_then(|x| x.as_bool().or_else(|| x.as_i64().map(|n| n != 0)))
+                        .unwrap_or(false)
+                        || id.starts_with('g');
+                    out.push(SuggestedConversation { id, name, avatar, is_group });
+                }
+            }
+            Value::String(s) => {
+                if let Ok(parsed) = serde_json::from_str::<Value>(s) {
+                    collect(&parsed, out, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    collect(resp, &mut out, 0);
+    out
+}
+
+/// Fetch suggested conversations (`GET {conversation}/api/suggestconvers/list?{common}&params={language}`,
+/// `cmd 11233`). Zalo PC sends `{language}` only — no imei.
+pub async fn fetch_suggested_conversations(s: &Session, language: &str) -> Result<Vec<SuggestedConversation>> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let lang = if language.trim().is_empty() { "vi" } else { language.trim() };
+    let body = obj(&[("language", json!(lang))]);
+    let enc = s.encoded_params(&body)?;
+    let host = if s.domains.conversation.is_empty() {
+        "https://tt-chat3-wpa.api.zaloapp.com"
+    } else {
+        &s.domains.conversation
+    };
+    let url = format!(
+        "{}/api/suggestconvers/list?{}&params={enc}",
+        host.trim_end_matches('/'),
+        s.common_params()
+    );
+    let resp = s.get(&url).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
+        if code != 0 {
+            anyhow::bail!(
+                "suggestconvers error {code}: {}",
+                dec.get("error_message").and_then(Value::as_str).unwrap_or("")
+            );
+        }
+    }
+    Ok(parse_suggested_conversations(&dec))
+}
+
 /// Send a friend request to a target user (`/api/friend/sendreq`, cmd `11424`).
 pub async fn send_friend_request(s: &Session, to_id: &str, msg: &str) -> Result<Value> {
     if s.login.is_none() {
@@ -19605,6 +19706,25 @@ mod conv_message_status_tests {
         let op: Value = serde_json::from_str(one["param"].as_str().expect("param")).expect("param json");
         assert_eq!(op["data"][0]["tId"], "456");
         assert!(op["data"][0].get("ids").is_none());
+    }
+
+    #[test]
+    fn parses_suggested_conversations_shapes() {
+        let arr = json!({
+            "error_code": 0,
+            "data": { "convers": [
+                { "id": "1001", "name": "An", "avatar": "a.png" },
+                { "uid": "g2002", "displayName": "Nhóm B", "isGroup": true },
+                { "id": "1001", "name": "dup" }
+            ] }
+        });
+        let rows = parse_suggested_conversations(&arr);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, "1001");
+        assert_eq!(rows[0].name, "An");
+        assert_eq!(rows[0].avatar.as_deref(), Some("a.png"));
+        assert!(rows[1].is_group);
+        assert_eq!(rows[1].name, "Nhóm B");
     }
 
     #[test]

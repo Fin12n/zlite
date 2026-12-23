@@ -1610,6 +1610,9 @@ pub enum GuiEvent {
     FriendOnlinesLoaded {
         result: Result<Vec<String>, String>,
     },
+    SuggestedConversationsLoaded {
+        result: Result<Vec<crate::chat::SuggestedConversation>, String>,
+    },
     ReadPointsSynced {
         account: String,
         epoch: u64,
@@ -2452,6 +2455,7 @@ enum ContactsSubTab {
     Groups,
     FriendRequests,
     GroupInvites,
+    Suggested,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3552,6 +3556,8 @@ pub struct ZaloGuiApp {
     profile_rank_cache: HashMap<String, String>,
     profile_rank_loading: HashSet<String>,
     friend_onlines_loading: bool,
+    suggested_conversations: Vec<crate::chat::SuggestedConversation>,
+    suggested_conversations_loading: bool,
     /// Tin đang chờ dịch (translate_request_key) → disable menu Dịch.
     translate_pending: HashSet<String>,
     /// `(thread_id, msg_id)` awaiting an `AiTranslateManual` result.
@@ -4176,6 +4182,8 @@ impl ZaloGuiApp {
             profile_rank_cache: HashMap::new(),
             profile_rank_loading: HashSet::new(),
             friend_onlines_loading: false,
+            suggested_conversations: Vec::new(),
+            suggested_conversations_loading: false,
             translate_pending: HashSet::new(),
             pending_ai_translate: None,
             translate_generation: HashMap::new(),
@@ -6561,6 +6569,8 @@ impl ZaloGuiApp {
         self.last_sent_seen.clear();
         self.last_fetched_msg_status.clear();
         self.last_sent_delivered.clear();
+        self.suggested_conversations.clear();
+        self.suggested_conversations_loading = false;
         self.voice_recorder = None;
         self.voice_player = None;
         self.voice_loading_msg_id = None;
@@ -6672,6 +6682,8 @@ impl ZaloGuiApp {
         }
         if self.last_sent_delivered.len() > 512 {
             self.last_sent_delivered.clear();
+            self.suggested_conversations.clear();
+            self.suggested_conversations_loading = false;
         }
         self.last_sent_delivered.insert(tid.clone(), key);
         if let Some(tx) = WORKER_TX.get() {
@@ -6744,6 +6756,8 @@ impl ZaloGuiApp {
         if self.last_fetched_msg_status.len() > 512 {
             self.last_fetched_msg_status.clear();
             self.last_sent_delivered.clear();
+            self.suggested_conversations.clear();
+            self.suggested_conversations_loading = false;
         }
         self.last_fetched_msg_status.insert(tid.clone(), key);
         if let Some(tx) = WORKER_TX.get() {
@@ -7235,6 +7249,8 @@ impl ZaloGuiApp {
                         self.last_sent_seen.clear();
                         self.last_fetched_msg_status.clear();
                         self.last_sent_delivered.clear();
+                        self.suggested_conversations.clear();
+                        self.suggested_conversations_loading = false;
                         self.voice_recorder = None;
                         self.voice_player = None;
                         self.voice_loading_msg_id = None;
@@ -7956,6 +7972,8 @@ impl ZaloGuiApp {
                     self.last_sent_seen.clear();
                     self.last_fetched_msg_status.clear();
                     self.last_sent_delivered.clear();
+                    self.suggested_conversations.clear();
+                    self.suggested_conversations_loading = false;
                     self.voice_recorder = None;
                     self.voice_player = None;
                     self.voice_loading_msg_id = None;
@@ -8065,6 +8083,8 @@ impl ZaloGuiApp {
                     self.last_sent_seen.clear();
                     self.last_fetched_msg_status.clear();
                     self.last_sent_delivered.clear();
+                    self.suggested_conversations.clear();
+                    self.suggested_conversations_loading = false;
                     self.voice_recorder = None;
                     self.voice_player = None;
                     self.voice_loading_msg_id = None;
@@ -8896,6 +8916,13 @@ impl ZaloGuiApp {
                                 }
                             }
                         }
+                    }
+                    ctx.request_repaint();
+                }
+                GuiEvent::SuggestedConversationsLoaded { result } => {
+                    self.suggested_conversations_loading = false;
+                    if let Ok(list) = result {
+                        self.suggested_conversations = list;
                     }
                     ctx.request_repaint();
                 }

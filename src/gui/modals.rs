@@ -927,11 +927,30 @@ impl ZaloGuiApp {
     /// Centered Zalo-style "Thông tin tài khoản" popup modal (cover photo, overlapping avatar,
     /// gender, birthday, bio, and quick settings/refresh actions).
     pub(super) fn render_account_profile_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        let card_rect_id = Id::new("account_profile_modal_card_rect");
+        let opened_frame_id = Id::new("account_profile_modal_opened_frame");
         if !self.account_profile_modal_open {
+            ctx.data_mut(|d| {
+                d.remove::<Rect>(card_rect_id);
+                d.remove::<u64>(opened_frame_id);
+            });
             return;
         }
+        let current_frame = ctx.cumulative_frame_nr();
+        let opened_frame = ctx.data_mut(|d| {
+            if let Some(f) = d.get_temp::<u64>(opened_frame_id) {
+                f
+            } else {
+                d.insert_temp(opened_frame_id, current_frame);
+                current_frame
+            }
+        });
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.account_profile_modal_open = false;
+            ctx.data_mut(|d| {
+                d.remove::<Rect>(card_rect_id);
+                d.remove::<u64>(opened_frame_id);
+            });
             return;
         }
 
@@ -942,7 +961,6 @@ impl ZaloGuiApp {
         let mut refresh_now = false;
         let mut open_settings_account = false;
 
-        let card_rect_id = Id::new("account_profile_modal_card_rect");
         let last_card_rect: Option<Rect> = ctx.data(|d| d.get_temp(card_rect_id));
 
         egui::Area::new(Id::new("account_profile_modal_backdrop"))
@@ -956,9 +974,9 @@ impl ZaloGuiApp {
                     CornerRadius::ZERO,
                     Color32::from_black_alpha(145),
                 );
-                if resp.clicked() {
+                if current_frame > opened_frame && resp.clicked() {
                     if let Some(pos) = resp.interact_pointer_pos() {
-                        if last_card_rect.is_none_or(|r| !r.contains(pos)) {
+                        if last_card_rect.is_some_and(|r| !r.contains(pos)) {
                             close_modal = true;
                         }
                     }
@@ -1252,6 +1270,7 @@ impl ZaloGuiApp {
                             });
                     });
             });
+        ctx.move_to_top(card_resp.response.layer_id);
         ctx.data_mut(|d| d.insert_temp(card_rect_id, card_resp.response.rect));
 
         if refresh_now {
@@ -1261,8 +1280,16 @@ impl ZaloGuiApp {
             self.account_profile_modal_open = false;
             self.settings_modal_open = true;
             self.settings_tab = SettingsTab::Account;
+            ctx.data_mut(|d| {
+                d.remove::<Rect>(card_rect_id);
+                d.remove::<u64>(opened_frame_id);
+            });
         } else if close_modal {
             self.account_profile_modal_open = false;
+            ctx.data_mut(|d| {
+                d.remove::<Rect>(card_rect_id);
+                d.remove::<u64>(opened_frame_id);
+            });
         }
     }
 
@@ -1298,28 +1325,51 @@ impl ZaloGuiApp {
                         } else {
                             &self.user_name
                         };
-                        ui.label(
-                            RichText::new(display_user)
-                                .size(14.0)
-                                .color(pal.text_primary)
-                                .strong(),
-                        );
-                        ui.horizontal(|ui| {
-                            let (dr, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                        let (hdr_rect, hdr_resp) =
+                            ui.allocate_exact_size(Vec2::new(200.0, 52.0), Sense::click());
+                        if hdr_resp.hovered() {
                             ui.painter()
-                                .circle_filled(dr.center(), 3.8, pal.accent_online);
-                            ui.label(
-                                RichText::new(lang.profile_active())
-                                    .size(11.5)
-                                    .color(pal.text_secondary),
-                            );
-                        });
+                                .rect_filled(hdr_rect, CornerRadius::same(8), pal.bg_input);
+                        }
+                        ui.painter().text(
+                            Pos2::new(hdr_rect.left() + 6.0, hdr_rect.top() + 14.0),
+                            egui::Align2::LEFT_CENTER,
+                            truncate_chars(display_user, 22),
+                            FontId::proportional(14.0),
+                            pal.text_primary,
+                        );
+                        ui.painter().circle_filled(
+                            Pos2::new(hdr_rect.left() + 10.0, hdr_rect.top() + 31.0),
+                            3.8,
+                            pal.accent_online,
+                        );
+                        ui.painter().text(
+                            Pos2::new(hdr_rect.left() + 19.0, hdr_rect.top() + 31.0),
+                            egui::Align2::LEFT_CENTER,
+                            lang.profile_active(),
+                            FontId::proportional(11.5),
+                            pal.text_secondary,
+                        );
                         if !self.user_uin.is_empty() {
-                            ui.label(
-                                RichText::new(format!("UIN: {}", self.user_uin))
-                                    .size(10.5)
-                                    .color(pal.text_muted),
+                            ui.painter().text(
+                                Pos2::new(hdr_rect.left() + 6.0, hdr_rect.top() + 45.0),
+                                egui::Align2::LEFT_CENTER,
+                                format!("UIN: {}", self.user_uin),
+                                FontId::proportional(10.5),
+                                pal.text_muted,
                             );
+                        }
+                        if hdr_resp
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text(lang.pick(
+                                "Xem thông tin tài khoản",
+                                "View account information",
+                            ))
+                            .clicked()
+                        {
+                            self.open_account_profile_modal(false);
+                            ctx.request_repaint();
+                            close_menu = true;
                         }
 
                         ui.add_space(6.0);
@@ -1460,6 +1510,7 @@ impl ZaloGuiApp {
                             .clicked()
                         {
                             self.open_account_profile_modal(false);
+                            ctx.request_repaint();
                             close_menu = true;
                         }
 
@@ -1688,12 +1739,16 @@ impl ZaloGuiApp {
                     });
             });
 
-        if ctx.input(|i| i.pointer.any_click())
-            && !area_resp.response.hovered()
+        let opened_frame = ctx
+            .data(|d| d.get_temp::<u64>(Id::new("profile_menu_opened_frame")))
+            .unwrap_or(0);
+        if ctx.cumulative_frame_nr() > opened_frame
+            && ctx.input(|i| i.pointer.any_click())
             && ctx
                 .input(|i| i.pointer.interact_pos())
-                .map(|p| p.x > 64.0 || p.y > 60.0)
-                .unwrap_or(false)
+                .is_some_and(|p| {
+                    !area_resp.response.rect.contains(p) && (p.x > 64.0 || p.y > 104.0)
+                })
         {
             close_menu = true;
         }

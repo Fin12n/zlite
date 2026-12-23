@@ -11325,11 +11325,15 @@ impl ZaloGuiApp {
         );
         #[cfg(target_os = "windows")]
         {
-            crate::windows_toast::init_aumid();
-            let wake_ctx = ctx.clone();
-            crate::windows_toast::register_wakeup(Box::new(move || {
-                wake_ctx.request_repaint();
-            }));
+            static WINDOWS_TOAST_WIRED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !WINDOWS_TOAST_WIRED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                crate::windows_toast::init_aumid();
+                let wake_ctx = ctx.clone();
+                crate::windows_toast::register_wakeup(Box::new(move || {
+                    wake_ctx.request_repaint();
+                }));
+            }
             self.drain_windows_toast_actions(ctx);
         }
         #[cfg(target_os = "windows")]

@@ -3562,6 +3562,10 @@ pub struct ZaloGuiApp {
     group_note_load_error: HashMap<String, String>,
     /// Nhóm đang tính stats async (tránh spawn trùng mỗi frame).
     group_stats_loading: HashSet<String>,
+    /// Dữ liệu phân tích nhóm phía máy chủ theo thread.
+    group_analyse_cache: HashMap<String, Vec<workspace::GroupAnalyseDay>>,
+    /// Nhóm đang tải phân tích máy chủ (tránh gửi trùng mỗi frame).
+    group_analyse_loading: HashSet<String>,
     /// Toast tóm tắt nhóm chờ hiển thị sau khi vẽ xong workspace (tránh borrow ui).
     group_summary_pending: Option<String>,
     /// Nhảy tới tin khớp chờ thực hiện sau khi vẽ xong workspace.
@@ -4160,6 +4164,8 @@ impl ZaloGuiApp {
             group_note_loading: HashSet::new(),
             group_note_load_error: HashMap::new(),
             group_stats_loading: HashSet::new(),
+            group_analyse_cache: HashMap::new(),
+            group_analyse_loading: HashSet::new(),
             group_summary_pending: None,
             group_jump_pending: None,
             script_tab: 0,
@@ -9890,6 +9896,12 @@ impl ZaloGuiApp {
                         if kind == "gifs" {
                             self.zf.gif_loading = false;
                         }
+                        if let Some(group_id) = kind.strip_prefix("group_analyse:") {
+                            self.group_analyse_loading.remove(group_id);
+                            if let Some(days) = workspace::parse_group_analyse_value(&data) {
+                                self.group_analyse_cache.insert(group_id.to_string(), days);
+                            }
+                        }
                         if kind == "ai_translate" {
                             if let Some((tid, mid)) = self.pending_ai_translate.take() {
                                 fn pick_text(v: &serde_json::Value) -> Option<String> {
@@ -9933,6 +9945,9 @@ impl ZaloGuiApp {
                     Err(e) => {
                         if kind == "gifs" {
                             self.zf.gif_loading = false;
+                        }
+                        if let Some(group_id) = kind.strip_prefix("group_analyse:") {
+                            self.group_analyse_loading.remove(group_id);
                         }
                         if kind == "ai_translate" {
                             self.pending_ai_translate = None;

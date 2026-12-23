@@ -1,5 +1,146 @@
 use super::*;
 
+#[derive(Debug, Clone, Default)]
+pub(super) struct GroupAnalyseDay {
+    pub(super) time: i64,
+    pub(super) txtmsg: i64,
+    pub(super) totalmsg: i64,
+    pub(super) photomsg: i64,
+    pub(super) stickermsg: i64,
+    pub(super) filemsg: i64,
+    pub(super) useractive: i64,
+    pub(super) usernew: i64,
+    pub(super) userleft: i64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct GroupAnalyseSummary {
+    pub(super) recent_user_left: i64,
+    pub(super) growth_user_left: i64,
+    pub(super) recent_user_new: i64,
+    pub(super) growth_user_new: i64,
+    pub(super) recent_msg_user_x10: i64,
+    pub(super) growth_msg_user: i64,
+    pub(super) recent_user_active: i64,
+    pub(super) growth_user_active: i64,
+    pub(super) recent_total_msg: i64,
+    pub(super) growth_total_msg: i64,
+}
+
+pub(super) fn parse_group_analyse_value(val: &serde_json::Value) -> Option<Vec<GroupAnalyseDay>> {
+    fn as_i64(v: Option<&serde_json::Value>) -> i64 {
+        match v {
+            Some(serde_json::Value::Number(n)) => n.as_i64().unwrap_or_else(|| n.as_f64().map(|f| f.round() as i64).unwrap_or(0)),
+            Some(serde_json::Value::String(s)) => s.trim().parse::<i64>().unwrap_or(0),
+            _ => 0,
+        }
+    }
+    fn payload_rows(val: &serde_json::Value) -> Option<Vec<serde_json::Value>> {
+        if let Some(arr) = val.as_array() {
+            return Some(arr.clone());
+        }
+        if let Some(s) = val.as_str() {
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(s) {
+                return payload_rows(&parsed);
+            }
+            return None;
+        }
+        if let Some(data) = val.get("data") {
+            return payload_rows(data);
+        }
+        None
+    }
+    let rows = payload_rows(val)?;
+    let mut days: Vec<GroupAnalyseDay> = rows.iter().filter_map(|row| {
+        let obj = row.as_object()?;
+        let time = as_i64(obj.get("time"));
+        let totalmsg = as_i64(obj.get("totalmsg"));
+        let txtmsg = as_i64(obj.get("txtmsg"));
+        let photomsg = as_i64(obj.get("photomsg"));
+        let stickermsg = as_i64(obj.get("stickermsg"));
+        let filemsg = as_i64(obj.get("filemsg"));
+        if time == 0 && totalmsg == 0 && txtmsg == 0 && photomsg == 0 && stickermsg == 0 && filemsg == 0 {
+            return None;
+        }
+        Some(GroupAnalyseDay {
+            time,
+            txtmsg,
+            totalmsg,
+            photomsg,
+            stickermsg,
+            filemsg,
+            useractive: as_i64(obj.get("useractive")),
+            usernew: as_i64(obj.get("usernew")),
+            userleft: as_i64(obj.get("userleft")),
+        })
+    }).collect();
+    days.sort_by_key(|d| d.time);
+    if days.is_empty() { None } else { Some(days) }
+}
+
+fn ceil_div_pos(numerator: i64, denominator: i64) -> i64 {
+    if denominator <= 0 {
+        0
+    } else if numerator >= 0 {
+        numerator.div_euclid(denominator) + i64::from(numerator.rem_euclid(denominator) != 0)
+    } else {
+        numerator.div_euclid(denominator)
+    }
+}
+
+fn group_analyse_growth(current: i64, previous: i64) -> i64 {
+    if previous == 0 {
+        0
+    } else {
+        ceil_div_pos((current - previous) * 100, previous)
+    }
+}
+
+pub(super) fn summarize_group_analyse(days: &[GroupAnalyseDay]) -> GroupAnalyseSummary {
+    fn ceil_div_100(v: i64) -> i64 {
+        ceil_div_pos(v, 100)
+    }
+    let Some(last) = days.last() else { return GroupAnalyseSummary::default() };
+    let day_ms = 86_400_000_i64;
+    let last_day_start = last.time.div_euclid(day_ms) * day_ms;
+    let current_start = last_day_start - 6 * day_ms;
+    let previous_start = current_start - 7 * day_ms;
+    let mut cur = GroupAnalyseDay::default();
+    let mut prev = GroupAnalyseDay::default();
+    for d in days {
+        let start = d.time.div_euclid(day_ms) * day_ms;
+        let bucket = if start >= current_start && start <= last_day_start {
+            &mut cur
+        } else if start >= previous_start && start < current_start {
+            &mut prev
+        } else {
+            continue;
+        };
+        bucket.txtmsg += d.txtmsg;
+        bucket.totalmsg += d.totalmsg;
+        bucket.photomsg += d.photomsg;
+        bucket.stickermsg += d.stickermsg;
+        bucket.filemsg += d.filemsg;
+        bucket.useractive += d.useractive;
+        bucket.usernew += d.usernew;
+        bucket.userleft += d.userleft;
+    }
+    let msg_user_cur_x10 = ceil_div_pos(cur.totalmsg * 10, cur.useractive);
+    let msg_user_prev_x10 = ceil_div_pos(prev.totalmsg * 10, prev.useractive);
+    GroupAnalyseSummary {
+        recent_user_left: ceil_div_100(cur.userleft),
+        growth_user_left: group_analyse_growth(cur.userleft, prev.userleft),
+        recent_user_new: ceil_div_100(cur.usernew),
+        growth_user_new: group_analyse_growth(cur.usernew, prev.usernew),
+        recent_msg_user_x10: msg_user_cur_x10,
+        growth_msg_user: group_analyse_growth(msg_user_cur_x10, msg_user_prev_x10),
+        recent_user_active: ceil_div_100(cur.useractive),
+        growth_user_active: group_analyse_growth(cur.useractive, prev.useractive),
+        recent_total_msg: ceil_div_100(cur.totalmsg),
+        growth_total_msg: group_analyse_growth(cur.totalmsg, prev.totalmsg),
+    }
+}
+
 /// Options for [`render_chat_stream_frame`].
 pub struct ChatStreamFrameOpts<'a> {
     pub central_rect: Rect,
@@ -5694,6 +5835,135 @@ impl ZaloGuiApp {
                                                 stats: st,
                                             });
                                         });
+                                    }
+                                    {
+                                        let analyse_key = format!("group_analyse:{ws_id}");
+                                        let analyse_loading =
+                                            self.group_analyse_loading.contains(&ws_id);
+                                        let analyse_days = self
+                                            .group_analyse_cache
+                                            .get(&ws_id)
+                                            .cloned()
+                                            .or_else(|| {
+                                                self.zf
+                                                    .p1_data
+                                                    .get(&analyse_key)
+                                                    .and_then(parse_group_analyse_value)
+                                            });
+                                        let has_analyse = analyse_days
+                                            .as_ref()
+                                            .is_some_and(|d| !d.is_empty());
+                                        let analyse_btn = egui::Button::new(
+                                            RichText::new(if analyse_loading {
+                                                "Đang tải…"
+                                            } else if has_analyse {
+                                                "Tải lại phân tích máy chủ"
+                                            } else {
+                                                "Tải phân tích máy chủ"
+                                            })
+                                            .size(10.5)
+                                            .color(pal.text_secondary),
+                                        )
+                                        .fill(Color32::TRANSPARENT)
+                                        .frame(false);
+                                        if ui
+                                            .add_enabled(!analyse_loading, analyse_btn)
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text(
+                                                "Tải số liệu hoạt động nhóm từ máy chủ Zalo (analyse)",
+                                            )
+                                            .clicked()
+                                        {
+                                            self.group_analyse_loading.insert(ws_id.clone());
+                                            if let Some(tx) = WORKER_TX.get() {
+                                                let _ = tx.send(WorkerCmd::FetchGroupAnalyse {
+                                                    group_id: ws_id.clone(),
+                                                });
+                                            }
+                                        }
+                                        if let Some(days) = analyse_days.as_ref() {
+                                            if !days.is_empty() {
+                                                let summary = summarize_group_analyse(days);
+                                                let fmt_msg_user = if summary
+                                                    .recent_msg_user_x10
+                                                    % 10
+                                                    == 0
+                                                {
+                                                    format!(
+                                                        "{}",
+                                                        summary.recent_msg_user_x10 / 10
+                                                    )
+                                                } else {
+                                                    format!(
+                                                        "{:.1}",
+                                                        summary.recent_msg_user_x10 as f64
+                                                            / 10.0
+                                                    )
+                                                };
+                                                ui.add_space(4.0);
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "Máy chủ · rời {} ({:+}% ) · mới {} ({:+}%) · tin/người {} ({:+}%) · hoạt động {} ({:+}%) · tin {} ({:+}%)",
+                                                        summary.recent_user_left,
+                                                        summary.growth_user_left,
+                                                        summary.recent_user_new,
+                                                        summary.growth_user_new,
+                                                        fmt_msg_user,
+                                                        summary.growth_msg_user,
+                                                        summary.recent_user_active,
+                                                        summary.growth_user_active,
+                                                        summary.recent_total_msg,
+                                                        summary.growth_total_msg,
+                                                    ))
+                                                    .size(11.0)
+                                                    .color(pal.text_secondary),
+                                                );
+                                                let latest = days.iter().rev().take(14).cloned().collect::<Vec<_>>();
+                                                let max_total = latest
+                                                    .iter()
+                                                    .map(|d| d.totalmsg)
+                                                    .max()
+                                                    .unwrap_or(0);
+                                                if max_total > 0 {
+                                                    let (chart_rect, _) = ui.allocate_exact_size(
+                                                        Vec2::new(ui.available_width(), 44.0),
+                                                        Sense::hover(),
+                                                    );
+                                                    let n = latest.len().max(1) as f32;
+                                                    let bw = ((chart_rect.width() - (n - 1.0) * 3.0) / n).max(2.0);
+                                                    for (i, d) in latest.iter().enumerate() {
+                                                        let h = (d.totalmsg as f32
+                                                            / max_total as f32)
+                                                            * 34.0;
+                                                        let x0 = chart_rect.left()
+                                                            + i as f32 * (bw + 3.0);
+                                                        let r = Rect::from_min_size(
+                                                            Pos2::new(
+                                                                x0,
+                                                                chart_rect.bottom() - h,
+                                                            ),
+                                                            Vec2::new(bw, h.max(2.0)),
+                                                        );
+                                                        ui.painter().rect_filled(
+                                                            r,
+                                                            CornerRadius::same(2),
+                                                            pal.primary_hover,
+                                                        );
+                                                    }
+                                                }
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "14 ngày gần nhất · văn bản {} · ảnh {} · sticker {} · file {}",
+                                                        days.iter().rev().take(14).map(|d| d.txtmsg).sum::<i64>(),
+                                                        days.iter().rev().take(14).map(|d| d.photomsg).sum::<i64>(),
+                                                        days.iter().rev().take(14).map(|d| d.stickermsg).sum::<i64>(),
+                                                        days.iter().rev().take(14).map(|d| d.filemsg).sum::<i64>(),
+                                                    ))
+                                                    .size(10.5)
+                                                    .color(pal.text_muted),
+                                                );
+                                            }
+                                        }
                                     }
                                     if let Some((_, st)) =
                                         self.group_stats_cache.get(&ws_id)

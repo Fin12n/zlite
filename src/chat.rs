@@ -8799,6 +8799,28 @@ pub async fn get_group_history_raw(s: &Session, grid: &str, count: u32) -> Resul
     Ok(resp)
 }
 
+/// Fetch server-side group activity analytics (`GET group /api/group/analyse`, cmd `12407`).
+/// Zalo PC sends only `grid` (conversation id stripped of its group prefix) and renders
+/// five summary blocks plus charts from the returned daily series.
+pub async fn fetch_group_analyse(s: &Session, group_id: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let grid = group_id
+        .trim()
+        .trim_start_matches("group_")
+        .trim_start_matches('g')
+        .trim_start_matches('G');
+    if grid.is_empty() {
+        anyhow::bail!("thiếu mã nhóm");
+    }
+    let body = obj(&[("grid", json!(grid))]);
+    let params = s.encoded_params(&body)?;
+    let path = format!("/api/group/analyse?{}&params={params}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
 /// Fetch group metadata (`name`, `avt`/`fullAvt`, `totalMember`, `removedsGroup`) from
 /// `POST /api/group/getmg-v2` by sending `gridVerMap: {"<grid>": 0}` so the server always
 /// returns `gridInfoMap` instead of putting groups into `unchangedsGroup`.

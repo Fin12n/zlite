@@ -1081,6 +1081,9 @@ pub enum WorkerCmd {
     FetchGroupMembers {
         group_id: String,
     },
+    FetchGroupAnalyse {
+        group_id: String,
+    },
     /// Batch-resolve display names and avatars for raw user IDs via `get_mini_profiles`.
     ResolveUserProfiles {
         thread_id: String,
@@ -10235,6 +10238,22 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 .map_err(|e| e.to_string());
                                 let _ = gui_tx_clone.send(GuiEvent::P0ActionFinished {
                                     action: "Xóa bảng tin".to_string(),
+                                    result: res,
+                                });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::FetchGroupAnalyse { group_id } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::fetch_group_analyse(&s, &group_id)
+                                    .await
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::P1DataLoaded {
+                                    kind: format!("group_analyse:{group_id}"),
                                     result: res,
                                 });
                                 ctx_clone.request_repaint();

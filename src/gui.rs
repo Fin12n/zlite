@@ -3483,6 +3483,17 @@ pub(super) struct MentionProfileSheet {
     pub is_group_context: bool,
 }
 
+/// Optimistic 5-second undo window for delete-for-me and recall-for-everyone actions.
+pub(super) struct PendingMessageAction {
+    pub is_recall: bool,
+    pub thread_id: String,
+    pub is_group: bool,
+    pub msg: crate::chat::ChatMessage,
+    pub original_index: usize,
+    pub original_preview: String,
+    pub expires_at_ui_time: f64,
+}
+
 pub struct ZaloGuiApp {
     dark_mode: bool,
     theme_dirty: bool,
@@ -3598,6 +3609,8 @@ pub struct ZaloGuiApp {
     toast_notice: Option<(String, std::time::Instant)>,
     /// Saved file shown by the current toast's "Mở thư mục" button, if any.
     toast_reveal_path: Option<String>,
+    /// Pending 5-second undoable delete/recall action.
+    pending_message_action: Option<PendingMessageAction>,
     /// Rich corner notification popup for incoming messages
     incoming_popup: Option<IncomingPopupState>,
     phone_modal_open: bool,
@@ -4252,6 +4265,7 @@ impl ZaloGuiApp {
             logout_confirm_open: false,
             toast_notice: None,
             toast_reveal_path: None,
+            pending_message_action: None,
             incoming_popup: None,
             phone_modal_open: false,
             phone_modal_input: String::new(),
@@ -5154,6 +5168,112 @@ fn push_thread_chat_notification(
 }
 
 impl ZaloGuiApp {
+    /// Queue a delete-for-me or recall action with a 5-second undo window before sending to server.
+    pub(super) fn queue_undoable_message_action(
+        &mut self,
+        ctx: &egui::Context,
+        is_recall: bool,
+        thread_id: String,
+        is_group: bool,
+        msg: crate::chat::ChatMessage,
+    ) {
+        self.commit_pending_message_action();
+        let mut original_index = 0usize;
+        let mut original_preview = String::new();
+        if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+            original_preview = t.preview.clone();
+            if let Some(idx) = t.messages.iter().position(|m| {
+                (!msg.id.is_empty() && m.id == msg.id)
+                    || (!msg.client_message_id.is_empty()
+                        && m.client_message_id == msg.client_message_id)
+                    || (msg.id.is_empty() && msg.ts > 0 && m.ts == msg.ts)
+            }) {
+                original_index = idx;
+                if is_recall {
+                    if let Some(m) = t.messages.get_mut(idx) {
+                        crate::chat::apply_recall_merge(m, "[Tin nhắn đã thu hồi]");
+                    }
+                    if idx + 1 == t.messages.len() {
+                        t.preview = "[Tin nhắn đã thu hồi]".to_string();
+                    }
+                } else {
+                    t.messages.remove(idx);
+                    t.preview = t
+                        .messages
+                        .iter()
+                        .rev()
+                        .find(|m| !crate::chat::is_hidden_deleted_or_empty_message(m))
+                        .map(|last| last.text.clone())
+                        .unwrap_or_default();
+                }
+            } else {
+                original_index = t.messages.len();
+            }
+        }
+        let now_ui = ctx.input(|i| i.time);
+        self.pending_message_action = Some(PendingMessageAction {
+            is_recall,
+            thread_id,
+            is_group,
+            msg,
+            original_index,
+            original_preview,
+            expires_at_ui_time: now_ui + 5.0,
+        });
+        ctx.request_repaint();
+    }
+
+    /// Commit any pending delete/recall action to the worker immediately.
+    pub(super) fn commit_pending_message_action(&mut self) {
+        let Some(pending) = self.pending_message_action.take() else {
+            return;
+        };
+        if let Some(tx) = WORKER_TX.get() {
+            if pending.is_recall {
+                let _ = tx.send(WorkerCmd::RecallMessage {
+                    to_id: pending.thread_id,
+                    is_group: pending.is_group,
+                    msg: pending.msg,
+                });
+            } else {
+                let _ = tx.send(WorkerCmd::DeleteForMe {
+                    to_id: pending.thread_id,
+                    is_group: pending.is_group,
+                    msg: pending.msg,
+                });
+            }
+        }
+    }
+
+    /// Cancel the pending delete/recall action and restore the message in place.
+    pub(super) fn restore_pending_message_action(&mut self) {
+        let Some(pending) = self.pending_message_action.take() else {
+            return;
+        };
+        if let Some(t) = self.threads.iter_mut().find(|t| t.id == pending.thread_id) {
+            if pending.is_recall {
+                if let Some(slot) = t.messages.iter_mut().find(|m| {
+                    (!pending.msg.id.is_empty() && m.id == pending.msg.id)
+                        || (!pending.msg.client_message_id.is_empty()
+                            && m.client_message_id == pending.msg.client_message_id)
+                        || (pending.msg.id.is_empty()
+                            && pending.msg.ts > 0
+                            && m.ts == pending.msg.ts)
+                }) {
+                    *slot = pending.msg;
+                } else {
+                    let pos = pending.original_index.min(t.messages.len());
+                    t.messages.insert(pos, pending.msg);
+                }
+            } else {
+                let pos = pending.original_index.min(t.messages.len());
+                t.messages.insert(pos, pending.msg);
+            }
+            t.preview = pending.original_preview;
+        }
+        self.show_toast("Đã khôi phục tin nhắn");
+    }
+
     /// Open the centered "Thông tin tài khoản" popup modal and refresh the logged-in profile.
     pub(super) fn open_account_profile_modal(&mut self, force_refresh: bool) {
         self.account_profile_modal_open = true;

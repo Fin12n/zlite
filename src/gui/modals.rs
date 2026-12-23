@@ -924,6 +924,105 @@ fn render_labeled_progress_bar(ui: &mut egui::Ui, frac: f32, label: &str, pal: &
 }
 
 impl ZaloGuiApp {
+    /// Floating 5-second undo bar shown after deleting or recalling a message.
+    pub(super) fn render_pending_undo_bar(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        let Some((is_recall, expires_at)) = self
+            .pending_message_action
+            .as_ref()
+            .map(|p| (p.is_recall, p.expires_at_ui_time))
+        else {
+            return;
+        };
+        let now_ui = ctx.input(|i| i.time);
+        if now_ui >= expires_at {
+            self.commit_pending_message_action();
+            return;
+        }
+        let remaining = (expires_at - now_ui).ceil().clamp(1.0, 5.0) as u32;
+        ctx.request_repaint_after(Duration::from_millis(200));
+
+        let lang = self.ui_lang();
+        let label = if is_recall {
+            lang.pick("1 tin nhắn đã thu hồi", "1 message recalled")
+        } else {
+            lang.pick("1 tin nhắn đã xóa", "1 message deleted")
+        };
+        let restore_lbl = format!(
+            "{} ({remaining})",
+            lang.pick("Khôi phục", "Undo")
+        );
+        let mut do_restore = false;
+        let mut do_commit = false;
+
+        egui::Area::new(Id::new("pending_msg_undo_bar"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -76.0))
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(pal.bg_elevated)
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::symmetric(14, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            ui.label(
+                                RichText::new(label)
+                                    .size(13.0)
+                                    .color(pal.text_primary)
+                                    .strong(),
+                            );
+                            if ui
+                                .add_sized(
+                                    [108.0, 28.0],
+                                    egui::Button::new(
+                                        RichText::new(restore_lbl)
+                                            .size(12.5)
+                                            .color(pal.primary_hover)
+                                            .strong(),
+                                    )
+                                    .fill(pal.soft_tint(pal.primary))
+                                    .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
+                                    .corner_radius(CornerRadius::same(7)),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                do_restore = true;
+                            }
+                            let (xr, xresp) =
+                                ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                            if xresp.hovered() {
+                                ui.painter().rect_filled(
+                                    xr,
+                                    CornerRadius::same(6),
+                                    pal.bg_hover,
+                                );
+                            }
+                            ui.painter().text(
+                                xr.center(),
+                                egui::Align2::CENTER_CENTER,
+                                lucide::X,
+                                FontId::proportional(14.0),
+                                pal.text_secondary,
+                            );
+                            if xresp
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                do_commit = true;
+                            }
+                        });
+                    });
+            });
+
+        if do_restore {
+            self.restore_pending_message_action();
+        } else if do_commit {
+            self.commit_pending_message_action();
+        }
+    }
+
     /// Centered Zalo-style "Thông tin tài khoản" popup modal (cover photo, overlapping avatar,
     /// gender, birthday, bio, and quick settings/refresh actions).
     pub(super) fn render_account_profile_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {

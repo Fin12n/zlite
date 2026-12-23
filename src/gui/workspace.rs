@@ -1002,6 +1002,7 @@ impl ZaloGuiApp {
             self.render_wipe_confirm(ctx, pal);
             self.render_logout_confirm(ctx, pal);
             self.render_toast_overlay(ctx, pal);
+        self.render_pending_undo_bar(ctx, pal);
             self.render_forward_dialog(ctx, pal);
             self.render_mention_profile_sheet(ctx, pal);
             self.render_reactions_dialog(ctx, pal);
@@ -1023,6 +1024,7 @@ impl ZaloGuiApp {
             self.render_wipe_confirm(ctx, pal);
             self.render_logout_confirm(ctx, pal);
             self.render_toast_overlay(ctx, pal);
+        self.render_pending_undo_bar(ctx, pal);
             self.render_forward_dialog(ctx, pal);
             self.render_mention_profile_sheet(ctx, pal);
             self.render_reactions_dialog(ctx, pal);
@@ -9541,23 +9543,22 @@ impl ZaloGuiApp {
                                     );
                                 }
                                 BubbleAction::DeleteForMe => {
-                                    if let Some(tx) = WORKER_TX.get() {
-                                        let _ = tx.send(WorkerCmd::DeleteForMe {
-                                            to_id: thread_id.clone(),
-                                            is_group,
-                                            msg: m,
-                                        });
-                                    }
+                                    self.queue_undoable_message_action(
+                                        ctx,
+                                        false,
+                                        thread_id.clone(),
+                                        is_group,
+                                        m,
+                                    );
                                 }
                                 BubbleAction::RecallForEveryone => {
-                                    self.show_toast("Đang thu hồi tin nhắn…");
-                                    if let Some(tx) = WORKER_TX.get() {
-                                        let _ = tx.send(WorkerCmd::RecallMessage {
-                                            to_id: thread_id.clone(),
-                                            is_group,
-                                            msg: m,
-                                        });
-                                    }
+                                    self.queue_undoable_message_action(
+                                        ctx,
+                                        true,
+                                        thread_id.clone(),
+                                        is_group,
+                                        m,
+                                    );
                                 }
                                 BubbleAction::OpenImagePopup {
                                     tex_key,
@@ -12579,6 +12580,7 @@ impl ZaloGuiApp {
         self.render_wipe_confirm(ctx, pal);
         self.render_logout_confirm(ctx, pal);
         self.render_toast_overlay(ctx, pal);
+        self.render_pending_undo_bar(ctx, pal);
         self.render_forward_dialog(ctx, pal);
         self.render_mention_profile_sheet(ctx, pal);
         self.render_reactions_dialog(ctx, pal);

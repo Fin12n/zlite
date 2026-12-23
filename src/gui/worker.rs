@@ -1257,6 +1257,10 @@ pub enum WorkerCmd {
         uid: String,
         block: bool,
     },
+    SetBlockFeed {
+        uid: String,
+        block_feed: bool,
+    },
     FetchBlockedFriends {
         page: u32,
         count: u32,
@@ -10331,6 +10335,33 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 .map_err(|e| e.to_string());
                                 let _ = gui_tx_clone.send(GuiEvent::P0ActionFinished {
                                     action: "Báo xấu".to_string(),
+                                    result: res,
+                                });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::SetBlockFeed { uid, block_feed } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::set_block_feed(&s, &uid, block_feed)
+                                    .await
+                                    .map(|_| {
+                                        if block_feed {
+                                            "Đã ẩn nhật ký người này".to_string()
+                                        } else {
+                                            "Đã hiện lại nhật ký người này".to_string()
+                                        }
+                                    })
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::P0ActionFinished {
+                                    action: if block_feed {
+                                        "Ẩn nhật ký".to_string()
+                                    } else {
+                                        "Hiện nhật ký".to_string()
+                                    },
                                     result: res,
                                 });
                                 ctx_clone.request_repaint();

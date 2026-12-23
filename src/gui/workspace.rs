@@ -7469,6 +7469,42 @@ impl ZaloGuiApp {
                                         self.show_toast("Đã gửi yêu cầu chặn người dùng");
                                     }
                                     ui.add_space(10.0);
+                                    for (lbl, blk) in [
+                                        ("Ẩn nhật ký người này", true),
+                                        ("Hiện nhật ký người này", false),
+                                    ] {
+                                        let feed_resp = ui
+                                            .horizontal(|ui| {
+                                                ui.label(
+                                                    RichText::new(lucide::EYE)
+                                                        .size(13.5)
+                                                        .color(danger_col),
+                                                );
+                                                ui.add_space(8.0);
+                                                ui.label(
+                                                    RichText::new(lbl)
+                                                        .size(12.5)
+                                                        .color(danger_col),
+                                                );
+                                            })
+                                            .response
+                                            .interact(Sense::click())
+                                            .on_hover_cursor(CursorIcon::PointingHand);
+                                        if feed_resp.clicked() {
+                                            if let Some(tx) = WORKER_TX.get() {
+                                                let _ = tx.send(WorkerCmd::SetBlockFeed {
+                                                    uid: d_id.to_string(),
+                                                    block_feed: blk,
+                                                });
+                                            }
+                                            self.show_toast(if blk {
+                                                "Đang ẩn nhật ký…"
+                                            } else {
+                                                "Đang hiện nhật ký…"
+                                            });
+                                        }
+                                        ui.add_space(10.0);
+                                    }
                                     let remove_resp = ui
                                         .horizontal(|ui| {
                                             ui.label(

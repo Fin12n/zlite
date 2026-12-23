@@ -15084,6 +15084,30 @@ pub async fn set_block_friend(s: &Session, uid: &str, block: bool) -> Result<Val
     board_reject_nonzero(resp)
 }
 
+/// Block/unblock a friend's stories/feed (`POST friend /api/friend/feed/block`,
+/// cmd 12204, Zalo PC `updateBlockStoriesStatus`): `{fid, isBlockFeed, imei}`.
+pub async fn set_block_feed(s: &Session, uid: &str, block_feed: bool) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let fid = clean_seen_uid_for_status(uid);
+    if fid.is_empty() || fid == "0" {
+        anyhow::bail!("uid must not be empty");
+    }
+    let body = obj(&[
+        ("fid", json!(fid)),
+        ("isBlockFeed", json!(if block_feed { 1 } else { 0 })),
+        ("imei", json!(s.imei)),
+    ]);
+    let enc = s.encoded_params(&body)?;
+    let path = format!("/api/friend/feed/block?{}", s.common_params());
+    let resp = s
+        .post_endpoint_form("friend", &path, format!("params={enc}"))
+        .await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
 /// Fetch blocked users list (`GET friend /api/friend/blocklistv2`, cmd `11429`).
 pub async fn fetch_blocked_friends(s: &Session, page: u32, count: u32) -> Result<Value> {
     if s.login.is_none() {

@@ -4287,6 +4287,58 @@ async fn upload_video_thumbnail(
     pick_str(data_node, &["normalUrl", "thumbUrl", "hdUrl", "oriUrl", "url"])
 }
 
+/// Build the `upthumb` query params (cmd 11293, Zalo PC `_uploadThumbs`):
+/// `{clientId, imei}` plus optional `isBroadcast`/`isGroup` flags.
+pub fn build_upthumb_params(client_id: u64, imei: &str, is_group: bool, is_broadcast: bool) -> Value {
+    let mut m = serde_json::Map::new();
+    m.insert("clientId".into(), json!(client_id.to_string()));
+    m.insert("imei".into(), json!(imei));
+    if is_broadcast {
+        m.insert("isBroadcast".into(), json!(1));
+    }
+    if is_group {
+        m.insert("isGroup".into(), json!(1));
+    }
+    Value::Object(m)
+}
+
+/// Parse an `upthumb` response (`data.clientFileId` must match, `data.url`).
+pub fn parse_upthumb_result(dec: &Value, client_id: u64) -> Option<String> {
+    let data = dec.get("data")?;
+    let want = client_id.to_string();
+    let got = pick_str(data, &["clientFileId"]).unwrap_or_default();
+    if got != want {
+        return None;
+    }
+    pick_str(data, &["url", "thumbUrl", "normalUrl"]).filter(|s| !s.trim().is_empty())
+}
+
+/// Upload a thumbnail blob via `POST {file}/api/message/upthumb` (cmd 11293):
+/// multipart `fileContent` with `{clientId,imei}` params.
+pub async fn upload_thumbnail_upthumb(
+    s: &Session,
+    client_id: u64,
+    jpeg_bytes: &[u8],
+    is_group: bool,
+) -> Option<String> {
+    if s.login.is_none() || jpeg_bytes.is_empty() {
+        return None;
+    }
+    let body = build_upthumb_params(client_id, &s.imei, is_group, false);
+    let enc = s.encoded_params(&body).ok()?;
+    let url = format!(
+        "{}/api/message/upthumb?{}&params={enc}",
+        s.domains.file.trim_end_matches('/'),
+        s.common_params()
+    );
+    let raw = s
+        .post_multipart(&url, "fileContent", "thumb.jpg", "image/jpeg", jpeg_bytes)
+        .await
+        .ok()?;
+    let dec = s.maybe_decrypt(raw, s.session_key_bytes()).await;
+    parse_upthumb_result(&dec, client_id)
+}
+
 pub(crate) fn build_native_video_forward_params(
     clean_target: &str,
     is_group: bool,
@@ -4722,17 +4774,26 @@ pub async fn send_attachment_in_layout(
     if is_video && !file_url.is_empty() {
         let (duration_ms, vid_w, vid_h) = probe_video_metadata(file_path);
         let thumb_url = match generate_video_thumbnail_jpeg(file_path, vid_w, vid_h) {
-            Some(jpeg) => upload_video_thumbnail(
-                s,
-                file_host,
-                clean_target,
-                is_group,
-                target_type,
-                client_id,
-                &jpeg,
-            )
-            .await
-            .unwrap_or_default(),
+            Some(jpeg) => {
+                let via_photo = upload_video_thumbnail(
+                    s,
+                    file_host,
+                    clean_target,
+                    is_group,
+                    target_type,
+                    client_id,
+                    &jpeg,
+                )
+                .await
+                .unwrap_or_default();
+                if !via_photo.is_empty() {
+                    via_photo
+                } else {
+                    upload_thumbnail_upthumb(s, client_id.saturating_add(2), &jpeg, is_group)
+                        .await
+                        .unwrap_or_default()
+                }
+            }
             None => String::new(),
         };
         let fwd_ep = if is_group {
@@ -20342,6 +20403,19 @@ mod conv_message_status_tests {
         let op: Value = serde_json::from_str(one["param"].as_str().expect("param")).expect("param json");
         assert_eq!(op["data"][0]["tId"], "456");
         assert!(op["data"][0].get("ids").is_none());
+    }
+
+    #[test]
+    fn builds_and_parses_upthumb() {
+        let body = build_upthumb_params(42, "imei-x", true, false);
+        assert_eq!(body["clientId"], "42");
+        assert_eq!(body["imei"], "imei-x");
+        assert_eq!(body["isGroup"], 1);
+        assert!(body.get("isBroadcast").is_none());
+        let ok = json!({ "error_code": 0, "data": { "clientFileId": "42", "url": "https://cdn/t.jpg" } });
+        assert_eq!(parse_upthumb_result(&ok, 42).as_deref(), Some("https://cdn/t.jpg"));
+        let bad = json!({ "error_code": 0, "data": { "clientFileId": "99", "url": "https://cdn/t.jpg" } });
+        assert!(parse_upthumb_result(&bad, 42).is_none());
     }
 
     #[test]

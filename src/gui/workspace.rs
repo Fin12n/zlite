@@ -4518,7 +4518,46 @@ impl ZaloGuiApp {
                                         )
                                         .selectable(false),
                                     );
-
+                                    if !d_is_group
+                                        && !d_is_cloud
+                                        && !d_is_system
+                                        && !d_is_self
+                                    {
+                                        let rank = self.profile_rank_cache.get(d_id).cloned();
+                                        if matches!(rank.as_deref(), Some("GRAY") | Some("BLACK")) {
+                                            let (warn_title, warn_desc, warn_fg) =
+                                                if rank.as_deref() == Some("BLACK") {
+                                                    (
+                                                        "Cảnh giác lừa đảo",
+                                                        "Cẩn trọng khi kết bạn và chia sẻ thông tin với người này",
+                                                        pal.danger_text,
+                                                    )
+                                                } else if matches!(
+                                                    d_fr_status,
+                                                    crate::chat::FriendshipStatus::IncomingPending
+                                                ) {
+                                                    (
+                                                        "Lời mời kết bạn từ người lạ",
+                                                        "Lưu ý rủi ro lừa đảo từ người lạ",
+                                                        pal.warning,
+                                                    )
+                                                } else {
+                                                    (
+                                                        "Cảnh giác lừa đảo",
+                                                        "Cẩn thận khi chia sẻ thông tin với người lạ",
+                                                        pal.warning,
+                                                    )
+                                                };
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{warn_title} · {warn_desc}"
+                                                ))
+                                                .size(11.5)
+                                                .color(warn_fg)
+                                                .strong(),
+                                            );
+                                        }
+                                    }
                                     ui.add_space(16.0);
 
                                     // 4 Circular Icon Action Buttons — exact 4-column symmetry inside `content_w`
@@ -7779,6 +7818,25 @@ impl ZaloGuiApp {
                             });
                         }
                     }
+                    let profile_rank = if !is_group
+                        && !is_cloud_thread
+                        && !is_system_thread
+                        && !is_self_thread
+                    {
+                        if !self.profile_rank_cache.contains_key(&thread_id)
+                            && !self.profile_rank_loading.contains(&thread_id)
+                        {
+                            self.profile_rank_loading.insert(thread_id.clone());
+                            if let Some(tx) = WORKER_TX.get() {
+                                let _ = tx.send(WorkerCmd::FetchProfileRank {
+                                    target_uid: thread_id.clone(),
+                                });
+                            }
+                        }
+                        self.profile_rank_cache.get(&thread_id).cloned()
+                    } else {
+                        None
+                    };
                     if is_group
                         && !self.group_members_map.contains_key(&thread_id)
                         && self.fetching_group_members.insert(thread_id.clone())
@@ -8027,6 +8085,45 @@ impl ZaloGuiApp {
                                                     }
                                                 }
                                             };
+                                        if matches!(
+                                            profile_rank.as_deref(),
+                                            Some("GRAY") | Some("BLACK")
+                                        ) {
+                                            let (warn_title, warn_desc, warn_fg) =
+                                                if profile_rank.as_deref() == Some("BLACK") {
+                                                    (
+                                                        "Cảnh giác lừa đảo",
+                                                        "Cẩn trọng khi kết bạn và chia sẻ thông tin với người này",
+                                                        pal.danger_text,
+                                                    )
+                                                } else if matches!(
+                                                    cur_friendship,
+                                                    crate::chat::FriendshipStatus::IncomingPending
+                                                ) {
+                                                    (
+                                                        "Lời mời kết bạn từ người lạ",
+                                                        "Lưu ý rủi ro lừa đảo từ người lạ",
+                                                        pal.warning,
+                                                    )
+                                                } else {
+                                                    (
+                                                        "Cảnh giác lừa đảo",
+                                                        "Cẩn thận khi chia sẻ thông tin với người lạ",
+                                                        pal.warning,
+                                                    )
+                                                };
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(format!(
+                                                        "{warn_title} · {warn_desc}"
+                                                    ))
+                                                    .size(11.0)
+                                                    .color(warn_fg)
+                                                    .strong(),
+                                                )
+                                                .truncate(),
+                                            );
+                                        }
                                         let sub_resp = ui.add(
                                             egui::Label::new(
                                                 RichText::new(sub_status_lbl)

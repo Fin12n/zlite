@@ -1656,6 +1656,10 @@ pub enum GuiEvent {
     },
     UpdateAppliedAndRestarting(String),
     SocialProfileLoaded(Result<crate::feed::SocialUserProfile, String>),
+    ProfileRankLoaded {
+        target_uid: String,
+        result: Result<String, String>,
+    },
     SocialAvatarsLoaded(Result<Vec<crate::feed::FeedMedia>, String>),
     MyProfileUpdated(Result<crate::feed::SocialUserProfile, String>),
     MyAvatarUpdated(Result<Option<crate::feed::SocialUserProfile>, String>),
@@ -3533,6 +3537,8 @@ pub struct ZaloGuiApp {
     loading_link_previews: HashSet<String>,
     url_scan_cache: HashMap<String, bool>,
     pending_open_url: Option<String>,
+    profile_rank_cache: HashMap<String, String>,
+    profile_rank_loading: HashSet<String>,
     /// Tin đang chờ dịch (translate_request_key) → disable menu Dịch.
     translate_pending: HashSet<String>,
     /// `(thread_id, msg_id)` awaiting an `AiTranslateManual` result.
@@ -4152,6 +4158,8 @@ impl ZaloGuiApp {
             loading_link_previews: HashSet::new(),
             url_scan_cache: HashMap::new(),
             pending_open_url: None,
+            profile_rank_cache: HashMap::new(),
+            profile_rank_loading: HashSet::new(),
             translate_pending: HashSet::new(),
             pending_ai_translate: None,
             translate_generation: HashMap::new(),
@@ -9772,6 +9780,21 @@ impl ZaloGuiApp {
                     self.show_toast(format!("✅ Đã cập nhật lên v{ver} — Đang khởi động lại…"));
                     self.allow_quit = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                GuiEvent::ProfileRankLoaded { target_uid, result } => {
+                    self.profile_rank_loading.remove(&target_uid);
+                    match result {
+                        Ok(rank) => {
+                            self.profile_rank_cache.insert(target_uid, rank);
+                        }
+                        Err(e) => {
+                            if !e.is_empty() && e != "invalid_id" {
+                                crate::logger::log_error("gui::profile_rank", &e);
+                            }
+                            self.profile_rank_cache
+                                .insert(target_uid, "UNKNOWN".to_string());
+                        }
+                    }
                 }
                 GuiEvent::SocialProfileLoaded(res) => {
                     self.feed_loading_profile = false;

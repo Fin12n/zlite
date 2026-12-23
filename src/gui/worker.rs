@@ -1081,6 +1081,9 @@ pub enum WorkerCmd {
     FetchSocialProfile {
         target_uid: String,
     },
+    FetchProfileRank {
+        target_uid: String,
+    },
     FetchGroupMembers {
         group_id: String,
     },
@@ -9116,6 +9119,49 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         });
                                     }
                                 }
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::FetchProfileRank { target_uid } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = async {
+                                    if target_uid.trim().is_empty() || target_uid.trim() == "0" {
+                                        return Err("invalid_id".to_string());
+                                    }
+                                    let dec = s
+                                        .get_profile_rank(&target_uid)
+                                        .await
+                                        .map_err(|e| e.to_string())?;
+                                    if let Some(code) = dec.get("error_code").and_then(serde_json::Value::as_i64) {
+                                        if code != 0 {
+                                            return Err(dec
+                                                .get("error_message")
+                                                .and_then(serde_json::Value::as_str)
+                                                .unwrap_or("getrank failed")
+                                                .to_string());
+                                        }
+                                    }
+                                    let rank = dec
+                                        .pointer("/data/userRank")
+                                        .or_else(|| dec.get("data").and_then(|d| d.get("userRank")))
+                                        .or_else(|| dec.get("userRank"))
+                                        .or_else(|| dec.get("data").and_then(|d| d.get("rank_type")))
+                                        .or_else(|| dec.get("rank_type"))
+                                        .and_then(serde_json::Value::as_str)
+                                        .unwrap_or("UNKNOWN")
+                                        .trim()
+                                        .to_ascii_uppercase();
+                                    Ok::<String, String>(rank)
+                                }
+                                .await;
+                                let _ = gui_tx_clone.send(GuiEvent::ProfileRankLoaded {
+                                    target_uid: target_uid.clone(),
+                                    result: res,
+                                });
                                 ctx_clone.request_repaint();
                             });
                         }

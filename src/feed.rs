@@ -734,6 +734,26 @@ impl crate::session::Session {
         Ok(photos)
     }
 
+    /// Fetch stranger trust rank (`GET profile /api/social/profile/getrank`, cmd `12012`).
+    pub async fn get_profile_rank(&self, profile_id: &str) -> Result<serde_json::Value> {
+        let clean = clean_feed_uid(profile_id);
+        if clean.is_empty() || clean == "0" {
+            anyhow::bail!("invalid_id");
+        }
+        let body = json!({
+            "profile_id": clean,
+            "imei": self.imei,
+        });
+        let enc = self.encoded_params(&body)?;
+        let url = format!(
+            "{}/api/social/profile/getrank?{}&params={enc}",
+            self.domains.profile,
+            self.common_params()
+        );
+        let resp = self.get(&url).await?;
+        Ok(self.maybe_decrypt(resp, self.session_key_bytes()).await)
+    }
+
     /// Lấy hàng loạt hồ sơ mạng xã hội của nhiều bạn bè (`POST /api/social/friend/getprofiles/v2`)
     pub async fn get_friend_social_profiles_batch(
         &self,

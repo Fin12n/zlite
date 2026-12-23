@@ -5369,10 +5369,13 @@ impl ZaloGuiApp {
                                                 ui.add_space(8.0);
                                                 ui.horizontal_wrapped(|ui| {
                                                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-                                                    if settings_btn_secondary(ui, "Tải lại plugin themes/", pal).clicked() {
-                                                        self.theme_registry = crate::theme_plugin::ThemeRegistry::load(
-                                                            std::path::Path::new("themes"),
-                                                        );
+                                                    if settings_btn_secondary(ui, "Tải lại plugin/theme/", pal).clicked() {
+                                                        let theme_dir = crate::data_dir::plugin_theme_dir();
+                                                        let ext_dir = crate::data_dir::plugin_extension_dir();
+                                                        self.theme_registry = crate::theme_plugin::ThemeRegistry::load_from_dirs(&[
+                                                            &theme_dir,
+                                                            &ext_dir,
+                                                        ]);
                                                         self.theme_dirty = true;
                                                         self.show_toast(format!(
                                                             "Đã nạp {} chủ đề (cảnh báo: {})",
@@ -5402,17 +5405,20 @@ impl ZaloGuiApp {
                                                                         decorations: Vec::new(),
                                                                     })
                                                             });
+                                                        let theme_dir = crate::data_dir::plugin_theme_dir();
+                                                        let ext_dir = crate::data_dir::plugin_extension_dir();
                                                         match crate::theme_plugin::ThemeRegistry::export_template(
-                                                            std::path::Path::new("themes"),
+                                                            &theme_dir,
                                                             &base,
                                                             "my-custom-theme",
                                                             "Chủ đề của tôi",
                                                         ) {
                                                             Ok(p) => {
                                                                 self.theme_registry =
-                                                                    crate::theme_plugin::ThemeRegistry::load(
-                                                                        std::path::Path::new("themes"),
-                                                                    );
+                                                                    crate::theme_plugin::ThemeRegistry::load_from_dirs(&[
+                                                                        &theme_dir,
+                                                                        &ext_dir,
+                                                                    ]);
                                                                 self.show_toast(format!(
                                                                     "Đã xuất plugin mẫu tại {}",
                                                                     p.display()
@@ -5423,10 +5429,10 @@ impl ZaloGuiApp {
                                                             )),
                                                         }
                                                     }
-                                                    if settings_btn_secondary(ui, "Mở thư mục themes/", pal).clicked() {
-                                                        let dir = std::path::Path::new("themes");
-                                                        let _ = std::fs::create_dir_all(dir);
-                                                        if let Ok(abs) = std::fs::canonicalize(dir) {
+                                                    if settings_btn_secondary(ui, "Mở thư mục plugin/theme/", pal).clicked() {
+                                                        let dir = crate::data_dir::plugin_theme_dir();
+                                                        let _ = std::fs::create_dir_all(&dir);
+                                                        if let Ok(abs) = std::fs::canonicalize(&dir) {
                                                             let _ = open_external_url(
                                                                 &abs.to_string_lossy(),
                                                             );
@@ -5450,7 +5456,7 @@ impl ZaloGuiApp {
                                                 ui,
                                                 inner_w,
                                                 "Tiện ích mở rộng (Extensions & App Modules)",
-                                                Some("Mô hình Chrome/Obsidian thuần Rust: cài/bật/tắt tiện ích (Telegram, Quick Replies, Theme) trong extensions/"),
+                                                Some("Mô hình Chrome/Obsidian thuần Rust: cài/bật/tắt tiện ích (Telegram, Quick Replies, Theme) trong plugin/extension/"),
                                                 None,
                                                 pal,
                                             );
@@ -5469,12 +5475,19 @@ impl ZaloGuiApp {
                                             if let Some(act) = ext_action {
                                                 match act {
                                                     super::extension_ui::ExtensionUiAction::ReloadAll => {
+                                                        let ext_dir = crate::data_dir::plugin_extension_dir();
+                                                        let theme_dir = crate::data_dir::plugin_theme_dir();
                                                         self.extension_registry =
                                                             crate::extension_manifest::ExtensionRegistry::discover(
-                                                                std::path::Path::new("extensions"),
-                                                                std::path::Path::new("themes"),
+                                                                &ext_dir,
+                                                                &theme_dir,
                                                                 &mut self.extension_state,
                                                             );
+                                                        self.theme_registry =
+                                                            crate::theme_plugin::ThemeRegistry::load_from_dirs(&[
+                                                                &theme_dir,
+                                                                &ext_dir,
+                                                            ]);
                                                         let _ = self.extension_state.save(
                                                             std::path::Path::new("extensions_state.json"),
                                                         );
@@ -5484,9 +5497,9 @@ impl ZaloGuiApp {
                                                         ));
                                                     }
                                                     super::extension_ui::ExtensionUiAction::OpenExtensionsFolder => {
-                                                        let dir = std::path::Path::new("extensions");
-                                                        let _ = std::fs::create_dir_all(dir);
-                                                        if let Ok(abs) = std::fs::canonicalize(dir) {
+                                                        let dir = crate::data_dir::plugin_extension_dir();
+                                                        let _ = std::fs::create_dir_all(&dir);
+                                                        if let Ok(abs) = std::fs::canonicalize(&dir) {
                                                             let _ = open_external_url(&abs.to_string_lossy());
                                                         }
                                                     }
@@ -5534,8 +5547,9 @@ impl ZaloGuiApp {
                                                                                 crate::extension_store::MAX_EXTENSION_ARCHIVE_BYTES,
                                                                             ),
                                                                         )?;
+                                                                        let ext_dir = crate::data_dir::plugin_extension_dir();
                                                                         crate::extension_store::install_extension_archive(
-                                                                            std::path::Path::new("extensions"),
+                                                                            &ext_dir,
                                                                             &entry,
                                                                             &bytes,
                                                                         )?;
@@ -5606,8 +5620,10 @@ impl ZaloGuiApp {
                                                         {
                                                             self.extension_active_tab = None;
                                                         }
+                                                        let ext_dir = crate::data_dir::plugin_extension_dir();
+                                                        let theme_dir = crate::data_dir::plugin_theme_dir();
                                                         match crate::extension_store::uninstall_extension(
-                                                            std::path::Path::new("extensions"),
+                                                            &ext_dir,
                                                             &ext_id,
                                                         ) {
                                                             Ok(()) => {
@@ -5617,10 +5633,15 @@ impl ZaloGuiApp {
                                                                 );
                                                                 self.extension_registry =
                                                                     crate::extension_manifest::ExtensionRegistry::discover(
-                                                                        std::path::Path::new("extensions"),
-                                                                        std::path::Path::new("themes"),
+                                                                        &ext_dir,
+                                                                        &theme_dir,
                                                                         &mut self.extension_state,
                                                                     );
+                                                                self.theme_registry =
+                                                                    crate::theme_plugin::ThemeRegistry::load_from_dirs(&[
+                                                                        &theme_dir,
+                                                                        &ext_dir,
+                                                                    ]);
                                                                 self.show_toast(format!("Đã gỡ tiện ích \"{ext_id}\""));
                                                             }
                                                             Err(e) => self.show_toast(format!("Không gỡ được: {e}")),

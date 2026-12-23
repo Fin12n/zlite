@@ -4037,12 +4037,18 @@ impl ZaloGuiApp {
         crate::os_theme::set_change_callback(Box::new(move || repaint_ctx.request_repaint()));
         crate::os_theme::set_system_active(loaded_settings.theme_mode == "system");
         let dark_mode = resolve_dark_mode(&loaded_settings.theme_mode, &cc.egui_ctx);
-        let theme_registry = crate::theme_plugin::ThemeRegistry::load(std::path::Path::new("themes"));
+        crate::data_dir::ensure_plugin_dirs();
+        let plugin_theme_dir = crate::data_dir::plugin_theme_dir();
+        let plugin_ext_dir = crate::data_dir::plugin_extension_dir();
+        let theme_registry = crate::theme_plugin::ThemeRegistry::load_from_dirs(&[
+            &plugin_theme_dir,
+            &plugin_ext_dir,
+        ]);
         let mut extension_state =
             crate::extension_manifest::ExtensionStateStore::load(std::path::Path::new("extensions_state.json"));
         let extension_registry = crate::extension_manifest::ExtensionRegistry::discover(
-            std::path::Path::new("extensions"),
-            std::path::Path::new("themes"),
+            &plugin_ext_dir,
+            &plugin_theme_dir,
             &mut extension_state,
         );
         let (ext_ev_tx, extension_events_rx) = channel();
@@ -7021,13 +7027,17 @@ impl ZaloGuiApp {
         while let Ok(inst_res) = self.extension_install_rx.try_recv() {
             match inst_res {
                 Ok(name) => {
+                    let ext_dir = crate::data_dir::plugin_extension_dir();
+                    let theme_dir = crate::data_dir::plugin_theme_dir();
                     self.extension_registry = crate::extension_manifest::ExtensionRegistry::discover(
-                        std::path::Path::new("extensions"),
-                        std::path::Path::new("themes"),
+                        &ext_dir,
+                        &theme_dir,
                         &mut self.extension_state,
                     );
-                    self.theme_registry =
-                        crate::theme_plugin::ThemeRegistry::load(std::path::Path::new("themes"));
+                    self.theme_registry = crate::theme_plugin::ThemeRegistry::load_from_dirs(&[
+                        &theme_dir,
+                        &ext_dir,
+                    ]);
                     self.theme_dirty = true;
                     self.show_toast(format!("Đã cài đặt tiện ích \"{name}\""));
                 }

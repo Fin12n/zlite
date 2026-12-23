@@ -28,6 +28,8 @@ fn run_async<F: std::future::Future<Output = Result<()>>>(fut: F) -> Result<()> 
 }
 
 fn main() -> Result<()> {
+    #[cfg(target_os = "windows")]
+    zalo_rust::windows_toast::init_aumid();
     let full_args: Vec<String> = std::env::args().collect();
     if ctdozlite_native_video_capture::run_helper_if_requested(&full_args)? {
         return Ok(());

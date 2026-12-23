@@ -6245,6 +6245,9 @@ impl ZaloGuiApp {
                                                     if self.settings.use_windows_native_toast
                                                         != prev_native
                                                     {
+                                                        if self.settings.use_windows_native_toast {
+                                                            self.incoming_popup = None;
+                                                        }
                                                         self.settings.save();
                                                     }
                                                 }

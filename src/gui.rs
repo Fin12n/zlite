@@ -6699,6 +6699,43 @@ impl ZaloGuiApp {
         self.dispatch_seen_receipt_target(target);
     }
 
+    /// Dispatch a single Windows notification without dual-firing built-in popup + Native Toast.
+    #[cfg(target_os = "windows")]
+    fn dispatch_windows_notification(
+        &mut self,
+        ctx: Option<&egui::Context>,
+        req: crate::windows_toast::ToastRequest,
+        fallback_popup: Option<IncomingPopupState>,
+        unread_count: usize,
+    ) {
+        if self.settings.tray_bubble_mode == TrayBubbleMode::Off {
+            self.incoming_popup = None;
+            return;
+        }
+        let parked = self.is_parked_in_windows_tray();
+        if self.settings.use_windows_native_toast {
+            self.incoming_popup = None;
+            if crate::windows_toast::show_chat_toast(&req).is_ok() {
+                return;
+            }
+        }
+        if parked {
+            self.incoming_popup = None;
+            if !req.title.trim().is_empty() && !req.body.trim().is_empty() {
+                self.notify_windows_tray_with_banner(Some(&req.title), &req.body, unread_count);
+            } else {
+                self.notify_windows_tray();
+            }
+        } else {
+            self.incoming_popup = fallback_popup;
+            if self.incoming_popup.is_some() {
+                if let Some(c) = ctx {
+                    c.request_repaint();
+                }
+            }
+        }
+    }
+
     /// Drain pending Windows 11 Native Toast click / Quick Reply actions into the GUI.
     #[cfg(target_os = "windows")]
     fn drain_windows_toast_actions(&mut self, ctx: &egui::Context) {
@@ -7460,6 +7497,7 @@ impl ZaloGuiApp {
                         let mut new_incoming_alert = false;
                         let mut unread_changed = false;
                         let mut chat_banners: Vec<(String, String, Option<String>)> = Vec::new();
+                        let mut last_notify_thread_id: Option<String> = None;
                         let mut watch_toasts: Vec<String> = Vec::new();
                         let mut script_msg_pending: Vec<(String, Vec<ChatMessage>)> = Vec::new();
                         let mut pending_seen_targets: Vec<crate::chat::SeenReceiptTarget> =
@@ -7545,7 +7583,11 @@ impl ZaloGuiApp {
                                                     None,
                                                     1,
                                                 );
-                                                chat_banners.push((title, body, None));
+                                                let icon = cached_avatar_notify_icon(
+                                                    existing.avatar.as_deref(),
+                                                );
+                                                last_notify_thread_id = Some(existing.id.clone());
+                                                chat_banners.push((title, body, icon));
                                             }
                                         }
                                     }
@@ -7675,6 +7717,8 @@ impl ZaloGuiApp {
                                                             ) && (self.settings.hidden_threads.contains(&existing.id)
                                                                 || existing.presentation.hidden)
                                                                 && !self.unlocked_hidden_threads.contains(&existing.id);
+                                                        last_notify_thread_id =
+                                                            Some(existing.id.clone());
                                                         push_thread_chat_notification(
                                                             existing,
                                                             sender_raw,
@@ -7836,7 +7880,11 @@ impl ZaloGuiApp {
                                                     None,
                                                     1,
                                                 );
-                                                chat_banners.push((title, body, None));
+                                                let icon = cached_avatar_notify_icon(
+                                                    nt.avatar.as_deref(),
+                                                );
+                                                last_notify_thread_id = Some(nt.id.clone());
+                                                chat_banners.push((title, body, icon));
                                             }
                                         }
                                     }
@@ -7883,6 +7931,7 @@ impl ZaloGuiApp {
                                             &nt.id,
                                             nt.presentation.hidden,
                                         );
+                                        last_notify_thread_id = Some(nt.id.clone());
                                         push_thread_chat_notification(
                                             &nt,
                                             sender_raw,
@@ -7925,41 +7974,34 @@ impl ZaloGuiApp {
                             crate::os_notify::notify_chat_batch(&chat_banners);
                             #[cfg(target_os = "windows")]
                             {
-                                let mut native_sent = false;
-                                if self.settings.use_windows_native_toast
-                                    && (!is_focused || parked)
-                                    && self.settings.tray_bubble_mode != TrayBubbleMode::Off
-                                {
-                                    if let Some((title, body, icon)) = chat_banners.last() {
-                                        let tid = self
-                                            .incoming_popup
-                                            .as_ref()
-                                            .map(|p| p.thread_id.clone())
-                                            .unwrap_or_default();
-                                        let req = crate::windows_toast::ToastRequest {
-                                            thread_id: tid,
-                                            title: title.clone(),
-                                            body: body.clone(),
-                                            avatar_path: icon.clone(),
-                                            masked: mask_notifications,
-                                            allow_quick_reply: !mask_notifications
-                                                && self.settings.tray_bubble_mode
-                                                    == TrayBubbleMode::Full,
-                                        };
-                                        native_sent =
-                                            crate::windows_toast::show_chat_toast(&req).is_ok();
-                                    }
-                                }
-                                if !native_sent {
-                                    if let Some((title, body, _)) = chat_banners.last() {
-                                        let total_unread: usize = self.unread_counts.values().sum();
-                                        self.notify_windows_tray_with_banner(
-                                            Some(title),
-                                            body,
-                                            total_unread,
-                                        );
-                                    } else {
+                                let total_unread: usize = self.unread_counts.values().sum();
+                                let fallback_popup = self.incoming_popup.take();
+                                let tid = last_notify_thread_id
+                                    .clone()
+                                    .or_else(|| fallback_popup.as_ref().map(|p| p.thread_id.clone()))
+                                    .unwrap_or_default();
+                                if let Some((title, body, icon)) = chat_banners.last() {
+                                    let req = crate::windows_toast::ToastRequest {
+                                        thread_id: tid,
+                                        title: title.clone(),
+                                        body: body.clone(),
+                                        avatar_path: icon.clone(),
+                                        masked: mask_notifications,
+                                        allow_quick_reply: !mask_notifications
+                                            && self.settings.tray_bubble_mode
+                                                == TrayBubbleMode::Full,
+                                    };
+                                    self.dispatch_windows_notification(
+                                        Some(ctx),
+                                        req,
+                                        fallback_popup,
+                                        total_unread,
+                                    );
+                                } else if !self.settings.use_windows_native_toast {
+                                    if parked {
                                         self.notify_windows_tray();
+                                    } else {
+                                        self.incoming_popup = fallback_popup;
                                     }
                                 }
                             }
@@ -8724,18 +8766,77 @@ impl ZaloGuiApp {
                                 })
                                 .collect();
                         #[cfg(windows)]
-                        if self.is_parked_in_windows_tray() {
+                        {
                             if reactions_sound_on {
                                 crate::media::play_notification_chime();
                             }
-                            if let Some((_, title, _, _, body)) = masked_reactions.last() {
-                                self.notify_windows_tray_with_banner(
-                                    Some(title),
-                                    body,
+                            if let Some((tid, title, avt, is_grp, body)) =
+                                masked_reactions.last().cloned()
+                            {
+                                let masked = self.should_mask_notifications();
+                                let (eff_title, eff_body, eff_icon, fallback_popup) =
+                                    match self.settings.tray_bubble_mode {
+                                        TrayBubbleMode::Off => (String::new(), String::new(), None, None),
+                                        TrayBubbleMode::Simple => {
+                                            let sb = format_simple_tray_notification(
+                                                masked_reactions.len(),
+                                            );
+                                            (
+                                                "ctdozlite".to_string(),
+                                                sb.clone(),
+                                                None,
+                                                Some(IncomingPopupState::new(
+                                                    tid.clone(),
+                                                    "ctdozlite".to_string(),
+                                                    sb,
+                                                    None,
+                                                    is_grp,
+                                                    masked_reactions.len(),
+                                                )),
+                                            )
+                                        }
+                                        TrayBubbleMode::Full => {
+                                            if let Some(ref url) = avt {
+                                                if let Some(tex_key) = avatar_cache_key(url) {
+                                                    queue_sticker_fetch(
+                                                        &self.sticker_textures,
+                                                        &mut self.loading_stickers,
+                                                        &self.failed_stickers,
+                                                        tex_key,
+                                                        url.clone(),
+                                                    );
+                                                }
+                                            }
+                                            let icon = cached_avatar_notify_icon(avt.as_deref());
+                                            (
+                                                title.clone(),
+                                                body.clone(),
+                                                icon,
+                                                Some(IncomingPopupState::new(
+                                                    tid.clone(),
+                                                    title,
+                                                    body,
+                                                    avt,
+                                                    is_grp,
+                                                    1,
+                                                )),
+                                            )
+                                        }
+                                    };
+                                let req = crate::windows_toast::ToastRequest {
+                                    thread_id: tid,
+                                    title: eff_title,
+                                    body: eff_body,
+                                    avatar_path: eff_icon,
+                                    masked,
+                                    allow_quick_reply: false,
+                                };
+                                self.dispatch_windows_notification(
+                                    Some(ctx),
+                                    req,
+                                    fallback_popup,
                                     masked_reactions.len(),
                                 );
-                            } else {
-                                self.notify_windows_tray_with_body("Bạn có lượt bày tỏ cảm xúc mới");
                             }
                             continue;
                         }
@@ -11188,6 +11289,10 @@ impl ZaloGuiApp {
         #[cfg(target_os = "windows")]
         {
             crate::windows_toast::init_aumid();
+            let wake_ctx = ctx.clone();
+            crate::windows_toast::register_wakeup(Box::new(move || {
+                wake_ctx.request_repaint();
+            }));
             self.drain_windows_toast_actions(ctx);
         }
         #[cfg(target_os = "windows")]
@@ -13471,13 +13576,16 @@ impl ZaloGuiApp {
                         + self.background_unread.values().sum::<usize>();
                     let simple_body = format_simple_tray_notification(total_unread);
                     #[cfg(target_os = "windows")]
-                    if self.is_parked_in_windows_tray() {
-                        self.notify_windows_tray_with_count("Bạn có tin nhắn mới", total_unread);
-                        return;
-                    }
-                    #[cfg(target_os = "windows")]
                     {
-                        self.incoming_popup = Some(IncomingPopupState::new(
+                        let req = crate::windows_toast::ToastRequest {
+                            thread_id: String::new(),
+                            title: "ctdozlite".to_string(),
+                            body: simple_body.clone(),
+                            avatar_path: None,
+                            masked: self.should_mask_notifications(),
+                            allow_quick_reply: false,
+                        };
+                        let fallback = Some(IncomingPopupState::new(
                             String::new(),
                             "ctdozlite".to_string(),
                             simple_body,
@@ -13485,36 +13593,37 @@ impl ZaloGuiApp {
                             false,
                             total_unread,
                         ));
+                        self.dispatch_windows_notification(None, req, fallback, total_unread);
+                        return;
                     }
                     #[cfg(not(target_os = "windows"))]
                     crate::os_notify::notify("ctdozlite", &simple_body);
                 }
                 TrayBubbleMode::Full => {
                     #[cfg(target_os = "windows")]
-                    if self.is_parked_in_windows_tray() {
+                    {
                         let total_unread = self.unread_counts.values().sum::<usize>()
                             + self.background_unread.values().sum::<usize>();
-                        if let Some((title, body, _)) = banners.last() {
-                            self.notify_windows_tray_with_banner(
-                                Some(title),
+                        if let Some((title, body, icon)) = banners.last().cloned() {
+                            let req = crate::windows_toast::ToastRequest {
+                                thread_id: String::new(),
+                                title: title.clone(),
+                                body: body.clone(),
+                                avatar_path: icon,
+                                masked: self.should_mask_notifications(),
+                                allow_quick_reply: false,
+                            };
+                            let fallback = Some(IncomingPopupState::new(
+                                String::new(),
+                                title,
                                 body,
-                                total_unread,
-                            );
-                        } else {
-                            self.notify_windows_tray();
+                                None,
+                                false,
+                                activity.incoming,
+                            ));
+                            self.dispatch_windows_notification(None, req, fallback, total_unread);
                         }
                         return;
-                    }
-                    #[cfg(target_os = "windows")]
-                    if let Some((title, body, _)) = banners.last().cloned() {
-                        self.incoming_popup = Some(IncomingPopupState::new(
-                            String::new(),
-                            title,
-                            body,
-                            None,
-                            false,
-                            activity.incoming,
-                        ));
                     }
                     #[cfg(not(target_os = "windows"))]
                     crate::os_notify::notify_chat_batch(&banners);

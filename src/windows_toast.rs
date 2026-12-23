@@ -40,9 +40,16 @@ pub enum ToastAction {
 }
 
 static PENDING_ACTIONS: OnceLock<Mutex<VecDeque<ToastAction>>> = OnceLock::new();
+static WAKEUP_CALLBACK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
 fn action_queue() -> &'static Mutex<VecDeque<ToastAction>> {
     PENDING_ACTIONS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+/// Register a UI wakeup callback (e.g. `egui::Context::request_repaint`) invoked whenever a
+/// Windows Toast activation arrives so parked/idle windows process Quick Replies immediately.
+pub fn register_wakeup(cb: Box<dyn Fn() + Send + Sync>) {
+    let _ = WAKEUP_CALLBACK.set(cb);
 }
 
 /// Enqueue a toast activation action (bounded to avoid unbounded growth if the UI is paused).
@@ -52,6 +59,9 @@ pub fn push_toast_action(action: ToastAction) {
             q.pop_front();
         }
         q.push_back(action);
+    }
+    if let Some(wake) = WAKEUP_CALLBACK.get() {
+        wake();
     }
 }
 
@@ -113,6 +123,53 @@ pub fn parse_toast_activation(arguments: &str, reply_text: Option<&str>) -> Opti
     None
 }
 
+/// Normalize a local filesystem path (including Windows `\\?\` verbatim paths) into a valid `file:///` URI.
+#[must_use]
+pub fn path_to_file_uri(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("file:///") {
+        return trimmed.to_string();
+    }
+    let stripped = trimmed
+        .strip_prefix(r"\\?\")
+        .or_else(|| trimmed.strip_prefix("//?/"))
+        .unwrap_or(trimmed);
+    let normalized = stripped.replace('\\', "/");
+    let mut encoded = String::with_capacity(normalized.len() + 16);
+    for ch in normalized.trim_start_matches('/').chars() {
+        match ch {
+            '%' => encoded.push_str("%25"),
+            ' ' => encoded.push_str("%20"),
+            '#' => encoded.push_str("%23"),
+            '?' => encoded.push_str("%3F"),
+            c => encoded.push(c),
+        }
+    }
+    format!("file:///{encoded}")
+}
+
+/// Ensure the embedded `ctdozlite` PNG icon exists on disk and return its absolute local path.
+#[cfg(target_os = "windows")]
+fn ensure_toast_app_icon_path() -> Option<String> {
+    const ICON_PNG: &[u8] = include_bytes!("assets/app_icon.png");
+    let path = std::env::temp_dir().join("ctdozlite_toast_icon.png");
+    let needs_write = std::fs::metadata(&path)
+        .map(|m| m.len() != ICON_PNG.len() as u64)
+        .unwrap_or(true);
+    if needs_write {
+        let _ = std::fs::write(&path, ICON_PNG);
+    }
+    if !path.is_file() {
+        return None;
+    }
+    let abs = path
+        .canonicalize()
+        .or_else(|_| std::path::absolute(&path))
+        .unwrap_or(path);
+    let s = abs.to_string_lossy();
+    Some(s.strip_prefix(r"\\?\").unwrap_or(&s).to_string())
+}
+
 /// Build a Windows 11 Toast XML payload with optional rounded avatar and inline Quick Reply.
 #[must_use]
 pub fn build_toast_xml(req: &ToastRequest) -> String {
@@ -130,12 +187,7 @@ pub fn build_toast_xml(req: &ToastRequest) -> String {
             .map(str::trim)
             .filter(|p| !p.is_empty() && Path::new(p).is_file())
             .map(|p| {
-                let normalized = p.replace('\\', "/");
-                let uri = if normalized.starts_with("file:///") {
-                    normalized
-                } else {
-                    format!("file:///{normalized}")
-                };
+                let uri = path_to_file_uri(p);
                 format!(
                     "<image placement=\"appLogoOverride\" hint-crop=\"circle\" src=\"{}\"/>",
                     escape_xml(&uri)
@@ -193,10 +245,19 @@ pub fn init_aumid() {
             let subkey = HSTRING::from(format!("Software\\Classes\\AppUserModelId\\{APP_USER_MODEL_ID}"));
             let mut hkey = HKEY::default();
             if RegCreateKeyW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), &mut hkey).is_ok() {
-                let name_val = HSTRING::from("DisplayName");
-                let data: Vec<u16> = "ctdozlite\0".encode_utf16().collect();
-                let bytes = std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 2);
-                let _ = RegSetValueExW(hkey, PCWSTR(name_val.as_ptr()), Some(0), REG_SZ, Some(bytes));
+                let set_sz = |key_name: &str, val: &str| {
+                    let k = HSTRING::from(key_name);
+                    let mut wide: Vec<u16> = val.encode_utf16().collect();
+                    wide.push(0);
+                    let bytes =
+                        std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
+                    let _ = RegSetValueExW(hkey, PCWSTR(k.as_ptr()), Some(0), REG_SZ, Some(bytes));
+                };
+                set_sz("DisplayName", "ctdozlite");
+                set_sz("IconBackgroundColor", "00000000");
+                if let Some(icon_path) = ensure_toast_app_icon_path() {
+                    set_sz("IconUri", &icon_path);
+                }
                 let _ = RegCloseKey(hkey);
             }
         }
@@ -268,6 +329,22 @@ pub fn show_chat_toast(_req: &ToastRequest) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_to_file_uri_strips_windows_verbatim_prefix() {
+        assert_eq!(
+            path_to_file_uri(r"\\?\F:\CODE\zalo\avt_123.png"),
+            "file:///F:/CODE/zalo/avt_123.png"
+        );
+        assert_eq!(
+            path_to_file_uri(r"C:\Users\My User\icon #1.png"),
+            "file:///C:/Users/My%20User/icon%20%231.png"
+        );
+        assert_eq!(
+            path_to_file_uri("file:///C:/already.png"),
+            "file:///C:/already.png"
+        );
+    }
 
     #[test]
     fn xml_escaping_prevents_markup_injection() {

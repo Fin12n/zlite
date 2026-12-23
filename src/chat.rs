@@ -15576,6 +15576,10 @@ pub struct SeenReceiptTarget {
     pub ts: i64,
 }
 
+pub fn clean_seen_uid_for_status(thread_id: &str) -> String {
+    clean_seen_thread_id(thread_id).to_string()
+}
+
 fn clean_seen_thread_id(thread_id: &str) -> &str {
     thread_id
         .trim_start_matches("group_")
@@ -15732,6 +15736,187 @@ pub fn build_seen_v2_request(
             }),
         )
     }
+}
+
+/// Zalo PC `getStatusMsg` per-member thresholds (`statusInfos` rows): for a
+/// group, `seen`/`deliver` are MESSAGE IDs (not timestamps) that the member
+/// has read/received up to, stored as strings (`_mergeWithCache`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConvMessageStatus {
+    #[serde(default, alias = "userId")]
+    pub uid: String,
+    #[serde(default)]
+    pub seen: String,
+    #[serde(default, alias = "delivered")]
+    pub deliver: String,
+}
+
+/// Parse `getStatusMsg`/`getStatusMsgGroup` responses (`cmd 12016`/`12017`):
+/// either `{data:{statusInfos:[{id,seen,deliver}]}}`, a member-keyed map
+/// (`{uid:{seen,deliver}}` — the shape `_mergeWithCache` stores), or rows.
+pub fn parse_conv_message_statuses(resp: &Value) -> Vec<ConvMessageStatus> {
+    fn push(map: &serde_json::Map<String, Value>, fallback_uid: Option<&str>, out: &mut Vec<ConvMessageStatus>) {
+        let mut uid = value_as_id_string(
+            map.get("uid")
+                .or_else(|| map.get("userId"))
+                .or_else(|| map.get("id")),
+        );
+        if uid.is_empty() {
+            uid = fallback_uid.unwrap_or_default().to_string();
+        }
+        let seen = value_as_id_string(
+            map.get("seen")
+                .or_else(|| map.get("seenTime"))
+                .or_else(|| map.get("lastSeen")),
+        );
+        let deliver = value_as_id_string(
+            map.get("deliver")
+                .or_else(|| map.get("delivered"))
+                .or_else(|| map.get("deliveredTime")),
+        );
+        if !uid.is_empty() && uid != "0" && (!seen.is_empty() || !deliver.is_empty()) {
+            out.push(ConvMessageStatus { uid, seen, deliver });
+        }
+    }
+    fn collect(v: &Value, out: &mut Vec<ConvMessageStatus>, depth: u32) {
+        if depth > 8 {
+            return;
+        }
+        match v {
+            Value::Array(arr) => {
+                for item in arr {
+                    collect(item, out, depth + 1);
+                }
+            }
+            Value::Object(map) => {
+                for key in ["statusInfos", "statusInfo", "statuses", "data", "items", "list"] {
+                    if let Some(inner) = map.get(key) {
+                        collect(inner, out, depth + 1);
+                    }
+                }
+                // Member-keyed map form: {uid: {seen, deliver}}.
+                let has_self = map.contains_key("seen")
+                    || map.contains_key("deliver")
+                    || map.contains_key("uid")
+                    || map.contains_key("userId");
+                if !has_self {
+                    for (k, child) in map.iter() {
+                        if matches!(child, Value::Object(_))
+                            && k.chars().all(|c| c.is_ascii_digit())
+                        {
+                            if let Value::Object(cm) = child {
+                                push(cm, Some(k.as_str()), out);
+                            }
+                        }
+                    }
+                }
+                push(map, None, out);
+            }
+            Value::String(s) => {
+                if let Ok(parsed) = serde_json::from_str::<Value>(s) {
+                    collect(&parsed, out, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    collect(resp, &mut out, 0);
+    out
+}
+
+/// Apply Zalo PC thresholds to a thread's outgoing messages: a message counts
+/// as DELIVERED when its id <= the member's `deliver` id, SEEN (MSG_SEEN) when
+/// <= `seen`. 1-1 rows key on the partner uid; an empty uid matches any.
+/// Never regresses `DeliveryState`. Returns how many messages changed.
+pub fn apply_conv_message_statuses(
+    thread: &mut Thread,
+    statuses: &[ConvMessageStatus],
+) -> usize {
+    fn id_leq(msg_id: &str, threshold: &str, _msg_ts: i64, _threshold_ts: i64) -> bool {
+        if threshold.is_empty() {
+            return false;
+        }
+        if let Some(order) = crate::unread::compare_ids(msg_id, threshold) {
+            return order != std::cmp::Ordering::Greater;
+        }
+        // Non-numeric ids: thresholds are message ids in practice; never guess.
+        false
+    }
+    let mut changed = 0usize;
+    for m in thread.messages.iter_mut().filter(|m| m.is_outgoing) {
+        let mut next = m.delivery;
+        for s in statuses {
+            if id_leq(&m.id, &s.seen, m.ts, 0) {
+                next = next.merge(crate::message_model::DeliveryState::Read);
+            } else if id_leq(&m.id, &s.deliver, m.ts, 0) {
+                next = next.merge(crate::message_model::DeliveryState::Delivered);
+            }
+        }
+        if next != m.delivery {
+            m.delivery = next;
+            changed += 1;
+        }
+    }
+    changed
+}
+
+pub fn build_get_status_msg_body(is_group: bool, thread_id: &str, uids: &[String]) -> Value {
+    let clean = clean_seen_thread_id(thread_id);
+    let data = if is_group {
+        json!([{ "tId": clean, "ids": uids }])
+    } else {
+        json!([{ "tId": clean }])
+    };
+    json!({ "param": json!({ "data": data }).to_string() })
+}
+
+pub async fn fetch_conv_message_statuses(
+    s: &Session,
+    thread_id: &str,
+    is_group: bool,
+    uids: &[String],
+) -> Result<Vec<ConvMessageStatus>> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let clean = clean_seen_thread_id(thread_id);
+    if clean.is_empty() {
+        anyhow::bail!("thiếu mã hội thoại");
+    }
+    let uids: Vec<String> = if is_group {
+        uids.iter()
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty() && u != "0")
+            .collect()
+    } else {
+        vec![clean.to_string()]
+    };
+    if uids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let body = build_get_status_msg_body(is_group, thread_id, &uids);
+    let endpoint = if is_group { "group" } else { "chat" };
+    let api_path = if is_group {
+        "/api/group/getStatusMsg"
+    } else {
+        "/api/message/getStatusMsg"
+    };
+    let path_and_q = format!("{api_path}?{}", s.common_params());
+    let params = s.encoded_params(&body)?;
+    let resp = s
+        .post_endpoint_form(endpoint, &path_and_q, format!("params={params}"))
+        .await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
+        if code != 0 {
+            anyhow::bail!(
+                "getStatusMsg error {code}: {}",
+                dec.get("error_message").and_then(Value::as_str).unwrap_or("")
+            );
+        }
+    }
+    Ok(parse_conv_message_statuses(&dec))
 }
 
 /// Send a structured "seen" receipt (`cmd 12118` `/api/message/seenv2` or `cmd 12124` `/api/group/seenv2`),
@@ -19171,5 +19356,88 @@ mod text_effect_protocol_tests {
 
         fx.adjust_spans_for_text_edit("Chào", "Chào bạn");
         assert_eq!(fx.spans[2].end, 4);
+    }
+}
+
+#[cfg(test)]
+mod conv_message_status_tests {
+    use super::*;
+
+    #[test]
+    fn parses_status_infos_array() {
+        let resp = json!({
+            "error_code": 0,
+            "data": { "statusInfos": [
+                { "id": "1001", "seen": "501", "deliver": "502" },
+                { "id": "1002", "seen": "0", "deliver": "500" }
+            ] }
+        });
+        let rows = parse_conv_message_statuses(&resp);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].uid, "1001");
+        assert_eq!(rows[0].seen, "501");
+        assert_eq!(rows[0].deliver, "502");
+        assert_eq!(rows[1].uid, "1002");
+        assert_eq!(rows[1].deliver, "500");
+    }
+
+    #[test]
+    fn parses_member_keyed_map() {
+        let resp = json!({
+            "error_code": 0,
+            "data": { "statusInfos": {
+                "1001": { "seen": "501", "deliver": "502" },
+                "main": { "seen": "1" }
+            } }
+        });
+        let rows = parse_conv_message_statuses(&resp);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].uid, "1001");
+        assert_eq!(rows[0].seen, "501");
+    }
+
+    #[test]
+    fn builds_get_status_msg_bodies() {
+        let group = build_get_status_msg_body(true, "g123", &["u1".into(), "u2".into()]);
+        let gp: Value = serde_json::from_str(group["param"].as_str().expect("param")).expect("param json");
+        assert_eq!(gp["data"][0]["tId"], "123");
+        assert_eq!(gp["data"][0]["ids"], json!(["u1", "u2"]));
+        let one = build_get_status_msg_body(false, "u456", &[]);
+        let op: Value = serde_json::from_str(one["param"].as_str().expect("param")).expect("param json");
+        assert_eq!(op["data"][0]["tId"], "456");
+        assert!(op["data"][0].get("ids").is_none());
+    }
+
+    #[test]
+    fn apply_thresholds_never_regresses() {
+        let mut thread = Thread {
+            id: "g123".into(),
+            is_group: true,
+            ..Default::default()
+        };
+        for (id, state) in [
+            ("500", crate::message_model::DeliveryState::ServerAccepted),
+            ("501", crate::message_model::DeliveryState::Pending),
+            ("502", crate::message_model::DeliveryState::Read),
+            ("503", crate::message_model::DeliveryState::Pending),
+        ] {
+            thread.messages.push(ChatMessage {
+                id: id.into(),
+                is_outgoing: true,
+                delivery: state,
+                ..Default::default()
+            });
+        }
+        let statuses = vec![ConvMessageStatus {
+            uid: "1001".into(),
+            seen: "501".into(),
+            deliver: "502".into(),
+        }];
+        let changed = apply_conv_message_statuses(&mut thread, &statuses);
+        assert_eq!(changed, 2);
+        assert_eq!(thread.messages[0].delivery, crate::message_model::DeliveryState::Read);
+        assert_eq!(thread.messages[1].delivery, crate::message_model::DeliveryState::Read);
+        assert_eq!(thread.messages[2].delivery, crate::message_model::DeliveryState::Read);
+        assert_eq!(thread.messages[3].delivery, crate::message_model::DeliveryState::Pending);
     }
 }

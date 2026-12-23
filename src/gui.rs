@@ -1602,6 +1602,11 @@ pub enum GuiEvent {
     },
     TypingEventsReceived(Vec<crate::chat::TypingEvent>),
     SeenEventsReceived(Vec<crate::chat::SeenEvent>),
+    ConvMessageStatusesLoaded {
+        thread_id: String,
+        is_group: bool,
+        result: Result<Vec<crate::chat::ConvMessageStatus>, String>,
+    },
     ReadPointsSynced {
         account: String,
         epoch: u64,
@@ -3531,6 +3536,8 @@ pub struct ZaloGuiApp {
     notified_msg_ids: HashSet<String>,
     /// Last message ID (`gmi`) sent via `seenv2` per thread to avoid duplicate read-receipt calls.
     last_sent_seen: HashMap<String, String>,
+    /// Last server status (seen/delivered thresholds) fetch key per thread.
+    last_fetched_msg_status: HashMap<String, String>,
     /// `(uin, banner progress)`: persisted so replayed reactions do not re-banner.
     reaction_banner_mark: (String, crate::reactions::BannerMark),
     link_metadata_cache: HashMap<String, crate::chat::LinkMetadata>,
@@ -4153,6 +4160,7 @@ impl ZaloGuiApp {
             reaction_unread_counts: HashMap::new(),
             notified_msg_ids: HashSet::new(),
             last_sent_seen: HashMap::new(),
+            last_fetched_msg_status: HashMap::new(),
             reaction_banner_mark: (String::new(), Default::default()),
             link_metadata_cache: HashMap::new(),
             loading_link_previews: HashSet::new(),
@@ -6543,6 +6551,7 @@ impl ZaloGuiApp {
         self.reaction_unread_counts.clear();
         self.notified_msg_ids.clear();
         self.last_sent_seen.clear();
+        self.last_fetched_msg_status.clear();
         self.voice_recorder = None;
         self.voice_player = None;
         self.voice_loading_msg_id = None;
@@ -6634,6 +6643,77 @@ impl ZaloGuiApp {
             return;
         };
         self.dispatch_seen_receipt_target(target);
+    }
+
+    /// Fetch server seen/delivered thresholds (`getStatusMsg` cmd 12016/12017,
+    /// Zalo PC `_getMsgStatusFromServer`) once per `(thread, last outgoing id,
+    /// member set)` so re-opening the same conversation does not re-fetch.
+    pub(super) fn maybe_fetch_conv_message_statuses(&mut self, thread_idx: usize) {
+        let Some(thread) = self.threads.get(thread_idx) else {
+            return;
+        };
+        let tid = thread.id.clone();
+        let is_group = thread.is_group;
+        let last_outgoing_id = thread
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.is_outgoing)
+            .map(|m| m.id.clone())
+            .unwrap_or_default();
+        if last_outgoing_id.is_empty() {
+            return;
+        }
+        let mut uids: Vec<String> = Vec::new();
+        if is_group {
+            for member in &thread.presentation.members {
+                let uid = member.id.trim().to_string();
+                if !uid.is_empty() && uid != "0" && uid != self.user_uin && !uids.contains(&uid) {
+                    uids.push(uid);
+                }
+            }
+            if uids.is_empty() {
+                let from_members: Vec<String> = self
+                    .group_members_map
+                    .get(&tid)
+                    .map(|ms| {
+                        ms.iter()
+                            .map(|m| m.id.trim().to_string())
+                            .filter(|u| !u.is_empty() && u != "0" && *u != self.user_uin)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                uids = from_members;
+            }
+            if uids.is_empty() {
+                return;
+            }
+        } else {
+            uids.push(crate::chat::clean_seen_uid_for_status(&tid));
+        }
+        let key = format!(
+            "{last_outgoing_id}|{}|{}",
+            if is_group { "g" } else { "1" },
+            uids.join(",")
+        );
+        if self
+            .last_fetched_msg_status
+            .get(&tid)
+            .is_some_and(|prev| prev == &key)
+        {
+            return;
+        }
+        if self.last_fetched_msg_status.len() > 512 {
+            self.last_fetched_msg_status.clear();
+        }
+        self.last_fetched_msg_status.insert(tid.clone(), key);
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::FetchConvMessageStatuses {
+                thread_id: tid,
+                is_group,
+                uids,
+            });
+        }
     }
 
     /// Clear active thread's unread badge and advance its read-point when focused (#146).
@@ -7114,6 +7194,7 @@ impl ZaloGuiApp {
                         self.reaction_unread_counts.clear();
                         self.notified_msg_ids.clear();
                         self.last_sent_seen.clear();
+                        self.last_fetched_msg_status.clear();
                         self.voice_recorder = None;
                         self.voice_player = None;
                         self.voice_loading_msg_id = None;
@@ -7833,6 +7914,7 @@ impl ZaloGuiApp {
                     self.reaction_unread_counts.clear();
                     self.notified_msg_ids.clear();
                     self.last_sent_seen.clear();
+                    self.last_fetched_msg_status.clear();
                     self.voice_recorder = None;
                     self.voice_player = None;
                     self.voice_loading_msg_id = None;
@@ -7940,6 +8022,7 @@ impl ZaloGuiApp {
                     self.reaction_unread_counts.clear();
                     self.notified_msg_ids.clear();
                     self.last_sent_seen.clear();
+                    self.last_fetched_msg_status.clear();
                     self.voice_recorder = None;
                     self.voice_player = None;
                     self.voice_loading_msg_id = None;
@@ -8772,6 +8855,28 @@ impl ZaloGuiApp {
                             }
                         }
                     }
+                    ctx.request_repaint();
+                }
+                GuiEvent::ConvMessageStatusesLoaded {
+                    thread_id,
+                    is_group,
+                    result,
+                } => {
+                    let Ok(statuses) = result else {
+                        ctx.request_repaint();
+                        continue;
+                    };
+                    let Some(t) = self.threads.iter_mut().find(|t| {
+                        t.id == thread_id
+                            || (t.is_group
+                                && crate::chat::canonical_group_id(&t.id) == thread_id)
+                            || (is_group
+                                && crate::chat::canonical_group_id(&thread_id) == t.id)
+                    }) else {
+                        ctx.request_repaint();
+                        continue;
+                    };
+                    crate::chat::apply_conv_message_statuses(t, &statuses);
                     ctx.request_repaint();
                 }
                 GuiEvent::ReadPointsSynced {

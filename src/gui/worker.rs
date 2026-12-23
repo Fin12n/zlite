@@ -1105,6 +1105,13 @@ pub enum WorkerCmd {
     FetchGroupAnalyse {
         group_id: String,
     },
+    /// Zalo PC `getStatusMsg`/`getStatusMsgGroup` (cmd 12016/12017): fetch
+    /// server seen/delivered thresholds for the active conversation.
+    FetchConvMessageStatuses {
+        thread_id: String,
+        is_group: bool,
+        uids: Vec<String>,
+    },
     /// Batch-resolve display names and avatars for raw user IDs via `get_mini_profiles`.
     ResolveUserProfiles {
         thread_id: String,
@@ -10423,6 +10430,28 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 let _ = gui_tx_clone.send(GuiEvent::P0ActionFinished {
                                     action: "Xóa bảng tin".to_string(),
                                     result: res,
+                                });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::FetchConvMessageStatuses {
+                            thread_id,
+                            is_group,
+                            uids,
+                        } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::fetch_conv_message_statuses(
+                                    &s, &thread_id, is_group, &uids,
+                                )
+                                .await;
+                                let _ = gui_tx_clone.send(GuiEvent::ConvMessageStatusesLoaded {
+                                    thread_id: thread_id.clone(),
+                                    is_group,
+                                    result: res.map_err(|e| e.to_string()),
                                 });
                                 ctx_clone.request_repaint();
                             });

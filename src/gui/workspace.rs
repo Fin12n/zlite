@@ -3624,6 +3624,7 @@ impl ZaloGuiApp {
                             }
                         }
                         self.maybe_send_seen_receipt(resolved_idx);
+                        self.maybe_fetch_conv_message_statuses(resolved_idx);
                         let current_len = self
                             .threads
                             .get(resolved_idx)

@@ -13741,6 +13741,26 @@ pub async fn send_keepalive(s: &Session) -> Result<Value> {
     Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
 }
 
+/// Foreground→background signal (`POST {profile}/api/social/profile/changefgtobg`,
+/// cmd 12135, Zalo PC `lostFocus`): empty body, common params only.
+pub async fn send_foreground_to_background(s: &Session) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let host = if s.domains.profile.is_empty() {
+        "https://tt-profile-wpa.chat.zalo.me"
+    } else {
+        &s.domains.profile
+    };
+    let url = format!(
+        "{}/api/social/profile/changefgtobg?{}",
+        host.trim_end_matches('/'),
+        s.common_params()
+    );
+    let resp = s.post_form(&url, String::new()).await?;
+    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
 /// Send a friend request to a target user (`/api/friend/sendreq`, cmd `11424`).
 pub async fn send_friend_request(s: &Session, to_id: &str, msg: &str) -> Result<Value> {
     if s.login.is_none() {

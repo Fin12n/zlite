@@ -1113,6 +1113,8 @@ pub enum WorkerCmd {
     SendPresence { online: bool },
     /// Chat-domain keepalive (`/keepalive`, cmd 11770).
     SendKeepalive,
+    /// Foreground→background signal (`profile/changefgtobg`, cmd 12135).
+    SendForegroundToBackground,
     /// Batch avatar URLs (`profile/avatar-url`, cmd 12153) + verification (12150).
     FetchAvatarUrls { friend_ids: Vec<String>, avatar_size: u32 },
     FetchProfileVerificationStatus,
@@ -9343,6 +9345,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 .await;
                                 let _ = gui_tx_clone.send(GuiEvent::ProfileVerificationLoaded { result: res });
                                 ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::SendForegroundToBackground => {
+                            let session_clone = session.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let _ = crate::chat::send_foreground_to_background(&s).await;
                             });
                         }
                         WorkerCmd::SendKeepalive => {

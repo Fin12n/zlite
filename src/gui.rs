@@ -3579,6 +3579,7 @@ pub struct ZaloGuiApp {
     profile_verification_status: Option<String>,
     profile_verification_loading: bool,
     last_keepalive_at: Option<f64>,
+    was_effectively_focused: bool,
     /// Tin đang chờ dịch (translate_request_key) → disable menu Dịch.
     translate_pending: HashSet<String>,
     /// `(thread_id, msg_id)` awaiting an `AiTranslateManual` result.
@@ -4214,6 +4215,7 @@ impl ZaloGuiApp {
             profile_verification_status: None,
             profile_verification_loading: false,
             last_keepalive_at: None,
+            was_effectively_focused: false,
             translate_pending: HashSet::new(),
             pending_ai_translate: None,
             translate_generation: HashMap::new(),
@@ -6831,7 +6833,19 @@ impl ZaloGuiApp {
     /// Fire chat keepalive (`/keepalive`, cmd 11770) at most every 120s while
     /// logged in and focused (Zalo PC default `keepalive_duration`).
     pub(super) fn maybe_send_keepalive(&mut self, ctx: &egui::Context) {
-        if !self.is_logged_in || !self.effective_window_focused(ctx) {
+        let focused_now = self.is_logged_in && self.effective_window_focused(ctx);
+        if focused_now && !self.was_effectively_focused {
+            self.was_effectively_focused = true;
+        } else if !focused_now && self.was_effectively_focused {
+            self.was_effectively_focused = false;
+            if self.is_logged_in {
+                if let Some(tx) = WORKER_TX.get() {
+                    let _ = tx.send(WorkerCmd::SendForegroundToBackground);
+                }
+            }
+            return;
+        }
+        if !focused_now {
             return;
         }
         let now = ctx.input(|i| i.time);

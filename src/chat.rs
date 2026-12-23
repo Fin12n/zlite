@@ -4355,9 +4355,9 @@ async fn upload_video_thumbnail(
     jpeg_bytes: &[u8],
 ) -> Option<String> {
     let upload_ep = if is_group {
-        "/api/group/photo_original/upload"
+        "/api/group/video/thumb/upload"
     } else {
-        "/api/message/photo_original/upload"
+        "/api/message/video/thumb/upload"
     };
     let mut m = serde_json::Map::new();
     m.insert("totalChunk".into(), json!(1));
@@ -4805,7 +4805,13 @@ pub async fn send_attachment_in_layout(
         _ => "application/octet-stream",
     };
     let checksum = md5_hex_file(file_path)?;
-    let upload_ep = if is_group {
+    let upload_ep = if is_video {
+        if is_group {
+            "/api/group/video/file/upload"
+        } else {
+            "/api/message/video/file/upload"
+        }
+    } else if is_group {
         "/api/group/asyncfile/upload"
     } else {
         "/api/message/asyncfile/upload"

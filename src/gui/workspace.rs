@@ -7879,6 +7879,18 @@ impl ZaloGuiApp {
                         && !is_cloud_thread
                         && !is_system_thread
                         && !is_self_thread
+                        && !self.friend_onlines_loading
+                        && !self.user_online_map.contains_key(&thread_id)
+                    {
+                        self.friend_onlines_loading = true;
+                        if let Some(tx) = WORKER_TX.get() {
+                            let _ = tx.send(WorkerCmd::FetchFriendOnlines);
+                        }
+                    }
+                    if !is_group
+                        && !is_cloud_thread
+                        && !is_system_thread
+                        && !is_self_thread
                         && !self.friend_status_map.contains_key(&thread_id)
                         && self.checking_friend_status.insert(thread_id.clone())
                     {

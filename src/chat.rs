@@ -13106,6 +13106,95 @@ pub async fn get_user_online_status(s: &Session, uid: &str) -> Result<(bool, Str
     Ok((false, format!("Truy cập {days} ngày trước")))
 }
 
+/// Batch online-userids from `friend/onlines` (`cmd 11290`, Zalo PC
+/// `requestGetFriendOnlines`): GET `{profile}/api/social/friend/onlines`
+/// with `{imei}` only. Returns the de-duplicated uid list on success.
+pub async fn fetch_friend_onlines(s: &Session) -> Result<Vec<String>> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = obj(&[("imei", json!(s.imei))]);
+    let enc = s.encoded_params(&body)?;
+    let host = if s.domains.profile.is_empty() {
+        "https://tt-profile-wpa.chat.zalo.me"
+    } else {
+        &s.domains.profile
+    };
+    let url = format!(
+        "{}/api/social/friend/onlines?{}&params={enc}",
+        host.trim_end_matches('/'),
+        s.common_params()
+    );
+    let resp = s.get(&url).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
+        if code != 0 {
+            anyhow::bail!(
+                "onlines error {code}: {}",
+                dec.get("error_message").and_then(Value::as_str).unwrap_or("")
+            );
+        }
+    }
+    Ok(parse_friend_onlines(&dec))
+}
+
+/// Extract friend uids from an `onlines` response: `{data:["123",...]}` arrays
+/// or `{uid: true}` maps, tolerating a JSON-string `data`.
+pub fn parse_friend_onlines(resp: &Value) -> Vec<String> {
+    fn collect(v: &Value, out: &mut Vec<String>, depth: u32) {
+        if depth > 6 {
+            return;
+        }
+        match v {
+            Value::Array(arr) => {
+                for item in arr {
+                    match item {
+                        Value::String(_) | Value::Number(_) => {
+                            let id = item
+                                .as_str()
+                                .map(str::to_string)
+                                .or_else(|| item.as_u64().map(|n| n.to_string()))
+                                .unwrap_or_default()
+                                .trim()
+                                .to_string();
+                            if !id.is_empty() && id != "0" && !out.contains(&id) {
+                                out.push(id);
+                            }
+                        }
+                        _ => collect(item, out, depth + 1),
+                    }
+                }
+            }
+            Value::Object(map) => {
+                // `{uid: true}` map form.
+                for (k, val) in map.iter() {
+                    if k.chars().all(|c| c.is_ascii_digit())
+                        && k.chars().any(|c| c != '0')
+                        && (val.as_bool() == Some(true) || val.as_i64() == Some(1))
+                        && !out.contains(k)
+                    {
+                        out.push(k.clone());
+                    }
+                }
+                for key in ["data", "onlines", "uids", "list", "items"] {
+                    if let Some(inner) = map.get(key) {
+                        collect(inner, out, depth + 1);
+                    }
+                }
+            }
+            Value::String(s) => {
+                if let Ok(parsed) = serde_json::from_str::<Value>(s) {
+                    collect(&parsed, out, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    collect(resp, &mut out, 0);
+    out
+}
+
 /// Send a friend request to a target user (`/api/friend/sendreq`, cmd `11424`).
 pub async fn send_friend_request(s: &Session, to_id: &str, msg: &str) -> Result<Value> {
     if s.login.is_none() {
@@ -19406,6 +19495,16 @@ mod conv_message_status_tests {
         let op: Value = serde_json::from_str(one["param"].as_str().expect("param")).expect("param json");
         assert_eq!(op["data"][0]["tId"], "456");
         assert!(op["data"][0].get("ids").is_none());
+    }
+
+    #[test]
+    fn parses_friend_onlines_shapes() {
+        let arr = json!({ "error_code": 0, "data": ["1001", 1002, "1001", "0"] });
+        let mut rows = parse_friend_onlines(&arr);
+        rows.sort();
+        assert_eq!(rows, vec!["1001".to_string(), "1002".to_string()]);
+        let map = json!({ "data": { "1003": true, "1004": false, "x": true } });
+        assert_eq!(parse_friend_onlines(&map), vec!["1003".to_string()]);
     }
 
     #[test]

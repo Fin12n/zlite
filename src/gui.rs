@@ -1607,6 +1607,9 @@ pub enum GuiEvent {
         is_group: bool,
         result: Result<Vec<crate::chat::ConvMessageStatus>, String>,
     },
+    FriendOnlinesLoaded {
+        result: Result<Vec<String>, String>,
+    },
     ReadPointsSynced {
         account: String,
         epoch: u64,
@@ -3546,6 +3549,7 @@ pub struct ZaloGuiApp {
     pending_open_url: Option<String>,
     profile_rank_cache: HashMap<String, String>,
     profile_rank_loading: HashSet<String>,
+    friend_onlines_loading: bool,
     /// Tin đang chờ dịch (translate_request_key) → disable menu Dịch.
     translate_pending: HashSet<String>,
     /// `(thread_id, msg_id)` awaiting an `AiTranslateManual` result.
@@ -4168,6 +4172,7 @@ impl ZaloGuiApp {
             pending_open_url: None,
             profile_rank_cache: HashMap::new(),
             profile_rank_loading: HashSet::new(),
+            friend_onlines_loading: false,
             translate_pending: HashSet::new(),
             pending_ai_translate: None,
             translate_generation: HashMap::new(),
@@ -8853,6 +8858,17 @@ impl ZaloGuiApp {
                                     m.delivery = crate::message_model::DeliveryState::Read;
                                 }
                             }
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+                GuiEvent::FriendOnlinesLoaded { result } => {
+                    self.friend_onlines_loading = false;
+                    if let Ok(uids) = result {
+                        for uid in &uids {
+                            let entry = self.user_online_map.entry(uid.clone()).or_default();
+                            entry.0 = true;
+                            entry.1 = "Vừa mới truy cập".to_string();
                         }
                     }
                     ctx.request_repaint();

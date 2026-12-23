@@ -1099,6 +1099,8 @@ pub enum WorkerCmd {
     FetchProfileRank {
         target_uid: String,
     },
+    /// Batch online friends (`/api/social/friend/onlines`, cmd 11290).
+    FetchFriendOnlines,
     FetchGroupMembers {
         group_id: String,
     },
@@ -9245,6 +9247,19 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         });
                                     }
                                 }
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::FetchFriendOnlines => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::fetch_friend_onlines(&s)
+                                    .await
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::FriendOnlinesLoaded { result: res });
                                 ctx_clone.request_repaint();
                             });
                         }

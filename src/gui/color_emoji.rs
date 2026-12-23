@@ -179,14 +179,23 @@ struct TextHit {
     placements: Vec<Placement>,
 }
 
+/// Read from the text: every glyph of a cluster ("❤" + U+FE0F) reports the first char.
 fn galley_placements(index: &EmojiIndex, galley: &Galley) -> Vec<Placement> {
     let text = galley.job.text.as_str();
-    if !text.chars().any(|c| index.starts.contains(&c)) {
+    if text.is_ascii() || !text.chars().any(|c| index.starts.contains(&c)) {
         return Vec::new();
     }
     let mut out = Vec::new();
+    let mut rest = text.chars();
     for (row_idx, row) in galley.rows.iter().enumerate() {
-        let chars: Vec<char> = row.glyphs.iter().map(|g| g.chr).collect();
+        let chars: Vec<char> = row
+            .glyphs
+            .iter()
+            .map(|g| rest.next().unwrap_or(g.chr))
+            .collect();
+        if row.ends_with_newline {
+            rest.next();
+        }
         for span in find_emoji(index, &chars) {
             out.push(Placement {
                 row: row_idx,
@@ -218,6 +227,7 @@ fn hide_glyphs(galley: &mut Galley, row: usize, glyphs: std::ops::Range<usize>) 
     }
 }
 
+/// Where to paint the image on screen; glyph positions are relative to their row.
 fn image_rect(galley: &Galley, origin: Pos2, placement: &Placement) -> Option<Rect> {
     let row = galley.rows.get(placement.row)?;
     let glyphs = row.glyphs.get(placement.glyphs.clone())?;
@@ -343,10 +353,8 @@ impl ColorEmoji {
             let png = index.images.get(key)?;
             let rgba = image::load_from_memory(png).ok()?.into_rgba8();
             let (w, h) = rgba.dimensions();
-            let img = egui::ColorImage::from_rgba_unmultiplied(
-                [w as usize, h as usize],
-                rgba.as_raw(),
-            );
+            let img =
+                egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
             let options =
                 TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
             Some(crate::gui::keep_texture_alive(ctx.load_texture(
@@ -397,4 +405,3 @@ fn paint_hit(
     }
     text.galley = Arc::new(galley);
 }
-

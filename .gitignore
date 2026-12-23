@@ -90,7 +90,12 @@ skills-lock.json
 *.log.*
 src.bak*
 *.zip
+!registry/packages/*.zip
 .env
+extensions_state.json
+extensions/
+themes/
+plugin/
 
 # Python bytecode
 __pycache__/

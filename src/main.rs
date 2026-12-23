@@ -28,10 +28,41 @@ fn run_async<F: std::future::Future<Output = Result<()>>>(fut: F) -> Result<()> 
 }
 
 fn main() -> Result<()> {
+    #[cfg(target_os = "windows")]
+    zalo_rust::windows_toast::init_aumid();
+    let full_args: Vec<String> = std::env::args().collect();
+    if ctdozlite_native_video_capture::run_helper_if_requested(&full_args)? {
+        return Ok(());
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("ctdozlite v{}", env!("CARGO_PKG_VERSION"));
         return Ok(());
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--validate-extension") {
+        let Some(dir_arg) = args.get(pos + 1) else {
+            eprintln!("Usage: ctdozlite --validate-extension <extension-dir>");
+            std::process::exit(2);
+        };
+        match zalo_rust::extension_manifest::validate_extension_dir(std::path::Path::new(dir_arg)) {
+            Ok(rep) => {
+                println!(
+                    "PASS: extension '{}' ({}) [{:?}]",
+                    rep.id, rep.name, rep.tier
+                );
+                for w in &rep.warnings {
+                    println!("  WARN: {w}");
+                }
+                return Ok(());
+            }
+            Err(errs) => {
+                eprintln!("FAIL: extension validation failed:");
+                for e in &errs {
+                    eprintln!("  - {e}");
+                }
+                std::process::exit(1);
+            }
+        }
     }
     if args.iter().any(|a| a == "--check-update") {
         return run_async(async {

@@ -10705,13 +10705,27 @@ async fn fetch_and_parse_zinstant_card(
     crate::chat::parse_zinstant_html(&html, base)
 }
 
+/// Map a `reqwest::Error` into a fixed Vietnamese message without interpolating request URLs
+/// or query tokens (prevents cleartext logging of sensitive download parameters).
+fn describe_preview_download_error(err: &reqwest::Error, phase: &str) -> String {
+    if err.is_timeout() {
+        format!("{phase}: hết thời gian chờ kết nối")
+    } else if err.is_connect() {
+        format!("{phase}: không thể kết nối máy chủ")
+    } else if let Some(code) = err.status() {
+        format!("{phase}: máy chủ trả về mã HTTP {code}")
+    } else {
+        format!("{phase}: lỗi mạng không xác định")
+    }
+}
+
 async fn download_preview_bytes(
     request: reqwest::RequestBuilder,
 ) -> Result<Vec<u8>, String> {
     let mut resp = request
         .send()
         .await
-        .map_err(|e| format!("Không thể tải tập tin: {e}"))?;
+        .map_err(|e| describe_preview_download_error(&e, "Không thể tải tập tin"))?;
     if !resp.status().is_success() {
         return Err(format!("Máy chủ trả về mã HTTP {}", resp.status()));
     }
@@ -10729,7 +10743,7 @@ async fn download_preview_bytes(
     while let Some(chunk) = resp
         .chunk()
         .await
-        .map_err(|e| format!("Lỗi đọc dữ liệu tập tin: {e}"))?
+        .map_err(|e| describe_preview_download_error(&e, "Lỗi đọc dữ liệu tập tin"))?
     {
         if buf.len().saturating_add(chunk.len()) > crate::doc_preview::MAX_PREVIEW_BYTES {
             return Err("File quá lớn để xem trước (>64MB), hãy tải về.".to_string());

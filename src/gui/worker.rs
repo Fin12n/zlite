@@ -931,6 +931,7 @@ pub enum WorkerCmd {
     LookupPhone {
         phone: String,
     },
+    LookupOa { short_id: String },
     LookupUsername {
         username: String,
     },
@@ -9026,6 +9027,24 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
                                             "Không thể gửi lời mời kết bạn tới {user_name}: {e}"
                                         )));
+                                    }
+                                }
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::LookupOa { short_id } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                match crate::chat::find_oa_by_short_id(&s, &short_id).await {
+                                    Ok(profile) => {
+                                        let _ = gui_tx_clone.send(GuiEvent::PhoneLookupSuccess(profile));
+                                    }
+                                    Err(e) => {
+                                        crate::logger::log_error("gui::lookup_oa", &e.to_string());
+                                        let _ = gui_tx_clone.send(GuiEvent::PhoneLookupFailed(e.to_string()));
                                     }
                                 }
                                 ctx_clone.request_repaint();

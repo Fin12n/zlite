@@ -14273,6 +14273,219 @@ pub async fn find_user_by_username(s: &Session, raw_username: &str) -> Result<Ph
     })
 }
 
+/// OA id prefix used by Zalo PC deep links (`parseUriConversationId`).
+pub const OA_ID_PREFIX: char = 'o';
+
+/// Extract the bare OA id from `o<id>` / `oa:<id>` / `oa/<id>` inputs.
+pub fn oa_id_from_input(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    let rest = t
+        .strip_prefix("oa:")
+        .or_else(|| t.strip_prefix("oa/"))
+        .or_else(|| t.strip_prefix('o'))?;
+    let rest = rest.trim();
+    (!rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .then(|| rest.to_string())
+}
+
+/// Parse `convertid` responses (`data` map short-id -> long uid, or rows).
+pub fn parse_convert_oa_ids(resp: &Value) -> std::collections::HashMap<String, String> {
+    fn collect(v: &Value, out: &mut std::collections::HashMap<String, String>, depth: u32) {
+        if depth > 6 {
+            return;
+        }
+        match v {
+            Value::Object(map) => {
+                for key in ["data", "map", "ids", "list"] {
+                    if let Some(inner) = map.get(key) {
+                        collect(inner, out, depth + 1);
+                    }
+                }
+                for (k, child) in map.iter() {
+                    match child {
+                        Value::String(_) | Value::Number(_) => {
+                            let val = value_as_id_string(Some(child));
+                            if !val.is_empty() {
+                                out.entry(k.clone()).or_insert(val);
+                            }
+                        }
+                        Value::Object(_) => {
+                            let src = pick_str(child, &["oa_id", "oaId", "shortId", "id"]).unwrap_or_default();
+                            let dst = pick_str(child, &["uid", "userId", "longId", "globalId", "convertedId"]).unwrap_or_default();
+                            if !src.is_empty() && !dst.is_empty() {
+                                out.entry(src).or_insert(dst);
+                            }
+                            if let Some(d) = pick_str(child, &["uid", "userId", "longId"]) {
+                                out.entry(k.clone()).or_insert(d);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Value::Array(arr) => {
+                for item in arr {
+                    collect(item, out, depth + 1);
+                }
+            }
+            Value::String(s) => {
+                if let Ok(parsed) = serde_json::from_str::<Value>(s) {
+                    collect(&parsed, out, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    collect(resp, &mut out, 0);
+    out
+}
+
+/// Convert short OA ids to long uids (`GET {profile}/api/social/oa/convertid`,
+/// cmd 11863, `{oa_ids:[...]}` only).
+pub async fn convert_oa_ids(s: &Session, oa_ids: &[String]) -> Result<std::collections::HashMap<String, String>> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let clean: Vec<String> = oa_ids
+        .iter()
+        .map(|x| x.trim().to_string())
+        .filter(|x| !x.is_empty())
+        .collect();
+    if clean.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let body = obj(&[("oa_ids", json!(clean))]);
+    let enc = s.encoded_params(&body)?;
+    let host = if s.domains.profile.is_empty() {
+        "https://tt-profile-wpa.chat.zalo.me"
+    } else {
+        &s.domains.profile
+    };
+    let url = format!(
+        "{}/api/social/oa/convertid?{}&params={enc}",
+        host.trim_end_matches('/'),
+        s.common_params()
+    );
+    let resp = s.get(&url).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
+        if code != 0 {
+            anyhow::bail!(
+                "convertid error {code}: {}",
+                dec.get("error_message").and_then(Value::as_str).unwrap_or("")
+            );
+        }
+    }
+    Ok(parse_convert_oa_ids(&dec))
+}
+
+/// Look up an OA by short id: convert (`cmd 11863`) then resolve profile.
+pub async fn find_oa_by_short_id(s: &Session, raw: &str) -> Result<PhoneLookupResult> {
+    let short = oa_id_from_input(raw)
+        .ok_or_else(|| anyhow::anyhow!("Mã OA không hợp lệ"))?;
+    let map = convert_oa_ids(s, std::slice::from_ref(&short)).await?;
+    let uid = map
+        .get(&short)
+        .cloned()
+        .filter(|u| !u.trim().is_empty() && u.trim() != "0")
+        .ok_or_else(|| anyhow::anyhow!("Không tìm thấy OA với mã này"))?;
+    let friendship = check_friendship_status(s, &uid)
+        .await
+        .unwrap_or(FriendshipStatus::Unknown);
+    Ok(PhoneLookupResult {
+        user_id: uid,
+        display_name: short.clone(),
+        zalo_name: short.clone(),
+        phone: raw.trim().to_string(),
+        avatar: String::new(),
+        status: String::new(),
+        friendship,
+    })
+}
+
+/// Extra profile payload (`GET {profile}/api/social/profile/extra`, cmd 11864):
+/// `{profile_id, imei}` — cover photos (`photos`/`photoMetas`) and shared groups.
+pub async fn fetch_profile_extra(s: &Session, profile_id: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let clean = clean_seen_uid_for_status(profile_id);
+    if clean.is_empty() || clean == "0" {
+        anyhow::bail!("thiếu mã hồ sơ");
+    }
+    let body = obj(&[("profile_id", json!(clean)), ("imei", json!(s.imei))]);
+    let enc = s.encoded_params(&body)?;
+    let host = if s.domains.profile.is_empty() {
+        "https://tt-profile-wpa.chat.zalo.me"
+    } else {
+        &s.domains.profile
+    };
+    let url = format!(
+        "{}/api/social/profile/extra?{}&params={enc}",
+        host.trim_end_matches('/'),
+        s.common_params()
+    );
+    let resp = s.get(&url).await?;
+    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
+        if code != 0 {
+            anyhow::bail!(
+                "profile/extra error {code}: {}",
+                dec.get("error_message").and_then(Value::as_str).unwrap_or("")
+            );
+        }
+    }
+    Ok(dec)
+}
+
+/// Cover photo urls from a `profile/extra` payload (`photos[]` strings/objects).
+pub fn profile_extra_cover_urls(resp: &Value) -> Vec<String> {
+    fn collect(v: &Value, out: &mut Vec<String>, depth: u32) {
+        if depth > 6 {
+            return;
+        }
+        match v {
+            Value::Array(arr) => {
+                for item in arr {
+                    match item {
+                        Value::String(s) if !s.trim().is_empty() => {
+                            if !out.iter().any(|x| x == s) {
+                                out.push(s.clone());
+                            }
+                        }
+                        Value::Object(_) => {
+                            if let Some(u) = pick_str(item, &["url", "thumbUrl", "photo", "href"]) {
+                                if !out.iter().any(|x| x == &u) {
+                                    out.push(u);
+                                }
+                            }
+                            collect(item, out, depth + 1);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Value::Object(map) => {
+                for key in ["photos", "photoUrls", "covers", "data"] {
+                    if let Some(inner) = map.get(key) {
+                        collect(inner, out, depth + 1);
+                    }
+                }
+            }
+            Value::String(s) => {
+                if let Ok(parsed) = serde_json::from_str::<Value>(s) {
+                    collect(&parsed, out, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    collect(resp, &mut out, 0);
+    out
+}
+
 /// Fetch a group poll (`GET group_poll /api/poll/detail`, cmd `12081`).
 ///
 /// # Errors
@@ -20403,6 +20616,22 @@ mod conv_message_status_tests {
         let op: Value = serde_json::from_str(one["param"].as_str().expect("param")).expect("param json");
         assert_eq!(op["data"][0]["tId"], "456");
         assert!(op["data"][0].get("ids").is_none());
+    }
+
+    #[test]
+    fn parses_convert_and_profile_extra() {
+        assert_eq!(oa_id_from_input("o123abc").as_deref(), Some("123abc"));
+        assert_eq!(oa_id_from_input("oa:xyz-1").as_deref(), Some("xyz-1"));
+        assert_eq!(oa_id_from_input("hello world"), None);
+        let map = json!({ "error_code": 0, "data": { "short1": "1001", "short2": { "uid": "1002" } } });
+        let rows = parse_convert_oa_ids(&map);
+        assert_eq!(rows.get("short1").map(String::as_str), Some("1001"));
+        assert_eq!(rows.get("short2").map(String::as_str), Some("1002"));
+        let extra = json!({ "data": { "photos": ["https://x/1.jpg", { "url": "https://x/2.jpg" }] } });
+        assert_eq!(
+            profile_extra_cover_urls(&extra),
+            vec!["https://x/1.jpg".to_string(), "https://x/2.jpg".to_string()]
+        );
     }
 
     #[test]

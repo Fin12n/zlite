@@ -2280,12 +2280,15 @@ impl ZaloGuiApp {
                         .trim()
                         .chars()
                         .all(|c| c.is_ascii_digit() || matches!(c, '+' | ' ' | '-' | '.'));
+                let is_oa_like_query =
+                    crate::chat::oa_id_from_input(&self.search_query).is_some();
                 let is_username_like_query = !is_phone_like_query
+                    && !is_oa_like_query
                     && crate::chat::normalize_username_for_lookup(&self.search_query).is_some()
                     && self.search_query.trim().len() >= 3
                     && self.search_query.trim().chars().any(|c| c.is_ascii_alphabetic());
 
-                if is_phone_like_query || is_username_like_query {
+                if is_phone_like_query || is_username_like_query || is_oa_like_query {
                     let raw_q = self.search_query.trim().to_string();
                     egui::Frame::NONE
                         .fill(pal.primary.linear_multiply(0.14))
@@ -2307,7 +2310,13 @@ impl ZaloGuiApp {
                                     ui.label(
                                         RichText::new(format!(
                                             "Tìm Zalo qua {}: {raw_q}",
-                                            if is_phone_like_query { "SĐT" } else { "username" }
+                                            if is_phone_like_query {
+                                                "SĐT"
+                                            } else if is_oa_like_query {
+                                                "OA"
+                                            } else {
+                                                "username"
+                                            }
                                         ))
                                         .size(12.2)
                                         .color(pal.text_primary)
@@ -2323,6 +2332,8 @@ impl ZaloGuiApp {
                                     let btn = egui::Button::new(
                                         RichText::new(if is_phone_like_query {
                                             "Tìm SĐT"
+                                        } else if is_oa_like_query {
+                                            "Tìm OA"
                                         } else {
                                             "Tìm username"
                                         })
@@ -2346,6 +2357,10 @@ impl ZaloGuiApp {
                                             if is_phone_like_query {
                                                 let _ =
                                                     tx.send(WorkerCmd::LookupPhone { phone: raw_q });
+                                            } else if is_oa_like_query {
+                                                let _ = tx.send(WorkerCmd::LookupOa {
+                                                    short_id: raw_q,
+                                                });
                                             } else {
                                                 let _ = tx.send(WorkerCmd::LookupUsername {
                                                     username: raw_q,

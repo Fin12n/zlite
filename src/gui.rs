@@ -3663,6 +3663,10 @@ pub struct ZaloGuiApp {
     last_sent_seen: HashMap<String, String>,
     /// True only after the user explicitly interacts with the active chat while the window is foreground.
     user_engaged_active_thread: bool,
+    /// Last foreground state reported to `zpw_ws` via `CMD_PING`/`SUB_KEEP_ACTIVE`.
+    was_foreground_for_active_ping: bool,
+    /// Unix timestamp (seconds) of the last `CMD_PING`/`SUB_KEEP_ACTIVE` foreground heartbeat.
+    last_active_ping_unix: i64,
     /// `(uin, banner progress)`: persisted so replayed reactions do not re-banner.
     reaction_banner_mark: (String, crate::reactions::BannerMark),
     link_metadata_cache: HashMap<String, crate::chat::LinkMetadata>,
@@ -4301,6 +4305,8 @@ impl ZaloGuiApp {
             notified_msg_ids: HashSet::new(),
             last_sent_seen: HashMap::new(),
             user_engaged_active_thread: false,
+            was_foreground_for_active_ping: false,
+            last_active_ping_unix: 0,
             reaction_banner_mark: (String::new(), Default::default()),
             link_metadata_cache: HashMap::new(),
             loading_link_previews: HashSet::new(),
@@ -6688,6 +6694,31 @@ impl ZaloGuiApp {
             return;
         };
         self.dispatch_seen_receipt_target(target);
+    }
+
+    /// Report foreground/background active presence to Zalo via `CMD_PING` / `SUB_KEEP_ACTIVE`
+    /// matching Zalo PC's `pingActiveViaKeepAlive` when `show_online_status` is enabled.
+    fn sync_active_presence_ping(&mut self, ctx: &egui::Context) {
+        if !self.settings.show_online_status {
+            self.was_foreground_for_active_ping = false;
+            return;
+        }
+        let fg = !self.is_parked_in_windows_tray() && self.effective_window_focused(ctx);
+        let now = crate::login::unix_now();
+        if fg && !self.was_foreground_for_active_ping {
+            if crate::socket::send_active_ping(crate::socket::ACTIVE_STATUS_FIRST_FOREGROUND) {
+                self.was_foreground_for_active_ping = true;
+                self.last_active_ping_unix = now;
+            }
+        } else if fg && now.saturating_sub(self.last_active_ping_unix) >= 60 {
+            if crate::socket::send_active_ping(crate::socket::ACTIVE_STATUS_KEEP_FOREGROUND) {
+                self.last_active_ping_unix = now;
+            }
+        } else if !fg && self.was_foreground_for_active_ping {
+            let _ = crate::socket::send_active_ping(crate::socket::ACTIVE_STATUS_TO_BACKGROUND);
+            self.was_foreground_for_active_ping = false;
+            self.last_active_ping_unix = now;
+        }
     }
 
     /// Clear active thread's unread badge and advance its read-point when focused and user-engaged (#146).
@@ -11365,6 +11396,7 @@ impl ZaloGuiApp {
             #[cfg(windows)]
             self.render_toast_overlay(ctx, &pal);
         } else {
+            self.sync_active_presence_ping(ctx);
             self.mark_active_thread_read_if_focused(ctx);
             self.render_app_lock_setup_modal(ctx, &pal);
             self.render_chat_workspace(ui, &pal);

@@ -1568,6 +1568,12 @@ pub enum WorkerCmd {
     SendSeen {
         target: crate::chat::SeenReceiptTarget,
     },
+    /// `deliveredv2` ack (cmd 12117/12119) for received messages.
+    SendDelivered {
+        targets: Vec<crate::chat::SeenReceiptTarget>,
+        is_group: bool,
+        seen: bool,
+    },
     SwitchAccount {
         target_uin: String,
     },
@@ -12575,6 +12581,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
                                 let _ = crate::chat::send_seen_v2_target(&s, &target).await;
+                            });
+                        }
+                        WorkerCmd::SendDelivered { targets, is_group, seen } => {
+                            let session_clone = session.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let _ = crate::chat::send_delivered_v2_targets(&s, &targets, is_group, seen).await;
                             });
                         }
                     }

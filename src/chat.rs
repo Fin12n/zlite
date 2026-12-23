@@ -15782,6 +15782,116 @@ pub fn seen_receipt_target_for_thread(
     })
 }
 
+/// Build `deliveredv2` requests (`cmd 12117` 1-1 / `cmd 12119` group) matching
+/// Zalo PC `_doSendDelivered`: batches of at most 50 `SeenReceiptTarget`-shaped
+/// entries in `msgInfos = {seen:0|1, data:[...]}` plus `grid` for groups.
+/// Non-E2EE only; E2EE delivery uses the existing E2EE path.
+pub fn build_delivered_v2_requests(
+    targets: &[SeenReceiptTarget],
+    is_group: bool,
+    seen: bool,
+    imei: &str,
+) -> Vec<(&'static str, &'static str, Value)> {
+    const BATCH: usize = 50;
+    let mut out = Vec::new();
+    for chunk in targets.chunks(BATCH) {
+        let data: Vec<Value> = chunk
+            .iter()
+            .map(|t| {
+                json!({
+                    "cmi": t.cmi,
+                    "gmi": t.gmi,
+                    "si": t.si,
+                    "di": t.di,
+                    "mt": t.mt,
+                    "st": t.st,
+                    "at": t.at,
+                    "cmd": t.cmd,
+                    "ts": t.ts,
+                })
+            })
+            .collect();
+        if is_group {
+            let grid = chunk.first().map(|t| clean_seen_thread_id(&t.thread_id)).unwrap_or("");
+            out.push((
+                "group",
+                "/api/group/deliveredv2",
+                json!({
+                    "msgInfos": json!({ "seen": if seen { 1 } else { 0 }, "data": data, "grid": grid }).to_string(),
+                    "imei": imei,
+                }),
+            ));
+        } else {
+            out.push((
+                "chat",
+                "/api/message/deliveredv2",
+                json!({
+                    "msgInfos": json!({ "seen": if seen { 1 } else { 0 }, "data": data }).to_string(),
+                    "imei": imei,
+                }),
+            ));
+        }
+    }
+    out
+}
+
+/// Send a `deliveredv2` ack (`cmd 12117`/`12119`) for incoming messages so the
+/// sender sees DELIVERED before SEEN. No-op when nothing was received yet.
+pub async fn send_delivered_v2_targets(
+    s: &Session,
+    targets: &[SeenReceiptTarget],
+    is_group: bool,
+    seen: bool,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    if targets.is_empty() {
+        return Ok(json!({"error_code": 0, "data": {}}));
+    }
+    let mut last = json!({"error_code": 0, "data": {}});
+    for (endpoint, api_path, body) in build_delivered_v2_requests(targets, is_group, seen, &s.imei) {
+        let path_and_q = format!("{api_path}?{}", s.common_params());
+        let params = s.encoded_params(&body)?;
+        let resp = s
+            .post_endpoint_form(endpoint, &path_and_q, format!("params={params}"))
+            .await?;
+        last = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    }
+    Ok(last)
+}
+
+/// Newest incoming numeric messages of `thread` as delivered-ack entries:
+/// newest-last `limit` (Zalo PC batches 50) as in the receive queue.
+pub fn delivered_targets_for_thread(thread: &Thread, self_uin: &str, limit: usize) -> Vec<SeenReceiptTarget> {
+    let mut newest: Vec<&ChatMessage> = thread
+        .messages
+        .iter()
+        .rev()
+        .filter(|m| {
+            !m.is_outgoing
+                && m.kind != crate::message_model::MessageKind::System
+                && !m.id.is_empty()
+                && m.id.bytes().all(|b| b.is_ascii_digit())
+        })
+        .take(limit.max(1))
+        .collect();
+    newest.reverse();
+    let mut synthetic = Thread {
+        id: thread.id.clone(),
+        is_group: thread.is_group,
+        ..Default::default()
+    };
+    let mut out = Vec::new();
+    for msg in newest {
+        synthetic.messages = vec![msg.clone()];
+        if let Some(t) = seen_receipt_target_for_thread(&synthetic, self_uin) {
+            out.push(t);
+        }
+    }
+    out
+}
+
 /// Build the `(endpoint, path, params_body)` tuple for `/api/message/seenv2` or `/api/group/seenv2`
 /// matching Zalo PC's `msgInfos` structure.
 pub fn build_seen_v2_request(
@@ -19495,6 +19605,42 @@ mod conv_message_status_tests {
         let op: Value = serde_json::from_str(one["param"].as_str().expect("param")).expect("param json");
         assert_eq!(op["data"][0]["tId"], "456");
         assert!(op["data"][0].get("ids").is_none());
+    }
+
+    #[test]
+    fn builds_delivered_v2_batches() {
+        let targets: Vec<SeenReceiptTarget> = (0..51)
+            .map(|i| SeenReceiptTarget {
+                thread_id: "g123".into(),
+                is_group: true,
+                gmi: format!("{}", 500 + i),
+                cmi: "c".into(),
+                si: "u1".into(),
+                di: "123".into(),
+                mt: "webchat".into(),
+                st: -1,
+                at: -1,
+                cmd: -1,
+                ts: 1,
+            })
+            .collect();
+        let reqs = build_delivered_v2_requests(&targets, true, false, "imei-x");
+        assert_eq!(reqs.len(), 2);
+        let (endpoint, path, body) = &reqs[0];
+        assert_eq!(*endpoint, "group");
+        assert_eq!(*path, "/api/group/deliveredv2");
+        assert_eq!(body["imei"], "imei-x");
+        let infos: Value = serde_json::from_str(body["msgInfos"].as_str().expect("msgInfos")).expect("msgInfos json");
+        assert_eq!(infos["seen"], 0);
+        assert_eq!(infos["grid"], "123");
+        assert_eq!(infos["data"].as_array().expect("data").len(), 50);
+        let last_infos: Value = serde_json::from_str(reqs[1].2["msgInfos"].as_str().expect("msgInfos")).expect("msgInfos json");
+        assert_eq!(last_infos["data"].as_array().expect("data").len(), 1);
+        let one = build_delivered_v2_requests(&targets[..1], false, true, "imei-x");
+        let one_infos: Value = serde_json::from_str(one[0].2["msgInfos"].as_str().expect("msgInfos")).expect("msgInfos json");
+        assert_eq!(one[0].1, "/api/message/deliveredv2");
+        assert_eq!(one_infos["seen"], 1);
+        assert!(one_infos.get("grid").is_none());
     }
 
     #[test]

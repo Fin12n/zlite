@@ -3541,6 +3541,8 @@ pub struct ZaloGuiApp {
     last_sent_seen: HashMap<String, String>,
     /// Last server status (seen/delivered thresholds) fetch key per thread.
     last_fetched_msg_status: HashMap<String, String>,
+    /// Last `deliveredv2` ack key `(last incoming gmi)` per thread.
+    last_sent_delivered: HashMap<String, String>,
     /// `(uin, banner progress)`: persisted so replayed reactions do not re-banner.
     reaction_banner_mark: (String, crate::reactions::BannerMark),
     link_metadata_cache: HashMap<String, crate::chat::LinkMetadata>,
@@ -4165,6 +4167,7 @@ impl ZaloGuiApp {
             notified_msg_ids: HashSet::new(),
             last_sent_seen: HashMap::new(),
             last_fetched_msg_status: HashMap::new(),
+            last_sent_delivered: HashMap::new(),
             reaction_banner_mark: (String::new(), Default::default()),
             link_metadata_cache: HashMap::new(),
             loading_link_previews: HashSet::new(),
@@ -6557,6 +6560,7 @@ impl ZaloGuiApp {
         self.notified_msg_ids.clear();
         self.last_sent_seen.clear();
         self.last_fetched_msg_status.clear();
+        self.last_sent_delivered.clear();
         self.voice_recorder = None;
         self.voice_player = None;
         self.voice_loading_msg_id = None;
@@ -6650,6 +6654,35 @@ impl ZaloGuiApp {
         self.dispatch_seen_receipt_target(target);
     }
 
+    /// Send a `deliveredv2` ack for the newest received messages once per
+    /// `(thread, last incoming gmi)` (Zalo PC `_doSendDelivered`, batch 50).
+    pub(super) fn maybe_send_delivered_ack(&mut self, thread_idx: usize) {
+        let Some(thread) = self.threads.get(thread_idx) else {
+            return;
+        };
+        let tid = thread.id.clone();
+        let is_group = thread.is_group;
+        let targets = crate::chat::delivered_targets_for_thread(thread, &self.user_uin, 50);
+        let Some(last) = targets.last() else {
+            return;
+        };
+        let key = last.gmi.clone();
+        if self.last_sent_delivered.get(&tid).is_some_and(|prev| prev == &key) {
+            return;
+        }
+        if self.last_sent_delivered.len() > 512 {
+            self.last_sent_delivered.clear();
+        }
+        self.last_sent_delivered.insert(tid.clone(), key);
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::SendDelivered {
+                targets,
+                is_group,
+                seen: false,
+            });
+        }
+    }
+
     /// Fetch server seen/delivered thresholds (`getStatusMsg` cmd 12016/12017,
     /// Zalo PC `_getMsgStatusFromServer`) once per `(thread, last outgoing id,
     /// member set)` so re-opening the same conversation does not re-fetch.
@@ -6710,6 +6743,7 @@ impl ZaloGuiApp {
         }
         if self.last_fetched_msg_status.len() > 512 {
             self.last_fetched_msg_status.clear();
+            self.last_sent_delivered.clear();
         }
         self.last_fetched_msg_status.insert(tid.clone(), key);
         if let Some(tx) = WORKER_TX.get() {
@@ -7200,6 +7234,7 @@ impl ZaloGuiApp {
                         self.notified_msg_ids.clear();
                         self.last_sent_seen.clear();
                         self.last_fetched_msg_status.clear();
+                        self.last_sent_delivered.clear();
                         self.voice_recorder = None;
                         self.voice_player = None;
                         self.voice_loading_msg_id = None;
@@ -7920,6 +7955,7 @@ impl ZaloGuiApp {
                     self.notified_msg_ids.clear();
                     self.last_sent_seen.clear();
                     self.last_fetched_msg_status.clear();
+                    self.last_sent_delivered.clear();
                     self.voice_recorder = None;
                     self.voice_player = None;
                     self.voice_loading_msg_id = None;
@@ -8028,6 +8064,7 @@ impl ZaloGuiApp {
                     self.notified_msg_ids.clear();
                     self.last_sent_seen.clear();
                     self.last_fetched_msg_status.clear();
+                    self.last_sent_delivered.clear();
                     self.voice_recorder = None;
                     self.voice_player = None;
                     self.voice_loading_msg_id = None;

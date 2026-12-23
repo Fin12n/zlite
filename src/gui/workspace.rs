@@ -5560,6 +5560,58 @@ impl ZaloGuiApp {
                                                             self.show_toast("Đang tải chi tiết nhắc hẹn bảng tin…");
                                                         }
                                                     }
+                                                    if d_is_group && !ptopic.is_empty() {
+                                                        let is_pinned_topic = self
+                                                            .board_pins_by_thread
+                                                            .get(d_id.as_str())
+                                                            .is_some_and(|topics| {
+                                                                topics
+                                                                    .iter()
+                                                                    .any(|t| t.id == *ptopic)
+                                                            });
+                                                        let pin_btn = egui::Button::new(
+                                                            RichText::new(if is_pinned_topic {
+                                                                lucide::PIN
+                                                            } else {
+                                                                lucide::PIN
+                                                            })
+                                                            .size(13.0)
+                                                            .color(if is_pinned_topic {
+                                                                pal.primary_hover
+                                                            } else {
+                                                                pal.text_secondary
+                                                            }),
+                                                        )
+                                                        .fill(pal.bg_elevated)
+                                                        .stroke(Stroke::new(1.0_f32, pal.border))
+                                                        .corner_radius(CornerRadius::same(6))
+                                                        .min_size(Vec2::new(32.0, 32.0));
+                                                        if ui
+                                                            .add(pin_btn)
+                                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                                            .on_hover_text(if is_pinned_topic {
+                                                                "Bỏ ghim mục này (unpinv2)"
+                                                            } else {
+                                                                "Ghim mục này (pinv2)"
+                                                            })
+                                                            .clicked()
+                                                        {
+                                                            if let Some(tx) = WORKER_TX.get() {
+                                                                let _ = tx.send(WorkerCmd::PinBoardItem {
+                                                                    epoch: self.active_account_epoch,
+                                                                    group_id: d_id.clone(),
+                                                                    topic_id: ptopic.clone(),
+                                                                    topic_type: crate::chat::MSG_TOPIC,
+                                                                    pin: !is_pinned_topic,
+                                                                });
+                                                            }
+                                                            self.show_toast(if is_pinned_topic {
+                                                                "Đang bỏ ghim mục bảng tin…"
+                                                            } else {
+                                                                "Đang ghim mục bảng tin…"
+                                                            });
+                                                        }
+                                                    }
                                                     if ui
                                                         .add(del_btn)
                                                         .on_hover_cursor(CursorIcon::PointingHand)

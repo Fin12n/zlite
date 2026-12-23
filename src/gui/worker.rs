@@ -1014,6 +1014,18 @@ pub enum WorkerCmd {
         poll_id: String,
         option_ids: Vec<i64>,
     },
+    PinBoardItem {
+        epoch: u64,
+        group_id: String,
+        topic_id: String,
+        topic_type: i32,
+        pin: bool,
+    },
+    MultiUnpinBoardItems {
+        epoch: u64,
+        group_id: String,
+        topic_ids: Vec<String>,
+    },
     /// Pin/unpin a single chat message through the group/friend board API (#119 follow-up).
     PinMessage {
         epoch: u64,
@@ -4490,6 +4502,72 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         .send(GuiEvent::PollDetailLoaded { poll_id, result });
                                     ctx.request_repaint();
                                 }
+                            });
+                        }
+                        WorkerCmd::PinBoardItem {
+                            epoch,
+                            group_id,
+                            topic_id,
+                            topic_type,
+                            pin,
+                        } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let result = if pin {
+                                    crate::chat::pin_board_item(&s, &group_id, &topic_id, topic_type).await
+                                } else {
+                                    crate::chat::unpin_board_item(&s, &group_id, &topic_id).await
+                                };
+                                let mapped = result.map(|_| {
+                                    if pin {
+                                        "Đã ghim mục bảng tin".to_string()
+                                    } else {
+                                        "Đã bỏ ghim mục bảng tin".to_string()
+                                    }
+                                });
+                                let _ = gui_tx_clone.send(GuiEvent::P0ActionFinished {
+                                    action: if pin { "Ghim bảng tin".to_string() } else { "Bỏ ghim bảng tin".to_string() },
+                                    result: mapped.map_err(|e| e.to_string()),
+                                });
+                                if let Some(wtx) = WORKER_TX.get() {
+                                    let _ = wtx.send(WorkerCmd::RefreshBoardPins {
+                                        epoch,
+                                        thread_id: group_id.clone(),
+                                        is_group: true,
+                                    });
+                                }
+                                ctx.request_repaint();
+                            });
+                        }
+                        WorkerCmd::MultiUnpinBoardItems {
+                            epoch,
+                            group_id,
+                            topic_ids,
+                        } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let result = crate::chat::multi_unpin_board_items(&s, &group_id, &topic_ids)
+                                    .await
+                                    .map(|_| format!("Đã bỏ ghim {} mục bảng tin", topic_ids.len()))
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::P0ActionFinished {
+                                    action: "Bỏ ghim nhiều mục bảng tin".to_string(),
+                                    result,
+                                });
+                                if let Some(wtx) = WORKER_TX.get() {
+                                    let _ = wtx.send(WorkerCmd::RefreshBoardPins {
+                                        epoch,
+                                        thread_id: group_id.clone(),
+                                        is_group: true,
+                                    });
+                                }
+                                ctx.request_repaint();
                             });
                         }
                         WorkerCmd::PinMessage {

@@ -38,6 +38,15 @@ pub const ZWID: &str = "https://zwid.api.zalo.me";
 /// is absent.
 pub const SYNC_ACTION: &str = "https://syncaction-wpa.chat.zalo.me";
 
+/// PC-native profile host (bundle default `profile-wpa.${domain}`). Some profile
+/// routes (`getclosedfriends` 11141, `friend/onlines` 11290) 404 on the tt-* web
+/// hosts but answer here — verified live 2026-12-24.
+pub const PROFILE_PC_NATIVE: &str = "https://profile-wpa.zaloapp.com";
+
+/// PC-native friend host (bundle default `friend-wpa.${domain}`), same rationale
+/// as [`PROFILE_PC_NATIVE`].
+pub const FRIEND_PC_NATIVE: &str = "https://friend-wpa.zaloapp.com";
+
 /// `zpw_ctrs_new[0]` — conversation control plane.
 pub const CONVERS_CTL: &str = "https://p5-ctl-chat.zaloapp.com";
 

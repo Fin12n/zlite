@@ -462,6 +462,15 @@ impl Domains {
         }
         if canonical == "friend" {
             push_unique_host(&mut list, &self.profile);
+            // PC-native friend host (bundle default `friend-wpa.${domain}`); some
+            // routes exist only there and the tt-* web hosts answer 404.
+            push_unique_host(&mut list, crate::endpoints::FRIEND_PC_NATIVE);
+        }
+        if canonical == "profile" {
+            // PC-native profile host (bundle default `profile-wpa.${domain}`):
+            // `getclosedfriends` (11141) and `friend/onlines` (11290) 404 on the
+            // tt-* web hosts but answer here (live probe, 2026-12-24).
+            push_unique_host(&mut list, crate::endpoints::PROFILE_PC_NATIVE);
         }
         // Zalo Web resolves polls through `getGroupPollDomain()` (service key `group_poll`,
         // re-notes/44_group_poll.md). A session without that entry tries the group host.

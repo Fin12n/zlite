@@ -14306,17 +14306,11 @@ pub async fn fetch_friend_onlines(s: &Session) -> Result<Vec<String>> {
     }
     let body = obj(&[("imei", json!(s.imei))]);
     let enc = s.encoded_params(&body)?;
-    let host = if s.domains.profile.is_empty() {
-        "https://tt-profile-wpa.chat.zalo.me"
-    } else {
-        &s.domains.profile
-    };
-    let url = format!(
-        "{}/api/social/friend/onlines?{}&params={enc}",
-        host.trim_end_matches('/'),
+    let path = format!(
+        "/api/social/friend/onlines?{}&params={enc}",
         s.common_params()
     );
-    let resp = s.get(&url).await?;
+    let resp = s.get_endpoint("profile", &path).await?;
     let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
     if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
         if code != 0 {

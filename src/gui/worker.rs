@@ -12157,9 +12157,15 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
-                                let res = crate::p2_p3_features::fetch_lan_friends(&s)
-                                    .await
-                                    .map_err(|e| e.to_string());
+                                let res = match crate::p2_p3_features::fetch_lan_friends(&s).await {
+                                    Err(e)
+                                        if e.to_string().contains("HTTP 404")
+                                            || e.to_string().contains("HTTP 502") =>
+                                    {
+                                        Ok(serde_json::Value::Array(Vec::new()))
+                                    }
+                                    other => other.map_err(|e| e.to_string()),
+                                };
                                 let _ = gui_tx_clone.send(GuiEvent::P1DataLoaded {
                                     kind: "lan_friends".to_string(),
                                     result: res,

@@ -75,6 +75,8 @@ pub(crate) struct ParsedRow {
     pub(crate) title: String,
     pub(crate) subtitle: String,
     pub(crate) url: Option<String>,
+    pub(crate) src: i64,
+    pub(crate) typ: i64,
 }
 
 /// Cleanly extracts structured Vietnamese rows from Zalo JSON API responses (`p1_data`, `media_store`, `blocked_friends`, etc.) without leaking raw JSON.
@@ -86,13 +88,18 @@ pub(crate) fn extract_structured_rows(val: &Value) -> Vec<ParsedRow> {
         .or_else(|| val.get("items").and_then(Value::as_array))
         .or_else(|| val.get("list").and_then(Value::as_array))
         .or_else(|| val.get("devices").and_then(Value::as_array))
+        .or_else(|| val.get("invitations").and_then(Value::as_array))
+        .or_else(|| val.get("recommItems").and_then(Value::as_array))
         .or_else(|| {
             val.get("data")
-                .and_then(|d| d.get("items").or_else(|| d.get("list")).or_else(|| d.get("users")).or_else(|| d.get("devices")))
+                .and_then(|d| d.get("items").or_else(|| d.get("list")).or_else(|| d.get("users")).or_else(|| d.get("devices")).or_else(|| d.get("invitations")).or_else(|| d.get("recommItems")))
                 .and_then(Value::as_array)
         });
 
     let Some(arr) = arr_opt else {
+        if let Some(map_rows) = profile_map_rows(val) {
+            return map_rows;
+        }
         if let Some(obj) = val.get("data").and_then(Value::as_object).or_else(|| val.as_object()) {
             for (k, v) in obj.iter().take(40) {
                 let s = match v {
@@ -113,6 +120,8 @@ pub(crate) fn extract_structured_rows(val: &Value) -> Vec<ParsedRow> {
                         title: k.clone(),
                         subtitle: s,
                         url: None,
+                        src: 0,
+                        typ: 0,
                     });
                 }
             }
@@ -127,12 +136,27 @@ pub(crate) fn extract_structured_rows(val: &Value) -> Vec<ParsedRow> {
                 title: s.to_string(),
                 subtitle: String::new(),
                 url: None,
+                src: 0,
+                typ: 0,
             });
             continue;
         }
-        let Some(obj) = item.as_object() else {
+        let Some(raw_obj) = item.as_object() else {
             continue;
         };
+        let merged_std;
+        let obj: &serde_json::Map<String, Value> =
+            match raw_obj.get("dataInfo").and_then(Value::as_object) {
+                Some(info) => {
+                    let mut m = info.clone();
+                    for (k, v) in raw_obj.iter() {
+                        m.entry(k.clone()).or_insert_with(|| v.clone());
+                    }
+                    merged_std = m;
+                    &merged_std
+                }
+                None => raw_obj,
+            };
         let id = obj
             .get("id")
             .or_else(|| obj.get("userId"))
@@ -140,6 +164,7 @@ pub(crate) fn extract_structured_rows(val: &Value) -> Vec<ParsedRow> {
             .or_else(|| obj.get("msgId"))
             .or_else(|| obj.get("cliMsgId"))
             .or_else(|| obj.get("groupId"))
+            .or_else(|| obj.get("grid"))
             .or_else(|| obj.get("topicId"))
             .or_else(|| obj.get("deviceId"))
             .or_else(|| obj.get("bankAccountId"))
@@ -154,6 +179,8 @@ pub(crate) fn extract_structured_rows(val: &Value) -> Vec<ParsedRow> {
             .get("keyword")
             .or_else(|| obj.get("displayName"))
             .or_else(|| obj.get("zaloName"))
+            .or_else(|| obj.get("gname"))
+            .or_else(|| obj.get("groupName"))
             .or_else(|| obj.get("name"))
             .or_else(|| obj.get("title"))
             .or_else(|| obj.get("fileName"))
@@ -185,6 +212,8 @@ pub(crate) fn extract_structured_rows(val: &Value) -> Vec<ParsedRow> {
             .or_else(|| obj.get("platform"))
             .or_else(|| obj.get("subTitle"))
             .or_else(|| obj.get("url"))
+            .or_else(|| obj.get("fReqInfo").and_then(|f| f.get("message")))
+            .or_else(|| obj.get("recommInfo").and_then(|f| f.get("message")))
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty() && *s != title.as_str())
@@ -201,14 +230,77 @@ pub(crate) fn extract_structured_rows(val: &Value) -> Vec<ParsedRow> {
             .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
             .map(str::to_string);
 
+        let src = obj
+            .get("recommSrc")
+            .or_else(|| obj.get("src"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let typ = obj
+            .get("recommType")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
         rows.push(ParsedRow {
             id,
             title,
             subtitle,
             url,
+            src,
+            typ,
         });
     }
     rows
+}
+
+fn profile_map_rows(val: &Value) -> Option<Vec<ParsedRow>> {
+    let obj = val
+        .get("data")
+        .and_then(Value::as_object)
+        .or_else(|| val.as_object())?;
+    let mut rows = Vec::new();
+    for (k, v) in obj.iter() {
+        let Some(p) = v.as_object() else {
+            continue;
+        };
+        if !p.contains_key("userId") && !p.contains_key("displayName") && !p.contains_key("zaloName") {
+            continue;
+        }
+        let id = p
+            .get("userId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| k.clone());
+        let title = p
+            .get("displayName")
+            .or_else(|| p.get("zaloName"))
+            .or_else(|| p.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Mục #{id}"));
+        let subtitle = p
+            .get("fReqInfo")
+            .and_then(|f| f.get("message"))
+            .or_else(|| p.get("message"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != title.as_str())
+            .map(str::to_string)
+            .unwrap_or_default();
+        rows.push(ParsedRow {
+            id,
+            title,
+            subtitle,
+            url: None,
+            src: 0,
+            typ: 0,
+        });
+    }
+    if rows.is_empty() {
+        None
+    } else {
+        Some(rows)
+    }
 }
 
 /// Collect direct GIF/image URLs from a Giphy search/trending payload, in order, deduped.
@@ -3086,10 +3178,12 @@ impl ZaloGuiApp {
                             } else {
                                 for row in rows.iter().take(15) {
                                     let uid = row.id.clone();
-                                    let subtitle = if row.id.is_empty() {
-                                        row.subtitle.clone()
-                                    } else {
+                                    let rsrc = row.src;
+                                    let rtyp = row.typ;
+                                    let subtitle = if row.subtitle.is_empty() && !row.id.is_empty() {
                                         format!("UID: {}", row.id)
+                                    } else {
+                                        row.subtitle.clone()
                                     };
                                     hub_list_row(ui, pal, &row.title, &subtitle, |ui| {
                                         if key == "recommended_friends" && !uid.is_empty() {
@@ -3097,8 +3191,8 @@ impl ZaloGuiApp {
                                                 if let Some(tx) = WORKER_TX.get() {
                                                     let _ = tx.send(WorkerCmd::RemoveRecommendedFriend {
                                                         uid: uid.clone(),
-                                                        src: 0,
-                                                        typ: None,
+                                                        src: rsrc,
+                                                        typ: Some(rtyp),
                                                     });
                                                 }
                                             }
@@ -3190,6 +3284,68 @@ mod tests {
         assert_eq!(rows[1].id, "dev-1");
         assert_eq!(rows[1].title, "Windows PC");
         assert_eq!(rows[1].subtitle, "Windows 11");
+    }
+
+    #[test]
+    fn extract_rows_inv_box_shape() {
+        let payload = json!({
+            "data": {
+                "hasMore": true,
+                "total": 1,
+                "invitations": [{ "grid": "12345", "gname": "Nhóm A" }]
+            }
+        });
+        let rows = extract_structured_rows(&payload);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "12345");
+        assert_eq!(rows[0].title, "Nhóm A");
+        let empty = json!({
+            "data": { "hasMore": false, "total": 0, "invitations": [] }
+        });
+        assert!(extract_structured_rows(&empty).is_empty());
+    }
+
+    #[test]
+    fn extract_rows_recomm_items_shape() {
+        let payload = json!({
+            "data": {
+                "expiredDuration": 43200,
+                "recommItems": [{
+                    "recommSrc": 7,
+                    "recommType": 2,
+                    "dataInfo": {
+                        "userId": "42",
+                        "displayName": "Nguyễn A",
+                        "recommInfo": { "message": "hi" }
+                    }
+                }]
+            }
+        });
+        let rows = extract_structured_rows(&payload);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "42");
+        assert_eq!(rows[0].title, "Nguyễn A");
+        assert_eq!(rows[0].subtitle, "hi");
+        assert_eq!(rows[0].src, 7);
+        assert_eq!(rows[0].typ, 2);
+    }
+
+    #[test]
+    fn extract_rows_requested_friends_map_shape() {
+        let payload = json!({
+            "data": {
+                "42": {
+                    "userId": "42",
+                    "displayName": "Trần B",
+                    "fReqInfo": { "message": "Xin chào", "src": 91, "time": 1795455554 }
+                }
+            }
+        });
+        let rows = extract_structured_rows(&payload);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "42");
+        assert_eq!(rows[0].title, "Trần B");
+        assert_eq!(rows[0].subtitle, "Xin chào");
     }
 
     #[test]

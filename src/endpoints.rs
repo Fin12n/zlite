@@ -52,6 +52,7 @@ pub const CATALOG_HOST: &str = "https://catalog.chat.zalo.me";
 
 /// Authen-extra host (`zpw_service_map_v3.aext[0]`; bundle fallback for `getDomainAuthenExtra()`).
 pub const AEXTRA_HOST: &str = "https://aextra-wpa.chat.zalo.me";
+pub const FRIENDLAN_HOST: &str = "https://friendlan-wpa.api.zaloapp.com";
 
 /// `zpw_ctrs_new[0]` — conversation control plane.
 pub const CONVERS_CTL: &str = "https://p5-ctl-chat.zaloapp.com";

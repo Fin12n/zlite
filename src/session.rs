@@ -392,6 +392,7 @@ impl Domains {
             "catalog",
             "authen_extra",
             "aext",
+            "friendLan",
             "chat_e2e",
             "group_e2e",
             "backuppcmobile",
@@ -403,7 +404,10 @@ impl Domains {
                     .insert(key.into(), urls.clone());
                 // Server map calls this service `aext`; alias it to `authen_extra`.
                 if key == "aext" {
-                    self.service_map_candidates.insert("authen_extra".into(), urls);
+                    self.service_map_candidates.insert("authen_extra".into(), urls.clone());
+                }
+                if key == "friendLan" {
+                    self.service_map_candidates.insert("friend_lan".into(), urls);
                 }
             }
         }
@@ -515,6 +519,7 @@ impl Domains {
             push_unique_host(&mut list, &self.chat);
         }
         if canonical == "friend_lan" {
+            push_unique_host(&mut list, crate::endpoints::FRIENDLAN_HOST);
             push_unique_host(&mut list, &self.friend);
         }
         if canonical == "catalog" {

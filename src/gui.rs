@@ -5668,10 +5668,16 @@ impl ZaloGuiApp {
         self.show_toast("Đã khôi phục tin nhắn");
     }
 
-    /// Open the centered "Thông tin tài khoản" popup modal and refresh the logged-in profile.
+    /// Open the full-page own-profile view ("Thông tin tài khoản" + Tường nhà) and refresh the logged-in profile.
     pub(super) fn open_account_profile_modal(&mut self, force_refresh: bool) {
         self.account_profile_modal_open = true;
         self.profile_menu_open = false;
+        self.contacts_view_open = false;
+        self.feed_modal_open = false;
+        self.feed_target_uid = self.user_uin.clone();
+        if self.feed_items.is_empty() {
+            self.trigger_feed_timeline_load();
+        }
         let matches_self = self
             .feed_profile
             .as_ref()
@@ -5683,6 +5689,15 @@ impl ZaloGuiApp {
                     target_uid: self.user_uin.clone(),
                 });
             }
+        }
+    }
+
+    pub(super) fn close_account_profile_page(&mut self) {
+        self.account_profile_modal_open = false;
+        if crate::feed::clean_feed_uid(&self.feed_target_uid)
+            == crate::feed::clean_feed_uid(&self.user_uin)
+        {
+            self.feed_target_uid.clear();
         }
     }
 

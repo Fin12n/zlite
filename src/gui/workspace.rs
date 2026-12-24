@@ -794,6 +794,7 @@ impl ZaloGuiApp {
                     // Navigation Icon 1: Tin nhắn (All / Active Chat)
                     let is_cloud_selected = !self.feed_modal_open
                         && !self.contacts_view_open
+                        && !self.account_profile_modal_open
                         && self
                             .threads
                             .get(self.selected_thread_index)
@@ -801,6 +802,7 @@ impl ZaloGuiApp {
                             .unwrap_or(false);
                     let is_msg_nav = !self.feed_modal_open
                         && !self.contacts_view_open
+                        && !self.account_profile_modal_open
                         && !is_cloud_selected
                         && matches!(self.thread_filter, ThreadFilter::All | ThreadFilter::Other);
                     let (nav1_rect, nav1_resp) =
@@ -877,6 +879,7 @@ impl ZaloGuiApp {
                     {
                         self.feed_modal_open = false;
                         self.contacts_view_open = false;
+                        self.account_profile_modal_open = false;
                         self.thread_filter = ThreadFilter::All;
                     }
 
@@ -926,6 +929,7 @@ impl ZaloGuiApp {
                         .clicked()
                     {
                         self.feed_modal_open = false;
+                        self.account_profile_modal_open = false;
                         self.contacts_view_open = !self.contacts_view_open;
                     }
 
@@ -971,6 +975,7 @@ impl ZaloGuiApp {
                     {
                         self.feed_modal_open = false;
                         self.contacts_view_open = false;
+                        self.account_profile_modal_open = false;
                         if let Some((cidx, cthread)) = self
                             .threads
                             .iter()
@@ -1030,6 +1035,7 @@ impl ZaloGuiApp {
                         .clicked()
                     {
                         self.contacts_view_open = false;
+                        self.account_profile_modal_open = false;
                         self.feed_modal_open = true;
                         self.trigger_feed_timeline_load();
                     }
@@ -1301,12 +1307,34 @@ impl ZaloGuiApp {
                 });
             });
 
+        if self.account_profile_modal_open {
+            self.render_account_profile_page(ui, pal);
+            self.render_profile_popover(ctx, pal);
+            self.render_sync_popover(ctx, pal);
+            self.render_wipe_confirm(ctx, pal);
+            self.render_logout_confirm(ctx, pal);
+            self.render_toast_overlay(ctx, pal);
+        self.render_pending_undo_bar(ctx, pal);
+            self.render_forward_dialog(ctx, pal);
+            self.render_mention_profile_sheet(ctx, pal);
+            self.render_image_draw_editor(ctx, pal);
+            self.render_reactions_dialog(ctx, pal);
+            self.render_call_overlay(ctx, pal);
+            self.render_image_viewer_modal(ctx, pal);
+            self.render_image_print_modal(ctx, pal);
+            self.render_video_player_modal(ctx, pal);
+            self.render_doc_viewer_modal(ctx, pal);
+            self.render_phone_lookup_modal(ctx, pal);
+            self.render_settings_modal(ctx, pal);
+            self.render_zalo_feature_modals(ctx, pal);
+            self.render_hidden_pin_modal(ctx, pal);
+            return;
+        }
         if self.contacts_view_open {
             self.maybe_sync_contacts_tab_read();
             self.maybe_fetch_avatar_urls();
             self.render_contacts_page(ui, pal);
             self.render_profile_popover(ctx, pal);
-            self.render_account_profile_modal(ctx, pal);
             self.render_sync_popover(ctx, pal);
             self.render_wipe_confirm(ctx, pal);
             self.render_logout_confirm(ctx, pal);
@@ -1330,7 +1358,6 @@ impl ZaloGuiApp {
         if self.feed_modal_open {
             self.render_feed_page(ui, pal);
             self.render_profile_popover(ctx, pal);
-            self.render_account_profile_modal(ctx, pal);
             self.render_sync_popover(ctx, pal);
             self.render_wipe_confirm(ctx, pal);
             self.render_logout_confirm(ctx, pal);
@@ -14494,7 +14521,6 @@ impl ZaloGuiApp {
             });
 
         self.render_profile_popover(ctx, pal);
-        self.render_account_profile_modal(ctx, pal);
         self.render_sync_popover(ctx, pal);
         self.render_wipe_confirm(ctx, pal);
         self.render_logout_confirm(ctx, pal);

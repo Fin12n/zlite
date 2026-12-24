@@ -1178,7 +1178,14 @@ impl ZaloGuiApp {
                             });
                         });
                         ui.add_space(10.0);
-                        let cover_h = 210.0_f32;
+                        let cover_h = cover_key
+                            .as_deref()
+                            .and_then(|k| self.sticker_textures.get(k))
+                            .map(|t| {
+                                let s = t.size_vec2();
+                                (col_w * s.y / s.x.max(1.0)).max(120.0)
+                            })
+                            .unwrap_or(200.0);
                         let (cover_rect, _) =
                             ui.allocate_exact_size(Vec2::new(col_w, cover_h), Sense::hover());
                         if let Some(tex) = cover_key

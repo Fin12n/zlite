@@ -5478,6 +5478,17 @@ impl ZaloGuiApp {
                                                             .clicked()
                                                         {
                                                             self.settings.ui_style = style_key.into();
+                                                            if style_key == "zlite" {
+                                                                match self.settings.theme_mode.as_str() {
+                                                                    "zalo_default_dark" => {
+                                                                        self.settings.theme_mode = "dark".into()
+                                                                    }
+                                                                    "zalo_default" => {
+                                                                        self.settings.theme_mode = "system".into()
+                                                                    }
+                                                                    _ => {}
+                                                                }
+                                                            }
                                                             theme_switched = true;
                                                         }
                                                     }
@@ -5492,12 +5503,12 @@ impl ZaloGuiApp {
                                                     if self.settings.ui_style == "zalo_pc" {
                                                         "Bảng màu Zalo PC: chọn Sáng, Tối hoặc theo Hệ thống"
                                                     } else {
-                                                        "Chọn Sáng, Tối, Hệ thống hoặc Zalo Default (màu gốc Zalo PC)"
+                                                        "Chọn Sáng, Tối hoặc theo Hệ thống"
                                                     },
                                                     if self.settings.ui_style == "zalo_pc" {
                                                         "Zalo PC palette: pick Light, Dark, or follow System"
                                                     } else {
-                                                        "Choose Light, Dark, System, or Zalo Default (original Zalo PC colors)"
+                                                        "Pick Light, Dark, or follow System"
                                                     },
                                                 )),
                                                 None,
@@ -5531,12 +5542,6 @@ impl ZaloGuiApp {
                                                                 ("light", lang.pick("Sáng", "Light").to_string(), false),
                                                                 ("dark", lang.pick("Tối", "Dark").to_string(), true),
                                                                 ("system", lang.pick("Hệ thống", "System").to_string(), true),
-                                                                ("zalo_default", "Zalo Default".to_string(), true),
-                                                                (
-                                                                    "zalo_default_dark",
-                                                                    lang.pick("Zalo Tối", "Zalo Dark").to_string(),
-                                                                    true,
-                                                                ),
                                                             ]
                                                         };
                                                     let n_cards = theme_cards.len() as f32;
@@ -5551,7 +5556,12 @@ impl ZaloGuiApp {
                                                     }
                                                     ui.spacing_mut().item_spacing.x = gap;
                                                     for (mode_key, label, is_dark_val) in theme_cards {
-                                                        let selected = self.settings.theme_mode == mode_key;
+                                                        let eff_mode = match self.settings.theme_mode.as_str() {
+                                                            "zalo_default_dark" => "dark",
+                                                            "zalo_default" => "system",
+                                                            m => m,
+                                                        };
+                                                        let selected = eff_mode == mode_key;
                                                         ui.allocate_ui_with_layout(
                                                             Vec2::new(col_w, 114.0),
                                                             Layout::top_down(Align::Center),

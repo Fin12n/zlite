@@ -4293,18 +4293,8 @@ impl ZaloGuiApp {
         let active_manifest = theme_registry
             .find_or_default(&eff_theme_id)
             .map(|e| &e.manifest);
-        let mut initial_palette = if loaded_settings.ui_style == "zalo_pc"
-            || loaded_settings.theme_mode == "zalo_default"
-            || loaded_settings.theme_mode == "zalo_default_dark"
-        {
-            ThemePalette::load_with_custom_override(
-                dark_mode,
-                if loaded_settings.ui_style == "zalo_pc" {
-                    "zalo_default"
-                } else {
-                    &loaded_settings.theme_mode
-                },
-            )
+        let mut initial_palette = if loaded_settings.ui_style == "zalo_pc" {
+            ThemePalette::load_with_custom_override(dark_mode, "zalo_default")
         } else {
             ThemePalette::load_for_plugin(dark_mode, active_manifest)
         };
@@ -5952,18 +5942,8 @@ impl ZaloGuiApp {
             .theme_registry
             .find_or_default(&eff_theme_id)
             .map(|e| &e.manifest);
-        let mut pal = if self.settings.ui_style == "zalo_pc"
-            || self.settings.theme_mode == "zalo_default"
-            || self.settings.theme_mode == "zalo_default_dark"
-        {
-            ThemePalette::load_with_custom_override(
-                self.dark_mode,
-                if self.settings.ui_style == "zalo_pc" {
-                    "zalo_default"
-                } else {
-                    &self.settings.theme_mode
-                },
-            )
+        let mut pal = if self.settings.ui_style == "zalo_pc" {
+            ThemePalette::load_with_custom_override(self.dark_mode, "zalo_default")
         } else {
             ThemePalette::load_for_plugin(self.dark_mode, active_manifest)
         };

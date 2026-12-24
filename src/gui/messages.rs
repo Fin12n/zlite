@@ -7360,6 +7360,7 @@ pub(super) fn render_chat_bubble(
     } else if is_photo_card {
         let thumb_u = photo_effective_url(msg, failed_stickers).unwrap_or("");
         let tkey = crate::gui::thumb_cache_key(thumb_u);
+        let has_caption = photo_caption.is_some();
         let photo_w = if let Some(tex) = sticker_textures.get(&tkey) {
             crate::gui::mark_texture_used(&tkey);
             let [tw, th] = tex.size();
@@ -7367,14 +7368,24 @@ pub(super) fn render_chat_bubble(
                 max_text_width.min(260.0).max(110.0_f32.min(max_text_width))
             } else {
                 let src = media_source_size(msg, Some([tw, th])).unwrap_or(Vec2::splat(1.0));
-                photo_display_size(src, max_text_width).x
+                if has_caption {
+                    media_header_size(src, max_text_width).x
+                } else {
+                    photo_display_size(src, max_text_width).x
+                }
             }
         } else if let Some(src) = media_source_size(msg, None) {
-            photo_display_size(src, max_text_width).x
+            if has_caption {
+                media_header_size(src, max_text_width).x
+            } else {
+                photo_display_size(src, max_text_width).x
+            }
         } else {
             photo_placeholder_width(max_text_width)
         };
-        if let Some(cap_str) = photo_caption {
+        if has_caption {
+            photo_w
+        } else if let Some(cap_str) = photo_caption {
             let cap_max_w = (max_text_width - 10.0).max(60.0);
             let cap_w = ui.fonts_mut(|f| {
                 f.layout(
@@ -7415,12 +7426,19 @@ pub(super) fn render_chat_bubble(
             .and_then(|k| sticker_textures.get(k))
             .map(|t| t.size())
             .filter(|&[tw, th]| tw > 2 && th > 2);
+        let has_caption = video_caption.is_some();
         let vid_w = if let Some(src) = media_source_size(msg, tex_size) {
-            compute_video_thumb_size(src.x as usize, src.y as usize, max_text_width).0
+            if has_caption {
+                media_header_size(src, max_text_width).x
+            } else {
+                compute_video_thumb_size(src.x as usize, src.y as usize, max_text_width).0
+            }
         } else {
             max_text_width.min(340.0).max(180.0_f32.min(max_text_width))
         };
-        if let Some(cap_str) = video_caption {
+        if has_caption {
+            vid_w
+        } else if let Some(cap_str) = video_caption {
             let cap_max_w = (max_text_width - 20.0).max(60.0);
             let cap_w = ui.fonts_mut(|f| {
                 f.layout(

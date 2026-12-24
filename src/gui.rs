@@ -2722,6 +2722,8 @@ pub(crate) struct AppSettings {
     friend_src_group: bool,
     friend_src_card: bool,
     pub(crate) theme_mode: String, // "light" | "dark" | "system" | "zalo_default" | "zalo_default_dark"
+    #[serde(default)]
+    pub(crate) ui_style: String,
     #[serde(default = "default_theme_plugin_id")]
     pub(crate) active_theme_id: String,
     #[serde(default = "settings_default_true")]
@@ -2852,6 +2854,7 @@ impl Default for AppSettings {
             friend_src_group: true,
             friend_src_card: true,
             theme_mode: "dark".into(),
+            ui_style: "zlite".into(),
             active_theme_id: default_theme_plugin_id(),
             theme_effects_enabled: true,
             use_avatar_as_wallpaper: false,
@@ -4282,13 +4285,26 @@ impl ZaloGuiApp {
         let extension_host = crate::extension_host::ExtensionHostManager::new(ext_ev_tx).ok();
         let (extension_store_tx, extension_store_rx) = channel();
         let (extension_install_tx, extension_install_rx) = channel();
+        let eff_theme_id = if loaded_settings.active_theme_id == crate::theme_plugin::AUTO_THEME_ID {
+            crate::theme_plugin::seasonal_auto_theme_id().to_string()
+        } else {
+            loaded_settings.active_theme_id.clone()
+        };
         let active_manifest = theme_registry
-            .find_or_default(&loaded_settings.active_theme_id)
+            .find_or_default(&eff_theme_id)
             .map(|e| &e.manifest);
-        let mut initial_palette = if loaded_settings.theme_mode == "zalo_default"
+        let mut initial_palette = if loaded_settings.ui_style == "zalo_pc"
+            || loaded_settings.theme_mode == "zalo_default"
             || loaded_settings.theme_mode == "zalo_default_dark"
         {
-            ThemePalette::load_with_custom_override(dark_mode, &loaded_settings.theme_mode)
+            ThemePalette::load_with_custom_override(
+                dark_mode,
+                if loaded_settings.ui_style == "zalo_pc" {
+                    "zalo_default"
+                } else {
+                    &loaded_settings.theme_mode
+                },
+            )
         } else {
             ThemePalette::load_for_plugin(dark_mode, active_manifest)
         };
@@ -5927,14 +5943,27 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn refresh_cached_palette(&mut self) {
+        let eff_theme_id = if self.settings.active_theme_id == crate::theme_plugin::AUTO_THEME_ID {
+            crate::theme_plugin::seasonal_auto_theme_id().to_string()
+        } else {
+            self.settings.active_theme_id.clone()
+        };
         let active_manifest = self
             .theme_registry
-            .find_or_default(&self.settings.active_theme_id)
+            .find_or_default(&eff_theme_id)
             .map(|e| &e.manifest);
-        let mut pal = if self.settings.theme_mode == "zalo_default"
+        let mut pal = if self.settings.ui_style == "zalo_pc"
+            || self.settings.theme_mode == "zalo_default"
             || self.settings.theme_mode == "zalo_default_dark"
         {
-            ThemePalette::load_with_custom_override(self.dark_mode, &self.settings.theme_mode)
+            ThemePalette::load_with_custom_override(
+                self.dark_mode,
+                if self.settings.ui_style == "zalo_pc" {
+                    "zalo_default"
+                } else {
+                    &self.settings.theme_mode
+                },
+            )
         } else {
             ThemePalette::load_for_plugin(self.dark_mode, active_manifest)
         };

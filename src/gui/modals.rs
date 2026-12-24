@@ -1178,22 +1178,26 @@ impl ZaloGuiApp {
                             });
                         });
                         ui.add_space(10.0);
-                        let cover_h = cover_key
-                            .as_deref()
-                            .and_then(|k| self.sticker_textures.get(k))
-                            .map(|t| {
-                                let s = t.size_vec2();
-                                (col_w * s.y / s.x.max(1.0)).max(120.0)
-                            })
-                            .unwrap_or(200.0);
-                        let (cover_rect, _) =
-                            ui.allocate_exact_size(Vec2::new(col_w, cover_h), Sense::hover());
+                        let cover_h = col_w * 9.0 / 16.0;
+                        let (cover_rect, cover_resp) =
+                            ui.allocate_exact_size(Vec2::new(col_w, cover_h), Sense::click());
                         if let Some(tex) = cover_key
                             .as_deref()
                             .and_then(|k| self.sticker_textures.get(k))
                         {
                             crate::gui::mark_texture_used(cover_key.as_deref().unwrap_or_default());
-                            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                            let s = tex.size_vec2();
+                            let target = 16.0_f32 / 9.0;
+                            let aspect = s.x.max(1.0) / s.y.max(1.0);
+                            let uv = if aspect > target {
+                                let frac = target / aspect;
+                                let x0 = (1.0 - frac) * 0.5;
+                                Rect::from_min_max(Pos2::new(x0, 0.0), Pos2::new(x0 + frac, 1.0))
+                            } else {
+                                let frac = aspect / target;
+                                let y0 = (1.0 - frac) * 0.5;
+                                Rect::from_min_max(Pos2::new(0.0, y0), Pos2::new(1.0, y0 + frac))
+                            };
                             ui.painter().image(tex.id(), cover_rect, uv, Color32::WHITE);
                         } else {
                             ui.painter().rect_filled(
@@ -1201,6 +1205,23 @@ impl ZaloGuiApp {
                                 CornerRadius::same(12),
                                 pal.primary.linear_multiply(0.24),
                             );
+                        }
+                        if cover_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            if let (Some(k), Some(u)) = (&cover_key, &cover_url) {
+                                let hd = self.request_hd_texture(u);
+                                self.image_viewer = Some(ImageViewerModal {
+                                    tex_key: k.clone(),
+                                    hd_tex_key: hd,
+                                    full_url: u.clone(),
+                                    title: format!("Ảnh bìa của {display_name}"),
+                                    sender: display_name.clone(),
+                                    time: String::new(),
+                                    zoom: 1.0,
+                                    pan: Vec2::ZERO,
+                                    gallery: Vec::new(),
+                                    gallery_index: 0,
+                                });
+                            }
                         }
                         let (header_row, _) =
                             ui.allocate_exact_size(Vec2::new(col_w, 58.0), Sense::hover());
@@ -1223,6 +1244,41 @@ impl ZaloGuiApp {
                             let dot = Pos2::new(av_center.x + 30.0, av_center.y + 30.0);
                             ui.painter().circle_filled(dot, 8.0, pal.bg_elevated);
                             ui.painter().circle_filled(dot, 5.5, pal.accent_online);
+                        }
+                        let av_rect = Rect::from_center_size(av_center, Vec2::splat(84.0));
+                        let av_resp = ui.interact(
+                            av_rect,
+                            Id::new("profile_page_avatar_click"),
+                            Sense::click(),
+                        );
+                        if av_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            if let Some(u) = &avatar_url {
+                                let hd = self.request_hd_texture(u);
+                                let av_key = format!(
+                                    "profile_avatar_{}",
+                                    crate::gui::avatar_cache_key(u)
+                                        .unwrap_or_else(|| "me".to_string())
+                                );
+                                queue_sticker_fetch(
+                                    &self.sticker_textures,
+                                    &mut self.loading_stickers,
+                                    &self.failed_stickers,
+                                    av_key.clone(),
+                                    u.clone(),
+                                );
+                                self.image_viewer = Some(ImageViewerModal {
+                                    tex_key: av_key,
+                                    hd_tex_key: hd,
+                                    full_url: u.clone(),
+                                    title: display_name.clone(),
+                                    sender: display_name.clone(),
+                                    time: String::new(),
+                                    zoom: 1.0,
+                                    pan: Vec2::ZERO,
+                                    gallery: Vec::new(),
+                                    gallery_index: 0,
+                                });
+                            }
                         }
                         ui.painter().text(
                             Pos2::new(header_row.left() + 120.0, header_row.top() + 24.0),
@@ -5321,10 +5377,10 @@ impl ZaloGuiApp {
                                             settings_section_header(
                                                 ui,
                                                 inner_w,
-                                                lang.pick("Chế độ hiển thị", "Display Theme"),
+                                                lang.pick("Phong cách", "Style"),
                                                 Some(lang.pick(
-                                                    "Chọn Sáng, Tối, Hệ thống, Zalo Default hoặc Zalo Tối (màu gốc Zalo PC)",
-                                                    "Choose Light, Dark, System, Zalo Default, or Zalo Dark (original Zalo PC colors)",
+                                                    "ZLite mặc định, hoặc phong cách Zalo PC quen thuộc như Zalo trên máy tính",
+                                                    "ZLite default, or the familiar Zalo PC desktop style",
                                                 )),
                                                 None,
                                                 pal,
@@ -5333,27 +5389,168 @@ impl ZaloGuiApp {
                                                 ui.set_min_width(card_w);
                                                 ui.set_max_width(card_w);
                                                 ui.horizontal(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = 10.0;
+                                                    let scard_w =
+                                                        ((card_w - 10.0) / 2.0).clamp(140.0, 260.0);
+                                                    for (style_key, style_name, style_desc) in [
+                                                        (
+                                                            "zlite",
+                                                            lang.pick("ZLite", "ZLite"),
+                                                            lang.pick(
+                                                                "Giao diện mặc định của ZLite",
+                                                                "ZLite default interface",
+                                                            ),
+                                                        ),
+                                                        (
+                                                            "zalo_pc",
+                                                            lang.pick("Zalo PC", "Zalo PC"),
+                                                            lang.pick(
+                                                                "Màu và nét phẳng gốc Zalo PC",
+                                                                "Original Zalo PC colors and flat style",
+                                                            ),
+                                                        ),
+                                                    ] {
+                                                        let is_sel = self.settings.ui_style == style_key
+                                                            || (style_key == "zlite"
+                                                                && self.settings.ui_style.is_empty());
+                                                        let (rect, resp) = ui.allocate_exact_size(
+                                                            Vec2::new(scard_w, 64.0),
+                                                            Sense::click(),
+                                                        );
+                                                        let fill = if is_sel {
+                                                            pal.soft_tint(pal.primary)
+                                                        } else if resp.hovered() {
+                                                            pal.bg_hover
+                                                        } else {
+                                                            pal.bg_input
+                                                        };
+                                                        let stroke = Stroke::new(
+                                                            if is_sel { 1.8_f32 } else { 1.0_f32 },
+                                                            if is_sel {
+                                                                pal.primary
+                                                            } else {
+                                                                pal.border
+                                                            },
+                                                        );
+                                                        ui.painter().rect_filled(
+                                                            rect,
+                                                            CornerRadius::same(10),
+                                                            fill,
+                                                        );
+                                                        ui.painter().rect_stroke(
+                                                            rect,
+                                                            CornerRadius::same(10),
+                                                            stroke,
+                                                            egui::StrokeKind::Inside,
+                                                        );
+                                                        if is_sel {
+                                                            ui.painter().circle_stroke(
+                                                                Pos2::new(rect.right() - 18.0, rect.top() + 16.0),
+                                                                6.0,
+                                                                Stroke::new(1.5_f32, pal.primary),
+                                                            );
+                                                            ui.painter().circle_filled(
+                                                                Pos2::new(rect.right() - 18.0, rect.top() + 16.0),
+                                                                3.0,
+                                                                pal.primary,
+                                                            );
+                                                        }
+                                                        ui.painter().text(
+                                                            Pos2::new(rect.left() + 12.0, rect.top() + 24.0),
+                                                            egui::Align2::LEFT_CENTER,
+                                                            style_name,
+                                                            FontId::new(13.5, font_family_semibold()),
+                                                            if is_sel {
+                                                                pal.primary_hover
+                                                            } else {
+                                                                pal.text_primary
+                                                            },
+                                                        );
+                                                        ui.painter().text(
+                                                            Pos2::new(rect.left() + 12.0, rect.top() + 44.0),
+                                                            egui::Align2::LEFT_CENTER,
+                                                            truncate_chars(style_desc, 30),
+                                                            FontId::proportional(10.5),
+                                                            pal.text_secondary,
+                                                        );
+                                                        if resp
+                                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                                            .clicked()
+                                                        {
+                                                            self.settings.ui_style = style_key.into();
+                                                            theme_switched = true;
+                                                        }
+                                                    }
+                                                });
+                                            });
+                                            ui.add_space(16.0);
+                                            settings_section_header(
+                                                ui,
+                                                inner_w,
+                                                lang.pick("Themes", "Themes"),
+                                                Some(lang.pick(
+                                                    if self.settings.ui_style == "zalo_pc" {
+                                                        "Bảng màu Zalo PC: chọn Sáng, Tối hoặc theo Hệ thống"
+                                                    } else {
+                                                        "Chọn Sáng, Tối, Hệ thống hoặc Zalo Default (màu gốc Zalo PC)"
+                                                    },
+                                                    if self.settings.ui_style == "zalo_pc" {
+                                                        "Zalo PC palette: pick Light, Dark, or follow System"
+                                                    } else {
+                                                        "Choose Light, Dark, System, or Zalo Default (original Zalo PC colors)"
+                                                    },
+                                                )),
+                                                None,
+                                                pal,
+                                            );
+                                            settings_card_frame(pal).show(ui, |ui| {
+                                                ui.set_min_width(card_w);
+                                                ui.set_max_width(card_w);
+                                                ui.horizontal(|ui| {
+                                                    let theme_cards: Vec<(&str, String, bool)> =
+                                                        if self.settings.ui_style == "zalo_pc" {
+                                                            vec![
+                                                                (
+                                                                    "light",
+                                                                    lang.pick("Zalo PC Sáng", "Zalo PC Light").to_string(),
+                                                                    false,
+                                                                ),
+                                                                (
+                                                                    "dark",
+                                                                    lang.pick("Zalo PC Tối", "Zalo PC Dark").to_string(),
+                                                                    true,
+                                                                ),
+                                                                (
+                                                                    "system",
+                                                                    lang.pick("Zalo PC Hệ thống", "Zalo PC System").to_string(),
+                                                                    true,
+                                                                ),
+                                                            ]
+                                                        } else {
+                                                            vec![
+                                                                ("light", lang.pick("Sáng", "Light").to_string(), false),
+                                                                ("dark", lang.pick("Tối", "Dark").to_string(), true),
+                                                                ("system", lang.pick("Hệ thống", "System").to_string(), true),
+                                                                ("zalo_default", "Zalo Default".to_string(), true),
+                                                                (
+                                                                    "zalo_default_dark",
+                                                                    lang.pick("Zalo Tối", "Zalo Dark").to_string(),
+                                                                    true,
+                                                                ),
+                                                            ]
+                                                        };
+                                                    let n_cards = theme_cards.len() as f32;
                                                     let gap = 8.0_f32;
                                                     let col_w =
-                                                        ((card_w - 28.0 - gap * 4.0) / 5.0)
+                                                        ((card_w - 28.0 - gap * (n_cards - 1.0)) / n_cards)
                                                             .clamp(64.0, 124.0);
-                                                    let total_w = col_w * 5.0 + gap * 4.0;
+                                                    let total_w = col_w * n_cards + gap * (n_cards - 1.0);
                                                     let left_pad = ((card_w - total_w) * 0.5).max(0.0);
                                                     if left_pad > 0.0 {
                                                         ui.add_space(left_pad);
                                                     }
                                                     ui.spacing_mut().item_spacing.x = gap;
-                                                    for (mode_key, label, is_dark_val) in [
-                                                        ("light", lang.pick("Sáng", "Light"), false),
-                                                        ("dark", lang.pick("Tối", "Dark"), true),
-                                                        ("system", lang.pick("Hệ thống", "System"), true),
-                                                        ("zalo_default", "Zalo Default", true),
-                                                        (
-                                                            "zalo_default_dark",
-                                                            lang.pick("Zalo Tối", "Zalo Dark"),
-                                                            true,
-                                                        ),
-                                                    ] {
+                                                    for (mode_key, label, is_dark_val) in theme_cards {
                                                         let selected = self.settings.theme_mode == mode_key;
                                                         ui.allocate_ui_with_layout(
                                                             Vec2::new(col_w, 114.0),
@@ -5489,7 +5686,7 @@ impl ZaloGuiApp {
                                                                 ui.painter().text(
                                                                     Pos2::new(dot_c.x + 12.0, lbl_r.center().y),
                                                                     egui::Align2::LEFT_CENTER,
-                                                                    label,
+                                                                    label.as_str(),
                                                                     FontId::new(
                                                                         12.0,
                                                                         if selected {
@@ -5532,8 +5729,11 @@ impl ZaloGuiApp {
                                             settings_section_header(
                                                 ui,
                                                 inner_w,
-                                                "Chủ đề theo mùa & Theme Plugin",
-                                                Some("Hỗ trợ Giáng Sinh, Tết và tự thêm plugin JSON trong thư mục themes/"),
+                                                lang.pick("Sessions Theme — Chủ đề theo mùa", "Sessions Theme — Seasonal"),
+                                                Some(lang.pick(
+                                                    "Tự động chuyển theo thời gian (Giáng Sinh, Tết, Trung Thu) hoặc chọn cố định; tự thêm plugin JSON trong thư mục themes/",
+                                                    "Auto-switches with the season (Christmas, Tet, Mid-Autumn) or pin one below; add JSON plugins in themes/",
+                                                )),
                                                 None,
                                                 pal,
                                             );
@@ -5544,6 +5744,65 @@ impl ZaloGuiApp {
                                                 ui.horizontal_wrapped(|ui| {
                                                     ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
                                                     let pcard_w = ((card_w - 20.0) / 3.0).clamp(130.0, 210.0);
+                                                    {
+                                                        let auto_id =
+                                                            crate::theme_plugin::seasonal_auto_theme_id();
+                                                        let is_sel = self.settings.active_theme_id
+                                                            == crate::theme_plugin::AUTO_THEME_ID;
+                                                        let (rect, resp) = ui.allocate_exact_size(
+                                                            Vec2::new(pcard_w, 72.0),
+                                                            Sense::click(),
+                                                        );
+                                                        let fill = if is_sel {
+                                                            pal.soft_tint(pal.primary)
+                                                        } else if resp.hovered() {
+                                                            pal.bg_hover
+                                                        } else {
+                                                            pal.bg_input
+                                                        };
+                                                        let stroke = Stroke::new(
+                                                            if is_sel { 1.8_f32 } else { 1.0_f32 },
+                                                            if is_sel { pal.primary } else { pal.border },
+                                                        );
+                                                        ui.painter().rect_filled(rect, CornerRadius::same(10), fill);
+                                                        ui.painter().rect_stroke(
+                                                            rect,
+                                                            CornerRadius::same(10),
+                                                            stroke,
+                                                            egui::StrokeKind::Inside,
+                                                        );
+                                                        ui.painter().text(
+                                                            Pos2::new(rect.right() - 10.0, rect.top() + 18.0),
+                                                            egui::Align2::RIGHT_CENTER,
+                                                            "Tự động",
+                                                            FontId::proportional(10.0),
+                                                            pal.text_muted,
+                                                        );
+                                                        ui.painter().text(
+                                                            Pos2::new(rect.left() + 10.0, rect.top() + 40.0),
+                                                            egui::Align2::LEFT_CENTER,
+                                                            truncate_chars("Tự động theo mùa", 20),
+                                                            FontId::new(13.0, font_family_semibold()),
+                                                            if is_sel { pal.primary_hover } else { pal.text_primary },
+                                                        );
+                                                        let sub = format!("Đang áp dụng: {auto_id}");
+                                                        ui.painter().text(
+                                                            Pos2::new(rect.left() + 10.0, rect.top() + 58.0),
+                                                            egui::Align2::LEFT_CENTER,
+                                                            truncate_chars(&sub, 24),
+                                                            FontId::proportional(10.5),
+                                                            pal.text_secondary,
+                                                        );
+                                                        if resp
+                                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                                            .clicked()
+                                                        {
+                                                            picked_theme_id = Some((
+                                                                crate::theme_plugin::AUTO_THEME_ID.to_string(),
+                                                                "Tự động theo mùa".to_string(),
+                                                            ));
+                                                        }
+                                                    }
                                                     for entry in &self.theme_registry.plugins {
                                                         let is_sel = self.settings.active_theme_id == entry.manifest.id;
                                                         let (rect, resp) = ui.allocate_exact_size(

@@ -440,6 +440,11 @@ pub async fn fetch_catalogs(s: &Session, params: &Value) -> Result<Value> {
         .post_endpoint_form("catalog", &path, format!("params={enc}"))
         .await?;
     let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    // Live probe: correct params still yield 113 (not permitted / Business off)
+    // for this session flavour; surface it as an empty catalog, not an error.
+    if dec.get("error_code").and_then(Value::as_i64) == Some(113) {
+        return Ok(json!({ "items": [], "version": 0 }));
+    }
     reject_nonzero(dec, "fetch_catalogs")
 }
 

@@ -391,6 +391,7 @@ impl Domains {
             "auto_reply",
             "catalog",
             "authen_extra",
+            "aext",
             "chat_e2e",
             "group_e2e",
             "backuppcmobile",
@@ -398,7 +399,12 @@ impl Domains {
         ] {
             let urls = map.get(key).map(all_urls).unwrap_or_default();
             if !urls.is_empty() {
-                self.service_map_candidates.insert(key.into(), urls);
+                self.service_map_candidates
+                    .insert(key.into(), urls.clone());
+                // Server map calls this service `aext`; alias it to `authen_extra`.
+                if key == "aext" {
+                    self.service_map_candidates.insert("authen_extra".into(), urls);
+                }
             }
         }
     }
@@ -511,10 +517,14 @@ impl Domains {
         if canonical == "friend_lan" {
             push_unique_host(&mut list, &self.friend);
         }
+        if canonical == "catalog" {
+            push_unique_host(&mut list, crate::endpoints::CATALOG_HOST);
+        }
         if canonical == "auto_reply" || canonical == "catalog" {
             push_unique_host(&mut list, &self.profile);
         }
         if canonical == "authen_extra" {
+            push_unique_host(&mut list, crate::endpoints::AEXTRA_HOST);
             push_unique_host(&mut list, &self.wpa_chat);
             push_unique_host(&mut list, &self.auth);
         }

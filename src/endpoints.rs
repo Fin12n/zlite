@@ -47,6 +47,12 @@ pub const PROFILE_PC_NATIVE: &str = "https://profile-wpa.zaloapp.com";
 /// as [`PROFILE_PC_NATIVE`].
 pub const FRIEND_PC_NATIVE: &str = "https://friend-wpa.zaloapp.com";
 
+/// Product-catalog host (`zpw_service_map_v3.catalog[0]`, live-verified 2026-12-24).
+pub const CATALOG_HOST: &str = "https://catalog.chat.zalo.me";
+
+/// Authen-extra host (`zpw_service_map_v3.aext[0]`; bundle fallback for `getDomainAuthenExtra()`).
+pub const AEXTRA_HOST: &str = "https://aextra-wpa.chat.zalo.me";
+
 /// `zpw_ctrs_new[0]` — conversation control plane.
 pub const CONVERS_CTL: &str = "https://p5-ctl-chat.zaloapp.com";
 

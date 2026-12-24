@@ -12588,7 +12588,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 let s = session_clone.lock().await.clone();
                                 let res = crate::p2_p3_features::fetch_catalogs(
                                     &s,
-                                    &serde_json::json!({}),
+                                    &serde_json::json!({"version_list_catalog": 0, "limit": 20, "last_product_id": -1, "page": 0}),
                                 )
                                 .await
                                 .map_err(|e| e.to_string());

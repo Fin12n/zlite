@@ -101,6 +101,8 @@ pub async fn fetch_important_messages(
         obj.insert("newestId".to_string(), Value::String(nid.to_string()));
     } else if let Some(lid) = last_id.map(str::trim).filter(|v| !v.is_empty()) {
         obj.insert("lastId".to_string(), Value::String(lid.to_string()));
+    } else {
+        obj.insert("lastId".to_string(), Value::String("-1".to_string()));
     }
     let enc = s.encoded_params(&Value::Object(obj))?;
     let path = format!("/api/message/fetchImportant?{}&params={enc}", s.common_params());

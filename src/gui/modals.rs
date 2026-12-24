@@ -2828,9 +2828,10 @@ impl ZaloGuiApp {
         if !super::toast_overlay_allows_standard_toast(is_locked) {
             return;
         }
-        let Some((ref text, ts)) = self.toast_notice else {
+        let Some((ref text, ts, kind)) = self.toast_notice else {
             return;
         };
+        let failed = kind == super::ToastKind::Failed;
         let text = text.clone();
         let reveal_path = if allow_interact {
             self.toast_reveal_path.clone()
@@ -2840,7 +2841,7 @@ impl ZaloGuiApp {
         // Longer messages and action toasts stay slightly longer; users can also dismiss via ✕.
         let lifetime = if reveal_path.is_some() {
             6000
-        } else if text.chars().count() > 70 {
+        } else if failed || text.chars().count() > 70 {
             4800
         } else {
             3200
@@ -2877,7 +2878,9 @@ impl ZaloGuiApp {
             18.0
         };
         let lower = text.to_lowercase();
-        let (accent_col, badge_icon) = if text.contains('⚠')
+        let (accent_col, badge_icon) = if failed {
+            (pal.danger_text, lucide::X)
+        } else if text.contains('⚠')
             || lower.contains("thất bại")
             || lower.contains("không thể")
             || lower.contains("lỗi")
@@ -2893,7 +2896,7 @@ impl ZaloGuiApp {
         // Strip redundant leading raw Unicode emoji since the tonal Lucide badge carries status.
         let clean_text = text
             .trim()
-            .trim_start_matches(['✅', '⚠', '⏳', '📲', '🔔', '⏰', '🙈', '\u{fe0f}'])
+            .trim_start_matches(['✅', '❌', '⚠', '⏳', '📲', '🔔', '⏰', '🙈', '\u{fe0f}'])
             .trim_start();
         let display_text = if clean_text.is_empty() {
             text.as_str()
@@ -2925,7 +2928,14 @@ impl ZaloGuiApp {
             .show(ctx, |ui| {
                 let frame_resp = egui::Frame::NONE
                     .fill(pal.bg_elevated)
-                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .stroke(Stroke::new(
+                        1.0_f32,
+                        if failed {
+                            pal.danger_text.gamma_multiply(0.55)
+                        } else {
+                            pal.border
+                        },
+                    ))
                     .corner_radius(CornerRadius::same(12))
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 3],
@@ -3104,7 +3114,7 @@ impl ZaloGuiApp {
             .is_some_and(|p| area.response.rect.contains(p))
         {
             // Pause auto-dismiss while the user hovers to read the toast.
-            if let Some((_, ts)) = self.toast_notice.as_mut() {
+            if let Some((_, ts, _)) = self.toast_notice.as_mut() {
                 *ts = std::time::Instant::now() - Duration::from_millis(800);
             }
         }

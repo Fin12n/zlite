@@ -3648,6 +3648,12 @@ pub(super) struct PendingMessageAction {
     pub expires_at_ui_time: f64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToastKind {
+    Standard,
+    Failed,
+}
+
 pub struct ZaloGuiApp {
     dark_mode: bool,
     theme_dirty: bool,
@@ -3765,7 +3771,7 @@ pub struct ZaloGuiApp {
     wipe_confirm_open: bool,
     /// "Đăng xuất" is pending confirmation (#130).
     pub(crate) logout_confirm_open: bool,
-    toast_notice: Option<(String, std::time::Instant)>,
+    toast_notice: Option<(String, std::time::Instant, ToastKind)>,
     /// Saved file shown by the current toast's "Mở thư mục" button, if any.
     toast_reveal_path: Option<String>,
     /// Pending 5-second undoable delete/recall action.
@@ -7921,7 +7927,7 @@ impl ZaloGuiApp {
                     self.extension_store_index = Some(idx);
                     self.show_toast(format!("Đã tải kho cộng đồng ({n} tiện ích)"));
                 }
-                Err(e) => self.show_toast(format!("Không tải được kho cộng đồng: {e}")),
+                Err(e) => self.show_failed_toast(format!("Không tải được kho cộng đồng: {e}")),
             }
         }
         while let Ok(inst_res) = self.extension_install_rx.try_recv() {
@@ -11516,7 +11522,7 @@ impl ZaloGuiApp {
                         }
                     }
                     Err(e) => {
-                        self.show_toast(format!("❌ Không tải được ảnh đại diện gốc: {e}"));
+                        self.show_failed_toast(format!("Không tải được ảnh đại diện gốc: {e}"));
                     }
                 },
                 GuiEvent::P0ActionFinished { action, result } => {
@@ -11555,7 +11561,7 @@ impl ZaloGuiApp {
                         self.zf.media_store_data = Some(data);
                     }
                     Err(e) => {
-                        self.show_toast(format!("❌ Không tải được kho lưu trữ: {e}"));
+                        self.show_failed_toast(format!("Không tải được kho lưu trữ: {e}"));
                     }
                 },
                 GuiEvent::GroupLinkLoaded(res) => match res {
@@ -11578,7 +11584,7 @@ impl ZaloGuiApp {
                         self.zf.blocked_friends = Some(data);
                     }
                     Err(e) => {
-                        self.show_toast(format!("❌ Không tải được danh sách chặn: {e}"));
+                        self.show_failed_toast(format!("Không tải được danh sách chặn: {e}"));
                     }
                 },
                 GuiEvent::AliasesLoaded(res) => match res {
@@ -11586,7 +11592,7 @@ impl ZaloGuiApp {
                         self.zf.aliases_data = Some(data);
                     }
                     Err(e) => {
-                        self.show_toast(format!("❌ Không tải được tên gợi nhớ: {e}"));
+                        self.show_failed_toast(format!("Không tải được tên gợi nhớ: {e}"));
                     }
                 },
                 GuiEvent::P1DataLoaded { kind, result } => match result {
@@ -11666,7 +11672,7 @@ impl ZaloGuiApp {
                         if kind == "ai_translate" {
                             self.pending_ai_translate = None;
                         }
-                        self.show_toast(format!("❌ Không tải được {kind}: {e}"));
+                        self.show_failed_toast(format!("Không tải được {kind}: {e}"));
                     }
                 },
                 GuiEvent::SocialTimelineLoaded(res) => {
@@ -15501,6 +15507,14 @@ impl ZaloGuiApp {
     }
 
     fn show_toast(&mut self, msg: impl Into<String>) {
+        self.show_toast_kind(msg, ToastKind::Standard);
+    }
+
+    fn show_failed_toast(&mut self, msg: impl Into<String>) {
+        self.show_toast_kind(msg, ToastKind::Failed);
+    }
+
+    fn show_toast_kind(&mut self, msg: impl Into<String>, kind: ToastKind) {
         let raw = msg.into();
         let mask = self.should_mask_notifications();
         let (text, _) = prepare_toast_payload(
@@ -15512,7 +15526,7 @@ impl ZaloGuiApp {
         if !mask {
             self.status_msg = raw;
         }
-        self.toast_notice = Some((text, std::time::Instant::now()));
+        self.toast_notice = Some((text, std::time::Instant::now(), kind));
         self.toast_reveal_path = None;
     }
 
@@ -15531,9 +15545,9 @@ impl ZaloGuiApp {
                 self.show_toast(e)
             }
             Err(e) => {
-                let msg = format!("⚠️ Lỗi lưu tập tin: {e}");
+                let msg = format!("Lỗi lưu tập tin: {e}");
                 self.status_msg = msg.clone();
-                self.show_toast(msg);
+                self.show_failed_toast(msg);
             }
         }
     }

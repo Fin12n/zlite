@@ -5388,8 +5388,8 @@ impl ZaloGuiApp {
                                                 inner_w,
                                                 lang.pick("Chế độ hiển thị", "Display Theme"),
                                                 Some(lang.pick(
-                                                    "Chọn Sáng, Tối, Hệ thống hoặc Zalo Default (màu gốc Zalo PC)",
-                                                    "Choose Light, Dark, System, or Zalo Default (original Zalo PC colors)",
+                                                    "Chọn Sáng, Tối, Hệ thống, Zalo Default hoặc Zalo Tối (màu gốc Zalo PC)",
+                                                    "Choose Light, Dark, System, Zalo Default, or Zalo Dark (original Zalo PC colors)",
                                                 )),
                                                 None,
                                                 pal,
@@ -5398,14 +5398,11 @@ impl ZaloGuiApp {
                                                 ui.set_min_width(card_w);
                                                 ui.set_max_width(card_w);
                                                 ui.horizontal(|ui| {
-                                                    let col_w = ((card_w - 28.0) / 4.0)
-                                                        .clamp(72.0, 124.0);
-                                                    let gap = if col_w < 112.0 {
-                                                        8.0_f32
-                                                    } else {
-                                                        14.0_f32
-                                                    };
-                                                    let total_w = col_w * 4.0 + gap * 3.0;
+                                                    let gap = 8.0_f32;
+                                                    let col_w =
+                                                        ((card_w - 28.0 - gap * 4.0) / 5.0)
+                                                            .clamp(64.0, 124.0);
+                                                    let total_w = col_w * 5.0 + gap * 4.0;
                                                     let left_pad = ((card_w - total_w) * 0.5).max(0.0);
                                                     if left_pad > 0.0 {
                                                         ui.add_space(left_pad);
@@ -5416,6 +5413,11 @@ impl ZaloGuiApp {
                                                         ("dark", lang.pick("Tối", "Dark"), true),
                                                         ("system", lang.pick("Hệ thống", "System"), true),
                                                         ("zalo_default", "Zalo Default", true),
+                                                        (
+                                                            "zalo_default_dark",
+                                                            lang.pick("Zalo Tối", "Zalo Dark"),
+                                                            true,
+                                                        ),
                                                     ] {
                                                         let selected = self.settings.theme_mode == mode_key;
                                                         ui.allocate_ui_with_layout(

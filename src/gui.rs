@@ -2721,7 +2721,7 @@ pub(crate) struct AppSettings {
     friend_src_qr: bool,
     friend_src_group: bool,
     friend_src_card: bool,
-    pub(crate) theme_mode: String, // "light" | "dark" | "system" | "zalo_default"
+    pub(crate) theme_mode: String, // "light" | "dark" | "system" | "zalo_default" | "zalo_default_dark"
     #[serde(default = "default_theme_plugin_id")]
     pub(crate) active_theme_id: String,
     #[serde(default = "settings_default_true")]
@@ -4279,7 +4279,9 @@ impl ZaloGuiApp {
         let active_manifest = theme_registry
             .find_or_default(&loaded_settings.active_theme_id)
             .map(|e| &e.manifest);
-        let mut initial_palette = if loaded_settings.theme_mode == "zalo_default" {
+        let mut initial_palette = if loaded_settings.theme_mode == "zalo_default"
+            || loaded_settings.theme_mode == "zalo_default_dark"
+        {
             ThemePalette::load_with_custom_override(dark_mode, &loaded_settings.theme_mode)
         } else {
             ThemePalette::load_for_plugin(dark_mode, active_manifest)
@@ -5908,7 +5910,9 @@ impl ZaloGuiApp {
             .theme_registry
             .find_or_default(&self.settings.active_theme_id)
             .map(|e| &e.manifest);
-        let mut pal = if self.settings.theme_mode == "zalo_default" {
+        let mut pal = if self.settings.theme_mode == "zalo_default"
+            || self.settings.theme_mode == "zalo_default_dark"
+        {
             ThemePalette::load_with_custom_override(self.dark_mode, &self.settings.theme_mode)
         } else {
             ThemePalette::load_for_plugin(self.dark_mode, active_manifest)
@@ -15689,6 +15693,7 @@ pub fn resolve_dark_mode_with_os(
 ) -> bool {
     match theme_mode {
         "light" => false,
+        "zalo_default_dark" => true,
         "system" | "zalo_default" => match ctx.input(|i| i.raw.system_theme) {
             Some(sys) => sys == egui::Theme::Dark,
             None => os_dark_mode().unwrap_or(true),

@@ -338,7 +338,7 @@ impl ThemePalette {
 
     /// Load either the built-in dark/light palette or apply custom overrides from `theme.json` (#7).
     pub(super) fn load_with_custom_override(dark_mode: bool, theme_mode: &str) -> Self {
-        let mut base = if theme_mode == "zalo_default" {
+        let mut base = if theme_mode == "zalo_default" || theme_mode == "zalo_default_dark" {
             Self::zalo_default(dark_mode)
         } else if dark_mode {
             Self::dark()

@@ -2353,6 +2353,16 @@ pub fn sync2_message_to_stored_message_with_names(
                     if let Some(size) = crate::chat::video_size_from_content(&normalized.content) {
                         raw_meta.insert("media_size".into(), json!(size));
                     }
+                    if let Some(dur_ms) =
+                        crate::chat::video_duration_ms_from_content(&normalized.content)
+                    {
+                        raw_meta.insert("video_duration_ms".into(), json!(dur_ms));
+                    }
+                    if let Some(fsz) =
+                        crate::chat::video_file_size_from_content(&normalized.content)
+                    {
+                        raw_meta.insert("video_file_size".into(), json!(fsz));
+                    }
                     text = "[Video]".to_owned();
                 }
                 20 => {

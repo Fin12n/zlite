@@ -545,7 +545,14 @@ fn merge_raw_json_preserving_oa_card(
     if let Some(backup_wire) = existing_obj.get("backup_wire").filter(|v| v.is_object()) {
         incoming_obj.insert("backup_wire".into(), backup_wire.clone());
     }
-    for key in ["media_group", "media_size", "photo_original_url", "cli_msg_id"] {
+    for key in [
+        "media_group",
+        "media_size",
+        "video_duration_ms",
+        "video_file_size",
+        "photo_original_url",
+        "cli_msg_id",
+    ] {
         let missing_in_incoming = incoming_obj
             .get(key)
             .is_none_or(|v| v.is_null() || v.as_str().is_some_and(str::is_empty));
@@ -4443,6 +4450,8 @@ impl MessageStore {
                 let mut oa_card: Option<crate::chat::OaRichCard> = None;
                 let mut media_group: Option<crate::chat::MediaGroupLayout> = None;
                 let mut media_size: Option<[u32; 2]> = None;
+                let mut video_duration_ms: Option<u64> = None;
+                let mut video_file_size: Option<u64> = None;
                 let mut text_effect: Option<crate::chat::TextEffect> = None;
                 let mut voice_duration: Option<serde_json::Value> = None;
                 if !sm.raw_json.is_empty() {
@@ -4491,6 +4500,8 @@ impl MessageStore {
                             existing.location = None;
                             existing.media_group = None;
                             existing.media_size = None;
+                            existing.video_duration_ms = None;
+                            existing.video_file_size = None;
                             existing.text_effect = None;
                             existing.sticker_id = None;
                             existing.sticker_cate_id = None;
@@ -4608,6 +4619,9 @@ impl MessageStore {
                         media_size = val
                             .get("media_size")
                             .and_then(|v| serde_json::from_value(v.clone()).ok());
+                        video_duration_ms =
+                            val.get("video_duration_ms").and_then(|v| v.as_u64());
+                        video_file_size = val.get("video_file_size").and_then(|v| v.as_u64());
                         voice_duration = val
                             .get("duration")
                             .or_else(|| val.get("duration_ms"))
@@ -4805,6 +4819,8 @@ impl MessageStore {
                     oa_card,
                     media_group,
                     media_size,
+                    video_duration_ms,
+                    video_file_size,
                     text_effect,
 
                     ..snapshot.unwrap_or_default()
@@ -4970,6 +4986,12 @@ impl MessageStore {
                     existing.edited = existing.edited || cm.edited;
                     if existing.media_size.is_none() {
                         existing.media_size = cm.media_size;
+                    }
+                    if existing.video_duration_ms.is_none() {
+                        existing.video_duration_ms = cm.video_duration_ms;
+                    }
+                    if existing.video_file_size.is_none() {
+                        existing.video_file_size = cm.video_file_size;
                     }
                     if existing.media_group.is_none() {
                         existing.media_group = cm.media_group;
@@ -5240,6 +5262,12 @@ impl From<&ChatMessage> for StoredMessage {
         }
         if let Some(size) = &m.media_size {
             meta.insert("media_size".into(), serde_json::json!(size));
+        }
+        if let Some(dur_ms) = m.video_duration_ms {
+            meta.insert("video_duration_ms".into(), serde_json::json!(dur_ms));
+        }
+        if let Some(fsz) = m.video_file_size {
+            meta.insert("video_file_size".into(), serde_json::json!(fsz));
         }
         if m.kind == crate::message_model::MessageKind::Voice {
             if let Some(ref hs) = m.history_source {

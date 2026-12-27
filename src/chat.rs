@@ -864,6 +864,10 @@ pub struct ChatMessage {
     /// reserve the final size before the thumbnail loads, so the list does not jump.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_size: Option<[u32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_file_size: Option<u64>,
     /// Bản dịch hiển thị dưới tin gốc (session-only, không persist).
     #[serde(skip)]
     pub translation: Option<String>,
@@ -1063,6 +1067,18 @@ impl ChatMessage {
         if gained_media_size {
             self.media_size = incoming.media_size;
         }
+        let gained_video_duration_ms = allows_media
+            && self.video_duration_ms.is_none()
+            && incoming.video_duration_ms.is_some();
+        if gained_video_duration_ms {
+            self.video_duration_ms = incoming.video_duration_ms;
+        }
+        let gained_video_file_size = allows_media
+            && self.video_file_size.is_none()
+            && incoming.video_file_size.is_some();
+        if gained_video_file_size {
+            self.video_file_size = incoming.video_file_size;
+        }
         let gained_text_effect = (self.text_effect.is_none() && incoming.text_effect.is_some())
             || (incoming
                 .text_effect
@@ -1077,6 +1093,8 @@ impl ChatMessage {
             || notice_text_changed
             || gained_oa_card
             || gained_media_size
+            || gained_video_duration_ms
+            || gained_video_file_size
             || gained_text_effect
             || previous_mentions != self.resolved_mention_uids
             || before
@@ -1392,7 +1410,7 @@ impl ChatMessage {
                 Some(2) | Some(11) => Some("Hình ảnh Zalo"),
                 Some(3) => Some("Thoại Zalo"),
                 Some(4) | Some(13) => Some("Sticker Zalo"),
-                Some(18) => Some("Video Zalo"),
+                Some(18) | Some(44) => Some("Video Zalo"),
                 Some(19) => Some("Tập tin Zalo"),
                 _ => None,
             }
@@ -1614,6 +1632,8 @@ pub fn apply_vanish_expiry(msg: &mut ChatMessage) -> bool {
     msg.oa_card = None;
     msg.media_group = None;
     msg.media_size = None;
+    msg.video_duration_ms = None;
+    msg.video_file_size = None;
     msg.location = None;
     true
 }
@@ -2730,6 +2750,12 @@ pub fn merge_thread_into(
                 }
                 if existing_msg.media_size.is_none() && msg.media_size.is_some() {
                     existing_msg.media_size = msg.media_size;
+                }
+                if existing_msg.video_duration_ms.is_none() && msg.video_duration_ms.is_some() {
+                    existing_msg.video_duration_ms = msg.video_duration_ms;
+                }
+                if existing_msg.video_file_size.is_none() && msg.video_file_size.is_some() {
+                    existing_msg.video_file_size = msg.video_file_size;
                 }
                 if existing_msg.media_group.is_none() && msg.media_group.is_some() {
                     existing_msg.media_group = msg.media_group;
@@ -4246,6 +4272,76 @@ fn params_size(content: &Value, width_key: &str, height_key: &str) -> Option<[u3
         u32::try_from(n).ok().filter(|&n| n > 0)
     };
     Some([dim(width_key)?, dim(height_key)?])
+}
+
+fn numeric_u64_value(v: &Value) -> Option<u64> {
+    let n = v
+        .as_u64()
+        .or_else(|| v.as_f64().map(|f| f.round() as u64))
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+        .or_else(|| {
+            v.as_str()
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .map(|f| f.round() as u64)
+        })?;
+    Some(n).filter(|&n| n > 0)
+}
+
+fn content_top_level<'a>(
+    content: &'a Value,
+    parsed: &'a mut Option<Value>,
+) -> Option<&'a Value> {
+    match content {
+        Value::String(s) if s.trim_start().starts_with('{') => {
+            *parsed = serde_json::from_str::<Value>(s).ok();
+            parsed.as_ref()
+        }
+        _ => Some(content),
+    }
+}
+
+pub fn video_duration_ms_from_content(content: &Value) -> Option<u64> {
+    if let Some(p) = content_params(content) {
+        if let Some(n) = p.get("duration").and_then(numeric_u64_value) {
+            return Some(n);
+        }
+    }
+    let mut parsed = None;
+    content_top_level(content, &mut parsed)?
+        .get("duration")
+        .and_then(numeric_u64_value)
+}
+
+pub fn video_file_size_from_content(content: &Value) -> Option<u64> {
+    if let Some(p) = content_params(content) {
+        if let Some(n) = p
+            .get("fileSize")
+            .or_else(|| p.get("fSize"))
+            .and_then(numeric_u64_value)
+        {
+            return Some(n);
+        }
+    }
+    let mut parsed = None;
+    let obj = content_top_level(content, &mut parsed)?;
+    obj.get("fileSize")
+        .or_else(|| obj.get("fSize"))
+        .and_then(numeric_u64_value)
+}
+
+pub fn format_video_duration_ms(duration_ms: u64) -> Option<String> {
+    if duration_ms == 0 {
+        return None;
+    }
+    let total_secs = (duration_ms as f64 / 1000.0).round() as u64;
+    let s = total_secs % 60;
+    let m = (total_secs / 60) % 60;
+    let h = total_secs / 3600;
+    if h > 0 {
+        Some(format!("{h}:{m:02}:{s:02}"))
+    } else {
+        Some(format!("{m:02}:{s:02}"))
+    }
 }
 
 impl MediaGroupLayout {
@@ -11252,7 +11348,7 @@ fn normalize_msg_type(it: &Value) -> String {
             Some(7) => "chat.gif".into(),
             Some(15) | Some(21) => "chat.list.action".into(),
             Some(17) | Some(24) => "chat.location".into(),
-            Some(18) => "chat.video".into(),
+            Some(18) | Some(44) => "chat.video".into(),
             Some(19) => "chat.file".into(),
             Some(20) | Some(31) => "chat.undo".into(),
             Some(25) => "chat.ecard".into(),
@@ -11610,7 +11706,31 @@ fn extract_link_info(
         Value::Object(o) => {
             // href là chính, nhưng nhiều payload ảnh/video chỉ có normalUrl/hdUrl/oriUrl/url/videoUrl
             // hoặc mỗi thumb (#118) — fallback theo thứ tự để không mất URL.
-            let href = [
+            let params_hint = o.get("params").and_then(parse_embedded_json);
+            let is_video_hint = o.get("videoUrl").is_some()
+                || o.get("video_width").is_some()
+                || o.get("video_height").is_some()
+                || params_hint.as_ref().is_some_and(|p| {
+                    p.get("video_width").is_some() || p.get("video_height").is_some()
+                })
+                || (o.get("oriUrl").is_some()
+                    && (o.get("duration").is_some()
+                        || o.get("thumbUrl").is_some()
+                        || params_hint.as_ref().is_some_and(|p| {
+                            p.get("duration").is_some() || p.get("thumbUrl").is_some()
+                        })));
+            let video_keys = [
+                "oriUrl",
+                "videoUrl",
+                "playUrl",
+                "href",
+                "normalUrl",
+                "hdUrl",
+                "url",
+                "thumb",
+                "hd",
+            ];
+            let default_keys = [
                 "href",
                 "m4aUrl",
                 "voiceUrl",
@@ -11622,8 +11742,14 @@ fn extract_link_info(
                 "playUrl",
                 "thumb",
                 "hd",
-            ]
-            .iter()
+            ];
+            let url_keys: &[&str] = if is_video_hint {
+                &video_keys
+            } else {
+                &default_keys
+            };
+            let href = url_keys
+                .iter()
             .filter_map(|k| o.get(*k).and_then(Value::as_str))
             .map(str::trim)
             .find(|h| !h.is_empty() && (h.starts_with("http://") || h.starts_with("https://")))
@@ -12776,7 +12902,7 @@ pub(crate) fn parse_chat_message_for_account(
         && !is_location_type
         && (matches!(
             msg_type.as_str(),
-            "chat.video" | "video" | "18" | "chat.video.msg"
+            "chat.video" | "video" | "18" | "44" | "chat.video.msg" | "chat.video.live.msg"
         ) || link_src.as_deref() == Some("Video Zalo")
             || raw_content_val.and_then(|v| v.get("videoUrl")).is_some()
             || link_url.as_deref().is_some_and(|u| {
@@ -13006,7 +13132,7 @@ pub(crate) fn parse_chat_message_for_account(
             "chat.sticker" | "sticker" | "4" | "5" | "13" => "[Nhãn dán]".to_string(),
             "chat.photo" | "photo" | "2" | "11" => "[Hình ảnh]".to_string(),
             "chat.voice" | "voice" | "3" => "[Tin nhắn thoại]".to_string(),
-            "chat.video" | "video" | "18" => "[Video]".to_string(),
+            "chat.video" | "video" | "18" | "44" | "chat.video.live.msg" => "[Video]".to_string(),
             "chat.file" | "file" | "19" => "[Tập tin]".to_string(),
             "chat.location" | "chat.location.new" | "location" | "17" | "24" => {
                 "[Vị trí]".to_string()
@@ -13408,6 +13534,16 @@ pub(crate) fn parse_chat_message_for_account(
             raw_content_val.and_then(photo_size_from_content)
         } else if is_video_msg {
             raw_content_val.and_then(video_size_from_content)
+        } else {
+            None
+        },
+        video_duration_ms: if is_video_msg {
+            raw_content_val.and_then(video_duration_ms_from_content)
+        } else {
+            None
+        },
+        video_file_size: if is_video_msg {
+            raw_content_val.and_then(video_file_size_from_content)
         } else {
             None
         },

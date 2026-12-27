@@ -183,6 +183,47 @@ pub(crate) fn compute_composer_layout(central_w: f32, is_narrow_w: bool) -> Comp
     }
 }
 
+/// Extra vertical height required when the composer icon toolbar wraps onto 2+ rows
+/// (e.g. when the right drawer is open on a narrow chat pane).
+pub(crate) fn compute_composer_toolbar_extra_height(
+    comp_inner_w: f32,
+    has_mention: bool,
+    has_quick_msg: bool,
+    has_poll: bool,
+) -> f32 {
+    if !comp_inner_w.is_finite() || comp_inner_w <= 0.0 {
+        return 0.0;
+    }
+    let mut item_widths: [f32; 12] = [30.0; 12];
+    item_widths[6] = 9.0;
+    let mut count = 9usize;
+    if has_mention {
+        item_widths[count] = 30.0;
+        count += 1;
+    }
+    if has_quick_msg {
+        item_widths[count] = 30.0;
+        count += 1;
+    }
+    if has_poll {
+        item_widths[count] = 30.0;
+        count += 1;
+    }
+    let gap = 6.0_f32;
+    let mut rows = 1usize;
+    let mut cur_w = 0.0_f32;
+    for &w in &item_widths[..count] {
+        let next_w = if cur_w == 0.0 { w } else { cur_w + gap + w };
+        if cur_w > 0.0 && next_w > comp_inner_w {
+            rows += 1;
+            cur_w = w;
+        } else {
+            cur_w = next_w;
+        }
+    }
+    rows.saturating_sub(1) as f32 * 44.0
+}
+
 /// Resolves right-drawer circle action #4 ("Quản lý nhóm" / "Đồng bộ lịch sử"):
 /// returns `(next_ext_open, should_scroll_to_workspace, should_sync_history)`.
 pub(crate) fn resolve_group_manage_click(is_group: bool, currently_open: bool) -> (bool, bool, bool) {
@@ -5197,9 +5238,14 @@ impl ZaloGuiApp {
                                                                     .strong(),
                                                                 );
                                                                 if m.role == "creator" {
+                                                                    ui.add_space(6.0);
                                                                     ui.label(
                                                                         RichText::new(
-                                                                            "Trưởng nhóm",
+                                                                            if self.settings.language == "English" {
+                                                                                "Owner"
+                                                                            } else {
+                                                                                "Trưởng nhóm"
+                                                                            },
                                                                         )
                                                                         .size(9.5)
                                                                         .color(Color32::from_rgb(
@@ -5207,8 +5253,15 @@ impl ZaloGuiApp {
                                                                         )),
                                                                     );
                                                                 } else if m.role == "admin" {
+                                                                    ui.add_space(6.0);
                                                                     ui.label(
-                                                                        RichText::new("Phó nhóm")
+                                                                        RichText::new(
+                                                                            if self.settings.language == "English" {
+                                                                                "Admin"
+                                                                            } else {
+                                                                                "Phó nhóm"
+                                                                            },
+                                                                        )
                                                                             .size(9.5)
                                                                             .color(
                                                                                 pal.primary_hover,
@@ -9305,6 +9358,16 @@ impl ZaloGuiApp {
                         .clamp(1, 5);
                     let composer_extra_h = if posting_restricted { 0.0 } else { (composer_lines.saturating_sub(1) as f32) * 20.0 };
                     let base_composer_h = if posting_restricted { 64.0 } else { COMPOSER_BASE_HEIGHT };
+                    let toolbar_extra_h = if posting_restricted {
+                        0.0
+                    } else {
+                        compute_composer_toolbar_extra_height(
+                            compute_composer_layout(central_rect.width(), false).comp_inner_w,
+                            self.settings.suggest_mentions,
+                            is_quick_messages_composer_enabled(self.settings.quick_messages_enabled),
+                            is_group,
+                        )
+                    };
                     let textfx_bar_reserve = if ui
                         .ctx()
                         .data(|d| d.get_temp::<bool>(Id::new("composer_textfx_bar_open")))
@@ -9316,7 +9379,11 @@ impl ZaloGuiApp {
                     };
                     let msg_area_height = compute_chat_stream_height(
                         ui.available_height(),
-                        base_composer_h + composer_extra_h + picker_reserve + textfx_bar_reserve,
+                        base_composer_h
+                            + composer_extra_h
+                            + toolbar_extra_h
+                            + picker_reserve
+                            + textfx_bar_reserve,
                     );
                     let chat_host_w = central_rect.width().max(1.0);
                     let (chat_host_rect, _) = ui.allocate_exact_size(
@@ -16438,5 +16505,13 @@ mod composer_layout_tests {
         assert!((standard.comp_inner_w - 624.5).abs() < 1e-3);
         assert!((standard.row_inner_w - 600.5).abs() < 1e-3);
         assert!(COMPOSER_BASE_HEIGHT >= 116.0);
+        assert_eq!(
+            compute_composer_toolbar_extra_height(624.5, true, true, true),
+            0.0
+        );
+        assert_eq!(
+            compute_composer_toolbar_extra_height(350.0, true, true, true),
+            44.0
+        );
     }
 }

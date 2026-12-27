@@ -59,6 +59,7 @@ pub mod proxy_tunnel;
 pub mod socket;
 pub mod storage_manager;
 pub mod store;
+pub mod video_player;
 /// Declarative Theme Plugin engine (built-in Christmas, Tet + community `themes/` plugins).
 pub mod theme_plugin;
 /// Unified Chrome/Obsidian-style Extension Manifest, Registry, and CLI validator.

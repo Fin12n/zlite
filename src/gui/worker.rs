@@ -1779,6 +1779,10 @@ pub enum WorkerCmd {
         key: String,
         url: String,
     },
+    DownloadVideoStream {
+        url: String,
+        dest_path: std::path::PathBuf,
+    },
     SendSeen {
         target: crate::chat::SeenReceiptTarget,
     },
@@ -13417,6 +13421,66 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     ctx_clone.request_repaint();
                                     return;
                                 }
+                                let Ok(_vthumb_permit) = vthumb_sem.acquire_owned().await else {
+                                    let _ = gui_tx_clone.send(GuiEvent::StickerImageFailed {
+                                        key,
+                                        permanent: false,
+                                    });
+                                    ctx_clone.request_repaint();
+                                    return;
+                                };
+                                let direct_png: Option<Vec<u8>> = {
+                                    let url_d = url.clone();
+                                    tokio::task::spawn_blocking(move || {
+                                        let mut cmd = crate::media::ffmpeg_command();
+                                        cmd.args([
+                                            "-hide_banner",
+                                            "-loglevel",
+                                            "error",
+                                            "-ss",
+                                            "00:00:00.500",
+                                            "-headers",
+                                            "Referer: https://chat.zalo.me/\r\n",
+                                            "-i",
+                                            &url_d,
+                                            "-vframes",
+                                            "1",
+                                            "-f",
+                                            "image2pipe",
+                                            "-vcodec",
+                                            "png",
+                                            "pipe:1",
+                                        ]);
+                                        crate::media::run_bounded_pipe_command(
+                                            &mut cmd,
+                                            None,
+                                            std::time::Duration::from_secs(8),
+                                            MAX_TRANSCODE_PNG_BYTES,
+                                        )
+                                    })
+                                    .await
+                                    .ok()
+                                    .flatten()
+                                };
+                                if let Some(png_bytes) = direct_png {
+                                    if let Ok(dyn_img) = image::load_from_memory(&png_bytes) {
+                                        let _ = std::fs::write(&cache_path, &png_bytes);
+                                        let rgba = dyn_img.to_rgba8();
+                                        let size =
+                                            [rgba.width() as usize, rgba.height() as usize];
+                                        let pixels = rgba.as_flat_samples();
+                                        let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                                            size,
+                                            pixels.as_slice(),
+                                        );
+                                        let _ = gui_tx_clone.send(GuiEvent::StickerImageReady {
+                                            key,
+                                            image: color_img,
+                                        });
+                                        ctx_clone.request_repaint();
+                                        return;
+                                    }
+                                }
                                 let Ok(fetch_permit) = fetch_sem.acquire_owned().await else {
                                     let _ = gui_tx_clone.send(GuiEvent::StickerImageFailed {
                                         key,
@@ -13506,15 +13570,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     ctx_clone.request_repaint();
                                     return;
                                 }
-                                let Ok(_vthumb_permit) = vthumb_sem.acquire_owned().await else {
-                                    drop(temp_guard);
-                                    let _ = gui_tx_clone.send(GuiEvent::StickerImageFailed {
-                                        key,
-                                        permanent: false,
-                                    });
-                                    ctx_clone.request_repaint();
-                                    return;
-                                };
                                 let cache_for_block = cache_path.clone();
                                 let path_for_block = temp_guard.0.clone();
                                 let res = tokio::task::spawn_blocking(move || {
@@ -13547,6 +13602,139 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     image: color_img,
                                 });
                                 ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::DownloadVideoStream { url, dest_path } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            tokio::spawn(async move {
+                                let url_for_events = url.clone();
+                                if let Ok(md) = tokio::fs::metadata(&dest_path).await {
+                                    if md.is_file() && md.len() > 0 {
+                                        let _ = gui_tx_clone.send(GuiEvent::VideoDownloadReady {
+                                            url: url_for_events,
+                                            local_path: dest_path,
+                                        });
+                                        return;
+                                    }
+                                }
+                                if let Some(parent) = dest_path.parent() {
+                                    let _ = tokio::fs::create_dir_all(parent).await;
+                                }
+                                let mut part_os = dest_path.as_os_str().to_owned();
+                                part_os.push(".part");
+                                let part_path = std::path::PathBuf::from(part_os);
+                                let client = session_clone.lock().await.http.clone();
+                                let mut resp = match client
+                                    .get(&url)
+                                    .header("Referer", crate::endpoints::CHAT_REFERER)
+                                    .send()
+                                    .await
+                                {
+                                    Ok(r) if r.status().is_success() => r,
+                                    Ok(r) => {
+                                        let _ = gui_tx_clone
+                                            .send(GuiEvent::VideoDownloadFailed {
+                                                url: url_for_events,
+                                                error: format!("HTTP {}", r.status()),
+                                            });
+                                        return;
+                                    }
+                                    Err(e) => {
+                                        let _ = gui_tx_clone
+                                            .send(GuiEvent::VideoDownloadFailed {
+                                                url: url_for_events,
+                                                error: e.to_string(),
+                                            });
+                                        return;
+                                    }
+                                };
+                                let total = resp.content_length();
+                                let mut file = match tokio::fs::File::create(&part_path).await {
+                                    Ok(f) => f,
+                                    Err(e) => {
+                                        let _ = gui_tx_clone
+                                            .send(GuiEvent::VideoDownloadFailed {
+                                                url: url_for_events,
+                                                error: e.to_string(),
+                                            });
+                                        return;
+                                    }
+                                };
+                                use tokio::io::AsyncWriteExt as _;
+                                let mut downloaded: u64 = 0;
+                                let mut last_pct: u8 = 0;
+                                let mut stream_err: Option<String> = None;
+                                loop {
+                                    match resp.chunk().await {
+                                        Ok(Some(chunk)) => {
+                                            if let Err(e) = file.write_all(&chunk).await {
+                                                stream_err = Some(e.to_string());
+                                                break;
+                                            }
+                                            downloaded =
+                                                downloaded.saturating_add(chunk.len() as u64);
+                                            let pct = crate::video_player::compute_download_percent(
+                                                downloaded, total,
+                                            );
+                                            if pct != last_pct {
+                                                last_pct = pct;
+                                                let _ = gui_tx_clone.send(
+                                                    GuiEvent::VideoDownloadProgress {
+                                                        url: url_for_events.clone(),
+                                                        downloaded_bytes: downloaded,
+                                                        total_bytes: total,
+                                                        percent: pct,
+                                                    },
+                                                );
+                                            }
+                                        }
+                                        Ok(None) => break,
+                                        Err(e) => {
+                                            stream_err = Some(e.to_string());
+                                            break;
+                                        }
+                                    }
+                                }
+                                if let Err(e) = file.flush().await {
+                                    if stream_err.is_none() {
+                                        stream_err = Some(e.to_string());
+                                    }
+                                }
+                                drop(file);
+                                if let Some(err) = stream_err {
+                                    let _ = tokio::fs::remove_file(&part_path).await;
+                                    let _ = gui_tx_clone.send(GuiEvent::VideoDownloadFailed {
+                                        url: url_for_events,
+                                        error: err,
+                                    });
+                                    return;
+                                }
+                                match tokio::fs::rename(&part_path, &dest_path).await {
+                                    Ok(()) => {
+                                        if total.is_some() && last_pct < 100 {
+                                            let _ = gui_tx_clone.send(
+                                                GuiEvent::VideoDownloadProgress {
+                                                    url: url_for_events.clone(),
+                                                    downloaded_bytes: downloaded,
+                                                    total_bytes: total,
+                                                    percent: 100,
+                                                },
+                                            );
+                                        }
+                                        let _ = gui_tx_clone.send(GuiEvent::VideoDownloadReady {
+                                            url: url_for_events,
+                                            local_path: dest_path,
+                                        });
+                                    }
+                                    Err(e) => {
+                                        let _ = tokio::fs::remove_file(&part_path).await;
+                                        let _ = gui_tx_clone.send(GuiEvent::VideoDownloadFailed {
+                                            url: url_for_events,
+                                            error: e.to_string(),
+                                        });
+                                    }
+                                }
                             });
                         }
                         WorkerCmd::SendTyping {
@@ -14438,7 +14626,7 @@ fn decode_image_with_fallback(
 
 const FFMPEG_TRANSCODE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const MAX_TRANSCODE_PNG_BYTES: usize = 32 * 1024 * 1024;
-const MAX_VIDEO_THUMB_DOWNLOAD_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_VIDEO_THUMB_DOWNLOAD_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Transcode stdin media bytes to PNG via `ffmpeg` without flashing a console window on Windows.
 fn transcode_pipe_to_png_with_ffmpeg(bytes: &[u8], vf: Option<&str>) -> Option<Vec<u8>> {

@@ -1518,6 +1518,20 @@ pub enum GuiEvent {
     },
     /// Wake the GUI to drain the latest call video frames.
     VideoFramesReady(std::sync::Arc<VideoFrameMailbox>),
+    VideoDownloadProgress {
+        url: String,
+        downloaded_bytes: u64,
+        total_bytes: Option<u64>,
+        percent: u8,
+    },
+    VideoDownloadReady {
+        url: String,
+        local_path: std::path::PathBuf,
+    },
+    VideoDownloadFailed {
+        url: String,
+        error: String,
+    },
     /// Camera capture failed for a call's video generation.
     CallCameraFailed {
         generation: u64,
@@ -10455,6 +10469,9 @@ impl ZaloGuiApp {
                         self.upload_decoded_texture(ctx, key, image);
                     }
                 }
+                GuiEvent::VideoDownloadProgress { .. }
+                | GuiEvent::VideoDownloadReady { .. }
+                | GuiEvent::VideoDownloadFailed { .. } => {}
                 GuiEvent::StickerImageReady { key, image } => {
                     self.failed_stickers.remove(&key);
                     if is_call_texture_key(&key) {

@@ -1218,6 +1218,9 @@ impl ZaloGuiApp {
                                     time: String::new(),
                                     zoom: 1.0,
                                     pan: Vec2::ZERO,
+                                    is_video_item: false,
+                                    video_url: None,
+                                    duration_ms: None,
                                     gallery: Vec::new(),
                                     gallery_index: 0,
                                 });
@@ -1275,6 +1278,9 @@ impl ZaloGuiApp {
                                     time: String::new(),
                                     zoom: 1.0,
                                     pan: Vec2::ZERO,
+                                    is_video_item: false,
+                                    video_url: None,
+                                    duration_ms: None,
                                     gallery: Vec::new(),
                                     gallery_index: 0,
                                 });
@@ -14594,6 +14600,9 @@ impl ZaloGuiApp {
 
     pub(super) fn render_image_viewer_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         let Some(mut viewer) = self.image_viewer.clone() else {
+            self.viewer_video_session = None;
+            self.viewer_video_tex = None;
+            self.viewer_video_url = String::new();
             return;
         };
 
@@ -14601,6 +14610,10 @@ impl ZaloGuiApp {
             // Keep the HD texture cached: freeing it in a frame whose mesh still
             // references it panics wgpu validation ("texture has been destroyed").
             // The LRU evicts it later, once nothing draws it anymore.
+            self.viewer_video_session = None;
+            self.viewer_video_tex = None;
+            self.viewer_video_error = None;
+            self.viewer_video_url = String::new();
             self.image_viewer = None;
             return;
         }
@@ -14613,7 +14626,12 @@ impl ZaloGuiApp {
         // First frame: collect the conversation's photos so the user can browse them.
         if viewer.gallery.is_empty() {
             let gallery = self.build_photo_gallery();
-            match gallery.iter().position(|g| g.tex_key == viewer.tex_key) {
+            match gallery.iter().position(|g| {
+                g.tex_key == viewer.tex_key
+                    || (viewer.is_video_item
+                        && g.is_video
+                        && g.video_url.as_deref() == viewer.video_url.as_deref())
+            }) {
                 Some(i) => {
                     viewer.gallery = gallery;
                     viewer.gallery_index = i;
@@ -14628,6 +14646,9 @@ impl ZaloGuiApp {
                         title: viewer.title.clone(),
                         sender: viewer.sender.clone(),
                         time: viewer.time.clone(),
+                        is_video: viewer.is_video_item,
+                        video_url: viewer.video_url.clone(),
+                        duration_ms: viewer.duration_ms,
                     }];
                     viewer.gallery_index = 0;
                 }
@@ -14648,6 +14669,45 @@ impl ZaloGuiApp {
                 go_to = Some(viewer.gallery_index + 1);
             }
         }
+        let cur_entry = viewer.gallery.get(viewer.gallery_index).cloned();
+        let cur_is_video = cur_entry.as_ref().is_some_and(|g| g.is_video) || viewer.is_video_item;
+        let cur_video_url = cur_entry
+            .as_ref()
+            .and_then(|g| g.video_url.clone())
+            .or_else(|| viewer.video_url.clone())
+            .unwrap_or_default();
+        if cur_is_video {
+            self.ensure_viewer_video(&cur_video_url, ctx);
+            if let Some(sess) = &mut self.viewer_video_session {
+                if let Some(img) = sess.poll_frame() {
+                    self.viewer_video_tex = Some(
+                        ctx.load_texture("viewer_video", img, egui::TextureOptions::LINEAR),
+                    );
+                }
+            }
+            if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(Key::Space)) {
+                if let Some(sess) = &mut self.viewer_video_session {
+                    sess.toggle_play_pause();
+                }
+            }
+        }
+        let viewer_snap = self.viewer_video_session.as_ref().map(|s| s.snapshot());
+        let viewer_missing_ffmpeg = viewer_snap
+            .as_ref()
+            .is_some_and(|s| s.backend == crate::video_player::PlayerBackendStatus::MissingFfmpeg);
+        let viewer_dl_percent = if cur_is_video {
+            self.inline_video_downloads
+                .get(&cur_video_url)
+                .map(|t| t.2)
+        } else {
+            None
+        };
+        let mut video_toggle = false;
+        let mut video_seek_to: Option<f64> = None;
+        let mut video_mute_toggle = false;
+        let mut video_volume_to: Option<f32> = None;
+        let mut video_open_external = false;
+
         // Thumbnail strip: up to 11 photos centred on the current one.
         let strip: Vec<(usize, Option<egui::TextureHandle>)> = if gallery_len > 1 {
             let half = 5usize;
@@ -14712,11 +14772,16 @@ impl ZaloGuiApp {
         } else {
             None
         };
+        let stage_tex = if cur_is_video {
+            self.viewer_video_tex.clone()
+        } else {
+            active_tex.clone()
+        };
 
         let max_stage_w = (stage_area_rect.width() - 48.0).max(160.0);
         let max_stage_h = (stage_area_rect.height() - 36.0).max(120.0);
 
-        let (base_w, base_h, natural_dims) = if let Some(ref tex) = active_tex {
+        let (base_w, base_h, natural_dims) = if let Some(ref tex) = stage_tex {
             let [tw, th] = tex.size();
             let tw_f = (tw.max(1)) as f32;
             let th_f = (th.max(1)) as f32;
@@ -14772,7 +14837,7 @@ impl ZaloGuiApp {
                 let img_center = bg_rect.center() + viewer.pan;
                 let img_rect = Rect::from_center_size(img_center, Vec2::new(disp_w, disp_h));
 
-                if let Some(ref tex) = active_tex {
+                if let Some(ref tex) = stage_tex {
                     painter.image(
                         tex.id(),
                         img_rect,
@@ -14825,7 +14890,73 @@ impl ZaloGuiApp {
                         &viewer.tex_key,
                         &self.failed_stickers,
                     );
-                    if exhausted {
+                    if cur_is_video {
+                        if let Some(ref thumb) = active_tex {
+                            painter.image(
+                                thumb.id(),
+                                img_rect,
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                Color32::from_white_alpha(120),
+                            );
+                        }
+                        let (msg_line, show_external) = if viewer_missing_ffmpeg {
+                            (
+                                "Chưa cài đặt FFmpeg — không phát video trong ứng dụng được. Hãy mở bằng trình phát trên máy.",
+                                true,
+                            )
+                        } else if let Some(err) = &self.viewer_video_error {
+                            (err.as_str(), true)
+                        } else if viewer_snap.is_some() {
+                            ("Đang khởi tạo trình phát video…", false)
+                        } else {
+                            ("", false)
+                        };
+                        let loading_line = if msg_line.is_empty() {
+                            if let Some(pct) = viewer_dl_percent {
+                                format!("⏳ Đang tải video… {pct}%")
+                            } else {
+                                "⏳ Đang tải video…".to_string()
+                            }
+                        } else {
+                            msg_line.to_string()
+                        };
+                        painter.text(
+                            img_rect.center() - Vec2::new(0.0, 12.0),
+                            egui::Align2::CENTER_CENTER,
+                            loading_line,
+                            FontId::proportional(13.5),
+                            pal.text_primary,
+                        );
+                        if show_external {
+                            let ext_r = Rect::from_center_size(
+                                img_rect.center() + Vec2::new(0.0, 24.0),
+                                Vec2::new(190.0, 32.0),
+                            );
+                            let ext_resp = ui
+                                .interact(ext_r, Id::new("viewer_video_external"), Sense::click())
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text("Mở video bằng trình phát mặc định của máy");
+                            painter.rect_filled(
+                                ext_r,
+                                CornerRadius::same(6),
+                                if ext_resp.hovered() {
+                                    pal.primary_hover
+                                } else {
+                                    pal.primary
+                                },
+                            );
+                            painter.text(
+                                ext_r.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "Mở trình phát máy",
+                                FontId::proportional(12.5),
+                                Color32::WHITE,
+                            );
+                            if ext_resp.clicked() {
+                                video_open_external = true;
+                            }
+                        }
+                    } else if exhausted {
                         painter.text(
                             img_rect.center() - Vec2::new(0.0, 14.0),
                             egui::Align2::CENTER_CENTER,
@@ -15017,6 +15148,18 @@ impl ZaloGuiApp {
                                     Rect::from_min_max(Pos2::new(0.0, d), Pos2::new(1.0, 1.0 - d))
                                 };
                                 painter.image(t.id(), r, uv, Color32::WHITE);
+                                if viewer.gallery[*i].is_video {
+                                    let c = r.center();
+                                    painter.add(egui::Shape::convex_polygon(
+                                        vec![
+                                            Pos2::new(c.x - 6.0, c.y - 8.0),
+                                            Pos2::new(c.x - 6.0, c.y + 8.0),
+                                            Pos2::new(c.x + 9.0, c.y),
+                                        ],
+                                        Color32::WHITE,
+                                        Stroke::NONE,
+                                    ));
+                                }
                             }
                             None => {
                                 painter.rect_filled(r, CornerRadius::same(4), pal.bg_elevated);
@@ -15044,6 +15187,185 @@ impl ZaloGuiApp {
                         }
                         if resp.clicked() && !current {
                             go_to = Some(*i);
+                        }
+                    }
+                }
+
+                if cur_is_video {
+                    if let Some(snap) = &viewer_snap {
+                        let bar_w = (img_rect.width() + 24.0)
+                            .min(bg_rect.width() - 32.0)
+                            .max(320.0);
+                        let bar_bottom = if gallery_len > 1 {
+                            bg_rect.bottom() - 84.0
+                        } else {
+                            bg_rect.bottom() - 16.0
+                        };
+                        let bar_r = Rect::from_center_size(
+                            Pos2::new(bg_rect.center().x, bar_bottom - 22.0),
+                            Vec2::new(bar_w, 44.0),
+                        );
+                        painter.rect_filled(
+                            bar_r,
+                            CornerRadius::same(10),
+                            Color32::from_black_alpha(175),
+                        );
+                        let pp_r = Rect::from_min_size(bar_r.min, Vec2::new(40.0, 44.0));
+                        let pp_resp = ui
+                            .interact(pp_r, Id::new("viewer_video_pp"), Sense::click())
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text(if snap.playing {
+                                "Tạm dừng (Space)"
+                            } else {
+                                "Phát (Space)"
+                            });
+                        if snap.playing {
+                            draw_icon_pause(&painter, pp_r.center(), 18.0, Color32::WHITE);
+                        } else {
+                            draw_icon_play(
+                                &painter,
+                                pp_r.center() + Vec2::new(2.0, 0.0),
+                                18.0,
+                                Color32::WHITE,
+                            );
+                        }
+                        if pp_resp.clicked() {
+                            video_toggle = true;
+                        }
+                        let seek_x0 = bar_r.left() + 46.0;
+                        let right_reserve = 250.0_f32;
+                        let seek_x1 = (bar_r.right() - right_reserve).max(seek_x0 + 40.0);
+                        let seek_r = Rect::from_min_max(
+                            Pos2::new(seek_x0, bar_r.center().y - 3.0),
+                            Pos2::new(seek_x1, bar_r.center().y + 3.0),
+                        );
+                        let dur = snap.duration_secs;
+                        let drag_frac = self
+                            .viewer_video_seek_drag
+                            .filter(|_| dur > 0.0)
+                            .unwrap_or_else(|| {
+                                if dur > 0.0 {
+                                    (snap.position_secs / dur).clamp(0.0, 1.0) as f32
+                                } else {
+                                    0.0
+                                }
+                            });
+                        ui.painter().rect_filled(
+                            seek_r,
+                            CornerRadius::same(3),
+                            Color32::from_white_alpha(70),
+                        );
+                        let filled_r = Rect::from_min_max(
+                            seek_r.min,
+                            Pos2::new(
+                                seek_r.left() + seek_r.width() * drag_frac,
+                                seek_r.bottom(),
+                            ),
+                        );
+                        painter.rect_filled(filled_r, CornerRadius::same(3), pal.primary);
+                        let seek_resp = ui
+                            .interact(seek_r, Id::new("viewer_video_seek"), Sense::click_and_drag())
+                            .on_hover_cursor(CursorIcon::PointingHand);
+                        if seek_resp.drag_started() || seek_resp.dragged() || seek_resp.clicked() {
+                            if let Some(p) = seek_resp.interact_pointer_pos() {
+                                let f = ((p.x - seek_r.left()) / seek_r.width().max(1.0))
+                                    .clamp(0.0, 1.0);
+                                self.viewer_video_seek_drag = Some(f);
+                                if seek_resp.drag_stopped() || seek_resp.clicked() {
+                                    video_seek_to = Some(f as f64 * dur.max(0.0));
+                                }
+                            }
+                        }
+                        let pos_shown = self
+                            .viewer_video_seek_drag
+                            .map_or(snap.position_secs, |f| f as f64 * dur.max(0.0));
+                        let label_r = Rect::from_min_size(
+                            Pos2::new(seek_x1 + 6.0, bar_r.top()),
+                            Vec2::new(92.0, 44.0),
+                        );
+                        painter.text(
+                            label_r.center(),
+                            egui::Align2::CENTER_CENTER,
+                            format!(
+                                "{} / {}",
+                                crate::gui::messages::format_player_mmss(pos_shown),
+                                crate::gui::messages::format_player_mmss(dur)
+                            ),
+                            FontId::proportional(11.5),
+                            Color32::WHITE,
+                        );
+                        let mute_x = label_r.right() + 2.0;
+                        let mute_r = Rect::from_min_size(
+                            Pos2::new(mute_x, bar_r.top()),
+                            Vec2::new(30.0, 44.0),
+                        );
+                        let mute_resp = ui
+                            .interact(mute_r, Id::new("viewer_video_mute"), Sense::click())
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text(if snap.muted { "Bật tiếng" } else { "Tắt tiếng" });
+                        painter.text(
+                            mute_r.center(),
+                            egui::Align2::CENTER_CENTER,
+                            if snap.muted { "×" } else { "♪" },
+                            FontId::proportional(17.0),
+                            Color32::WHITE,
+                        );
+                        if mute_resp.clicked() {
+                            video_mute_toggle = true;
+                        }
+                        let vol_r = Rect::from_min_max(
+                            Pos2::new(mute_r.right() + 4.0, bar_r.center().y - 3.0),
+                            Pos2::new(mute_r.right() + 64.0, bar_r.center().y + 3.0),
+                        );
+                        ui.painter().rect_filled(
+                            vol_r,
+                            CornerRadius::same(3),
+                            Color32::from_white_alpha(70),
+                        );
+                        let vol_filled = Rect::from_min_max(
+                            vol_r.min,
+                            Pos2::new(
+                                vol_r.left() + vol_r.width() * snap.volume.clamp(0.0, 1.0),
+                                vol_r.bottom(),
+                            ),
+                        );
+                        painter.rect_filled(vol_filled, CornerRadius::same(3), Color32::WHITE);
+                        let vol_resp = ui
+                            .interact(vol_r, Id::new("viewer_video_vol"), Sense::click_and_drag())
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text("Âm lượng");
+                        if vol_resp.clicked() || vol_resp.dragged() {
+                            if let Some(p) = vol_resp.interact_pointer_pos() {
+                                let f = ((p.x - vol_r.left()) / vol_r.width().max(1.0)).clamp(0.0, 1.0);
+                                video_volume_to = Some(f);
+                            }
+                        }
+                        let ext_r = Rect::from_min_size(
+                            Pos2::new(bar_r.right() - 104.0, bar_r.top() + 8.0),
+                            Vec2::new(96.0, 28.0),
+                        );
+                        let ext_resp = ui
+                            .interact(ext_r, Id::new("viewer_video_ext"), Sense::click())
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text("Mở video bằng trình phát mặc định của máy");
+                        painter.rect_filled(
+                            ext_r,
+                            CornerRadius::same(6),
+                            if ext_resp.hovered() {
+                                Color32::from_white_alpha(60)
+                            } else {
+                                Color32::from_white_alpha(35)
+                            },
+                        );
+                        painter.text(
+                            ext_r.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Phát trên máy",
+                            FontId::proportional(11.5),
+                            Color32::WHITE,
+                        );
+                        if ext_resp.clicked() {
+                            video_open_external = true;
                         }
                     }
                 }
@@ -15305,6 +15627,42 @@ impl ZaloGuiApp {
                     });
             });
 
+        if video_toggle {
+            if let Some(sess) = &mut self.viewer_video_session {
+                sess.toggle_play_pause();
+            }
+        }
+        if let Some(secs) = video_seek_to {
+            if let Some(sess) = &mut self.viewer_video_session {
+                sess.seek(secs);
+            }
+            self.viewer_video_seek_drag = None;
+        }
+        if video_mute_toggle {
+            if let Some(sess) = &mut self.viewer_video_session {
+                let now_muted = !sess.snapshot().muted;
+                sess.set_muted(now_muted);
+            }
+        }
+        if let Some(vol) = video_volume_to {
+            if let Some(sess) = &mut self.viewer_video_session {
+                sess.set_volume(vol);
+            }
+        }
+        if video_open_external {
+            let target = cached_video_path(&self.user_uin, &cur_video_url);
+            let target_str = if target.exists() {
+                target.to_string_lossy().into_owned()
+            } else {
+                cur_video_url.clone()
+            };
+            if let Err(e) = open_external_url(&target_str) {
+                self.show_toast(e);
+            }
+        }
+        if viewer_snap.as_ref().is_some_and(|s| s.playing) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        }
         if let Some(idx) = go_to.filter(|_| !should_close) {
             self.show_gallery_photo(&mut viewer, idx);
         }
@@ -15322,6 +15680,11 @@ impl ZaloGuiApp {
         if should_close {
             // See Escape handling: do not free the HD texture in the frame that
             // just painted it; the LRU reclaims it once it is no longer drawn.
+            self.viewer_video_session = None;
+            self.viewer_video_tex = None;
+            self.viewer_video_error = None;
+            self.viewer_video_url = String::new();
+            self.viewer_video_seek_drag = None;
             self.image_viewer = None;
         } else {
             self.image_viewer = Some(viewer);
@@ -15660,19 +16023,26 @@ impl ZaloGuiApp {
         self.image_print_modal = Some(modal);
     }
 
-    /// Photos of the open conversation in display order, as gallery entries.
+    /// Photos and videos of the open conversation, in display order.
     fn build_photo_gallery(&self) -> Vec<GalleryPhoto> {
         let Some(thread) = self.threads.get(self.selected_thread_index) else {
             return Vec::new();
         };
-        thread
-            .messages
-            .iter()
-            .filter(|m| m.text.trim() != crate::chat::VANISH_EXPIRED_TEXT)
-            .filter(|m| is_zalo_photo_message(m))
-            .filter_map(|m| {
-                let thumb = photo_primary_url(m)?;
-                Some(GalleryPhoto {
+        let mut out: Vec<GalleryPhoto> = Vec::new();
+        for m in &thread.messages {
+            if m.text.trim() == crate::chat::VANISH_EXPIRED_TEXT {
+                continue;
+            }
+            let sender = if m.is_outgoing {
+                "Bạn".to_string()
+            } else {
+                m.sender.clone()
+            };
+            if is_zalo_photo_message(m) {
+                let Some(thumb) = photo_primary_url(m) else {
+                    continue;
+                };
+                out.push(GalleryPhoto {
                     tex_key: crate::gui::thumb_cache_key(thumb),
                     thumb_url: thumb.to_string(),
                     full_url: photo_open_target(m, thumb),
@@ -15680,15 +16050,102 @@ impl ZaloGuiApp {
                         .link_title
                         .clone()
                         .unwrap_or_else(|| "Hình ảnh".to_string()),
-                    sender: if m.is_outgoing {
-                        "Bạn".to_string()
-                    } else {
-                        m.sender.clone()
-                    },
+                    sender,
                     time: m.time.clone(),
-                })
-            })
-            .collect()
+                    is_video: false,
+                    video_url: None,
+                    duration_ms: None,
+                });
+                continue;
+            }
+            if crate::gui::messages::classify_attachment(m)
+                == Some(crate::gui::messages::AttachmentKind::Video)
+            {
+                let Some(vurl) = m.link_url.as_deref().filter(|u| !u.is_empty()) else {
+                    continue;
+                };
+                let thumb = m
+                    .link_thumb
+                    .as_deref()
+                    .filter(|u| {
+                        !u.is_empty()
+                            && (u.starts_with("http://") || u.starts_with("https://"))
+                    })
+                    .or_else(|| {
+                        m.link_url
+                            .as_deref()
+                            .filter(|u| crate::chat::is_zalo_photo_cdn_url(u))
+                    });
+                let tex_key = match thumb {
+                    Some(t) => crate::gui::thumb_cache_key(t),
+                    None => crate::gui::messages::video_thumb_key(vurl),
+                };
+                out.push(GalleryPhoto {
+                    tex_key,
+                    thumb_url: thumb.unwrap_or_default().to_string(),
+                    full_url: vurl.to_string(),
+                    title: m
+                        .link_title
+                        .clone()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "Video".to_string()),
+                    sender,
+                    time: m.time.clone(),
+                    is_video: true,
+                    video_url: Some(vurl.to_string()),
+                    duration_ms: m.video_duration_ms,
+                });
+            }
+        }
+        out
+    }
+
+    /// Kick off (once) a streamed download of `url` into the video cache.
+    pub(super) fn request_video_download(&mut self, url: &str) {
+        if url.is_empty() || self.video_downloads_requested.contains(url) {
+            return;
+        }
+        let dest_path = cached_video_path(&self.user_uin, url);
+        if dest_path.exists()
+            && std::fs::metadata(&dest_path).map(|m| m.len() > 0).unwrap_or(false)
+        {
+            return;
+        }
+        self.video_downloads_requested.insert(url.to_string());
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::DownloadVideoStream {
+                url: url.to_string(),
+                dest_path,
+            });
+        }
+    }
+
+    /// Lazily create the viewer's playback session for `url` once its local
+    /// file is available; otherwise keep the download running.
+    pub(super) fn ensure_viewer_video(&mut self, url: &str, ctx: &egui::Context) {
+        if url.is_empty() {
+            return;
+        }
+        if self.viewer_video_url != url {
+            self.viewer_video_session = None;
+            self.viewer_video_tex = None;
+            self.viewer_video_error = None;
+            self.viewer_video_url = url.to_string();
+        }
+        if self.viewer_video_session.is_some() {
+            return;
+        }
+        let path = cached_video_path(&self.user_uin, url);
+        if path.exists() && std::fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false) {
+            let start = self.viewer_video_start_secs;
+            let muted = self.viewer_video_muted;
+            self.viewer_video_start_secs = 0.0;
+            self.viewer_video_session = Some(crate::video_player::VideoPlaybackSession::open(
+                path, start, 1280, muted, 1.0, ctx.clone(),
+            ));
+        } else {
+            self.request_video_download(url);
+        }
     }
 
     /// Switch the viewer to gallery entry `idx` (reset zoom, load HD, prefetch neighbours).
@@ -15702,12 +16159,27 @@ impl ZaloGuiApp {
         viewer.title = photo.title;
         viewer.sender = photo.sender;
         viewer.time = photo.time;
+        viewer.is_video_item = photo.is_video;
+        viewer.video_url = photo.video_url.clone();
+        viewer.duration_ms = photo.duration_ms;
         viewer.zoom = 1.0;
         viewer.pan = Vec2::ZERO;
+        self.viewer_video_session = None;
+        self.viewer_video_tex = None;
+        self.viewer_video_error = None;
+        self.viewer_video_url = photo
+            .video_url
+            .clone()
+            .unwrap_or_else(|| photo.full_url.clone());
+        self.viewer_video_start_secs = 0.0;
         if !photo.thumb_url.is_empty() {
             self.request_sticker_image(photo.tex_key, photo.thumb_url);
         }
-        viewer.hd_tex_key = self.request_hd_texture(&photo.full_url);
+        viewer.hd_tex_key = if photo.is_video {
+            None
+        } else {
+            self.request_hd_texture(&photo.full_url)
+        };
         self.prefetch_gallery_neighbours(viewer);
     }
 
@@ -17821,6 +18293,9 @@ impl ZaloGuiApp {
                                     time: String::new(),
                                     zoom: 1.0,
                                     pan: Vec2::ZERO,
+                                    is_video_item: false,
+                                    video_url: None,
+                                    duration_ms: None,
                                     gallery: Vec::new(),
                                     gallery_index: 0,
                                 });
@@ -18586,6 +19061,9 @@ impl ZaloGuiApp {
                 time: String::new(),
                 zoom: 1.0,
                 pan: Vec2::ZERO,
+                is_video_item: false,
+                video_url: None,
+                duration_ms: None,
                 gallery: Vec::new(),
                 gallery_index: 0,
             });
@@ -18673,6 +19151,9 @@ impl ZaloGuiApp {
                                 time: String::new(),
                                 zoom: 1.0,
                                 pan: Vec2::ZERO,
+                                is_video_item: false,
+                                video_url: None,
+                                duration_ms: None,
                                 gallery: Vec::new(),
                                 gallery_index: 0,
                             });

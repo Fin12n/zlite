@@ -2928,6 +2928,43 @@ pub(super) struct VoicePlaybackView<'a> {
     pub speed_x100: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoClickZone {
+    Save,
+    PlayInline,
+    OpenViewer,
+    None,
+}
+
+pub fn classify_video_click(
+    media_rect: egui::Rect,
+    play_rect: egui::Rect,
+    save_rect: Option<egui::Rect>,
+    pos: egui::Pos2,
+) -> VideoClickZone {
+    if save_rect.is_some_and(|r| r.contains(pos)) {
+        return VideoClickZone::Save;
+    }
+    if play_rect.contains(pos) {
+        return VideoClickZone::PlayInline;
+    }
+    if media_rect.contains(pos) {
+        return VideoClickZone::OpenViewer;
+    }
+    VideoClickZone::None
+}
+
+pub(super) struct InlineVideoView<'a> {
+    pub active_msg_id: Option<&'a str>,
+    pub pending_msg_id: Option<&'a str>,
+    pub tex: Option<&'a TextureHandle>,
+    pub playing: bool,
+    pub position_secs: f64,
+    pub duration_secs: f64,
+    pub muted: bool,
+    pub download_percent: Option<u8>,
+}
+
 pub(super) struct MessageBodyOpts<'a> {
     pub thread_name: &'a str,
     pub pal: &'a ThemePalette,
@@ -2939,6 +2976,7 @@ pub(super) struct MessageBodyOpts<'a> {
     pub preview_error: Option<&'a str>,
     pub md: MdOptions,
     pub voice_playback: Option<&'a VoicePlaybackView<'a>>,
+    pub inline_video: Option<&'a InlineVideoView<'a>>,
 }
 
 pub(super) struct MessageBodyMedia<'a, 'b> {
@@ -2967,6 +3005,7 @@ pub(super) fn render_message_body(
         preview_error,
         md,
         voice_playback,
+        inline_video,
     } = *opts;
     let sticker_textures = media.sticker_textures;
     let loading_stickers = &mut *media.loading_stickers;
@@ -3452,6 +3491,7 @@ pub(super) fn render_message_body(
             preview_error,
             voice_playback,
             md,
+            inline_video,
         );
     }
 
@@ -5316,6 +5356,7 @@ fn render_attachment_card(
     preview_error: Option<&str>,
     voice_playback: Option<&VoicePlaybackView<'_>>,
     md: MdOptions,
+    inline_video: Option<&InlineVideoView<'_>>,
 ) -> Option<BubbleAction> {
     if let Some(url) = &msg.backup_media_ref {
         if kind == AttachmentKind::Image {
@@ -5378,6 +5419,7 @@ fn render_attachment_card(
             loading_stickers,
             failed_stickers,
             md,
+            inline_video,
         ),
         AttachmentKind::Voice | AttachmentKind::Audio => render_voice_card(
             ui,
@@ -5618,6 +5660,15 @@ fn render_image_file_card(
     )
 }
 
+pub(super) fn format_player_mmss(secs: f64) -> String {
+    let total = if secs.is_finite() && secs > 0.0 {
+        secs.round() as u64
+    } else {
+        0
+    };
+    format!("{:02}:{:02}", total / 60, total % 60)
+}
+
 pub fn compute_video_thumb_size(tw: usize, th: usize, max_text_width: f32) -> (f32, f32) {
     let tw_f = (tw.max(1)) as f32;
     let th_f = (th.max(1)) as f32;
@@ -5686,8 +5737,22 @@ pub(super) fn render_video_thumb_block(
     pal: &ThemePalette,
     max_text_width: f32,
     md: MdOptions,
+    inline: Option<&InlineVideoView<'_>>,
 ) -> Option<BubbleAction> {
+    let inline_active = inline
+        .and_then(|v| v.active_msg_id)
+        .is_some_and(|id| !msg.id.is_empty() && id == msg.id);
+    let inline_pending = !inline_active
+        && inline
+            .and_then(|v| v.pending_msg_id)
+            .is_some_and(|id| !msg.id.is_empty() && id == msg.id);
+    let inline_tex = if inline_active {
+        inline.and_then(|v| v.tex)
+    } else {
+        None
+    };
     let tex_size = tex.map(|t| t.size()).filter(|&[tw, th]| tw > 2 && th > 2);
+    let display_tex = inline_tex.or(tex);
     let caption = extract_media_caption(msg);
     let full_bleed = caption.is_some();
     let image_rounding = if full_bleed {
@@ -5734,7 +5799,7 @@ pub(super) fn render_video_thumb_block(
         image_rounding
     };
     let img_resp = ui
-        .vertical_centered(|ui| match tex.filter(|_| tex_size.is_some()) {
+        .vertical_centered(|ui| match display_tex.filter(|_| tex_size.is_some() || inline_tex.is_some()) {
             Some(tex) => ui.add(
                 egui::Image::new(tex)
                     .fit_to_exact_size(size)
@@ -5755,17 +5820,201 @@ pub(super) fn render_video_thumb_block(
         .inner
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text("Bấm để xem video");
+    if let Some(dur_label) = msg
+        .video_duration_ms
+        .and_then(crate::chat::format_video_duration_ms)
+    {
+        let badge_pos = Pos2::new(img_resp.rect.left() + 6.0, img_resp.rect.top() + 6.0);
+        let badge_w = dur_label.len() as f32 * 7.0 + 14.0;
+        let badge_r = Rect::from_min_size(badge_pos, Vec2::new(badge_w, 20.0));
+        ui.painter()
+            .rect_filled(badge_r, CornerRadius::same(4), Color32::from_black_alpha(150));
+        ui.painter().text(
+            badge_r.center(),
+            egui::Align2::CENTER_CENTER,
+            dur_label,
+            FontId::proportional(11.5),
+            Color32::WHITE,
+        );
+    }
     let pill_r = egui::Rect::from_center_size(img_resp.rect.center(), Vec2::new(46.0, 46.0));
+    let download_pct = if inline_pending {
+        inline.and_then(|v| v.download_percent)
+    } else {
+        None
+    };
+    let play_resp = ui
+        .interact(pill_r, Id::new(("video_play_inline", &msg.id, msg.ts)), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("Phát video tại đây");
     ui.painter()
         .circle_filled(pill_r.center(), 23.0, Color32::from_black_alpha(145));
-    draw_icon_play(
-        ui.painter(),
-        pill_r.center() + Vec2::new(2.0, 0.0),
-        20.0,
-        Color32::WHITE,
-    );
+    if let Some(pct) = download_pct {
+        ui.painter().circle_stroke(
+            pill_r.center(),
+            23.0,
+            Stroke::new(2.0_f32, Color32::WHITE),
+        );
+        ui.painter().text(
+            pill_r.center(),
+            egui::Align2::CENTER_CENTER,
+            format!("{pct}%"),
+            FontId::proportional(11.5),
+            Color32::WHITE,
+        );
+    } else if inline_active && inline.is_some_and(|v| v.playing) {
+        draw_icon_pause(ui.painter(), pill_r.center(), 20.0, Color32::WHITE);
+    } else {
+        draw_icon_play(
+            ui.painter(),
+            pill_r.center() + Vec2::new(2.0, 0.0),
+            20.0,
+            Color32::WHITE,
+        );
+    }
     let save_clicked =
         media_save_overlay(ui, img_resp.rect, Id::new(("video_save", &msg.id, msg.ts)));
+
+    let mut inline_action: Option<BubbleAction> = None;
+    if inline_active {
+        if let Some(v) = inline {
+            let show_bar = img_resp.hovered() || !v.playing;
+            if show_bar {
+                let bar_h = 34.0_f32;
+                let bar_r = Rect::from_min_max(
+                    Pos2::new(img_resp.rect.left() + 4.0, img_resp.rect.bottom() - bar_h - 4.0),
+                    Pos2::new(img_resp.rect.right() - 4.0, img_resp.rect.bottom() - 4.0),
+                );
+                ui.painter().rect_filled(
+                    bar_r,
+                    CornerRadius::same(8),
+                    Color32::from_black_alpha(165),
+                );
+                let btn_w = 30.0_f32;
+                let pp_r = Rect::from_min_size(bar_r.min, Vec2::new(btn_w, bar_h));
+                let pp_resp = ui
+                    .interact(pp_r, Id::new(("video_inline_pp", &msg.id, msg.ts)), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(if v.playing { "Tạm dừng" } else { "Phát" });
+                if v.playing {
+                    draw_icon_pause(ui.painter(), pp_r.center(), 15.0, Color32::WHITE);
+                } else {
+                    draw_icon_play(
+                        ui.painter(),
+                        pp_r.center() + Vec2::new(1.5, 0.0),
+                        15.0,
+                        Color32::WHITE,
+                    );
+                }
+                if pp_resp.clicked() {
+                    inline_action = Some(BubbleAction::ToggleInlineVideo {
+                        msg_id: msg.id.clone(),
+                    });
+                }
+                let seek_x0 = bar_r.left() + btn_w + 4.0;
+                let mute_w = 30.0_f32;
+                let expand_w = 30.0_f32;
+                let label_w = 86.0_f32;
+                let seek_x1 = (bar_r.right() - mute_w - expand_w - label_w - 12.0).max(seek_x0 + 8.0);
+                let seek_r = Rect::from_min_max(
+                    Pos2::new(seek_x0, bar_r.center().y - 3.0),
+                    Pos2::new(seek_x1, bar_r.center().y + 3.0),
+                );
+                let frac = if v.duration_secs > 0.0 {
+                    (v.position_secs / v.duration_secs).clamp(0.0, 1.0) as f32
+                } else {
+                    0.0
+                };
+                ui.painter().rect_filled(
+                    seek_r,
+                    CornerRadius::same(3),
+                    Color32::from_white_alpha(70),
+                );
+                let filled_r = Rect::from_min_max(
+                    seek_r.min,
+                    Pos2::new(seek_r.left() + seek_r.width() * frac, seek_r.bottom()),
+                );
+                ui.painter()
+                    .rect_filled(filled_r, CornerRadius::same(3), pal.primary);
+                let seek_resp = ui
+                    .interact(seek_r, Id::new(("video_inline_seek", &msg.id, msg.ts)), Sense::click_and_drag())
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                let seek_pos = seek_resp.interact_pointer_pos();
+                if (seek_resp.clicked() || seek_resp.dragged()) {
+                    if let Some(p) = seek_pos {
+                        let f = ((p.x - seek_r.left()) / seek_r.width().max(1.0)).clamp(0.0, 1.0);
+                        inline_action = Some(BubbleAction::SeekInlineVideo {
+                            msg_id: msg.id.clone(),
+                            secs: f as f64 * v.duration_secs,
+                        });
+                    }
+                }
+                let label_r = Rect::from_min_size(
+                    Pos2::new(seek_x1 + 6.0, bar_r.top()),
+                    Vec2::new(label_w, bar_h),
+                );
+                ui.painter().text(
+                    label_r.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!(
+                        "{} / {}",
+                        format_player_mmss(v.position_secs),
+                        format_player_mmss(v.duration_secs)
+                    ),
+                    FontId::proportional(11.0),
+                    Color32::WHITE,
+                );
+                let mute_r = Rect::from_min_size(
+                    Pos2::new(bar_r.right() - mute_w - expand_w, bar_r.top()),
+                    Vec2::new(mute_w, bar_h),
+                );
+                let mute_resp = ui
+                    .interact(mute_r, Id::new(("video_inline_mute", &msg.id, msg.ts)), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(if v.muted { "Bật tiếng" } else { "Tắt tiếng" });
+                ui.painter().text(
+                    mute_r.center(),
+                    egui::Align2::CENTER_CENTER,
+                    if v.muted { "×" } else { "♪" },
+                    FontId::proportional(15.0),
+                    Color32::WHITE,
+                );
+                if mute_resp.clicked() {
+                    inline_action = Some(BubbleAction::ToggleInlineMute {
+                        msg_id: msg.id.clone(),
+                    });
+                }
+                let expand_r = Rect::from_min_size(
+                    Pos2::new(bar_r.right() - expand_w, bar_r.top()),
+                    Vec2::new(expand_w, bar_h),
+                );
+                let expand_resp = ui
+                    .interact(expand_r, Id::new(("video_inline_expand", &msg.id, msg.ts)), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Mở trình xem lớn");
+                ui.painter().text(
+                    expand_r.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "⤢",
+                    FontId::proportional(15.0),
+                    Color32::WHITE,
+                );
+                if expand_resp.clicked() {
+                    if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
+                        inline_action = Some(BubbleAction::OpenVideoPlayer {
+                            url: url.to_string(),
+                            title: title_str.to_string(),
+                            sender: msg.sender.clone(),
+                            time: msg.time.clone(),
+                            thumb_key: (!key.is_empty()).then(|| key.to_string()),
+                            msg_id: Some(msg.id.clone()),
+                            duration_ms: msg.video_duration_ms,
+                        });
+                    }
+                }
+            }
+        }
+    }
 
     let mut action = None;
     if let Some(cap) = caption {
@@ -5796,7 +6045,27 @@ pub(super) fn render_video_thumb_block(
             });
         }
     }
-    if img_resp.clicked() {
+    if let Some(act) = inline_action {
+        return Some(act);
+    }
+    let play_clicked = play_resp.clicked();
+    if play_clicked {
+        if inline_active {
+            return Some(BubbleAction::ToggleInlineVideo {
+                msg_id: msg.id.clone(),
+            });
+        }
+        if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
+            return Some(BubbleAction::PlayVideoInline {
+                msg_id: msg.id.clone(),
+                url: url.to_string(),
+                title: title_str.to_string(),
+                thumb_key: (!key.is_empty()).then(|| key.to_string()),
+                duration_ms: msg.video_duration_ms,
+            });
+        }
+    }
+    if img_resp.clicked() && !play_clicked {
         if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
             return Some(BubbleAction::OpenVideoPlayer {
                 url: url.to_string(),
@@ -5804,6 +6073,8 @@ pub(super) fn render_video_thumb_block(
                 sender: msg.sender.clone(),
                 time: msg.time.clone(),
                 thumb_key: (!key.is_empty()).then(|| key.to_string()),
+                msg_id: Some(msg.id.clone()),
+                duration_ms: msg.video_duration_ms,
             });
         }
     }
@@ -5824,6 +6095,7 @@ fn render_video_card(
     loading_stickers: &mut HashSet<String>,
     failed_stickers: &HashMap<String, (u8, std::time::Instant)>,
     md: MdOptions,
+    inline_video: Option<&InlineVideoView<'_>>,
 ) -> Option<BubbleAction> {
     let raw_title = msg
         .link_title
@@ -5874,6 +6146,7 @@ fn render_video_card(
             pal,
             max_text_width,
             md,
+            inline_video,
         );
     }
     if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
@@ -5905,6 +6178,7 @@ fn render_video_card(
             pal,
             max_text_width,
             md,
+            inline_video,
         );
     }
     render_video_fallback_card(ui, msg, &title_str, file_name, text_col, pal)
@@ -5949,6 +6223,8 @@ fn render_video_fallback_card(
                 sender: msg.sender.clone(),
                 time: msg.time.clone(),
                 thumb_key: None,
+                msg_id: Some(msg.id.clone()),
+                duration_ms: msg.video_duration_ms,
             });
         }
     }
@@ -7183,6 +7459,7 @@ pub(super) fn render_chat_bubble(
     preview_error: Option<&str>,
     md: MdOptions,
     voice_playback: Option<&VoicePlaybackView<'_>>,
+    inline_video: Option<&InlineVideoView<'_>>,
 ) -> Option<BubbleAction> {
     let raw_avail_w = (ui.available_width() - 8.0).max(0.0);
     let avail_w = raw_avail_w.max(140.0_f32.min(raw_avail_w));
@@ -7844,6 +8121,7 @@ pub(super) fn render_chat_bubble(
                                         preview_error,
                                         md,
                                         voice_playback,
+                                        inline_video,
                                     };
                                     let mut body_media = MessageBodyMedia {
                                         sticker_textures,
@@ -8145,6 +8423,7 @@ pub(super) fn render_chat_bubble(
                                     preview_error,
                                     md,
                                     voice_playback,
+                                    inline_video,
                                 };
                                 let mut body_media = MessageBodyMedia {
                                     sticker_textures,
@@ -8335,6 +8614,26 @@ pub(super) enum BubbleAction {
         sender: String,
         time: String,
         thumb_key: Option<String>,
+        msg_id: Option<String>,
+        duration_ms: Option<u64>,
+    },
+    /// Play this video inline inside its chat bubble (center play pill).
+    PlayVideoInline {
+        msg_id: String,
+        url: String,
+        title: String,
+        thumb_key: Option<String>,
+        duration_ms: Option<u64>,
+    },
+    ToggleInlineVideo {
+        msg_id: String,
+    },
+    SeekInlineVideo {
+        msg_id: String,
+        secs: f64,
+    },
+    ToggleInlineMute {
+        msg_id: String,
     },
     DownloadFile {
         url: String,
@@ -10581,6 +10880,7 @@ mod preview_tests {
                         false,
                         None,
                         MdOptions::default(),
+                        None,
                         None,
                     );
                 });

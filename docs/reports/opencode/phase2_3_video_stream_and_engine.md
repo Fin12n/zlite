@@ -76,8 +76,16 @@
 
 **Ghi chú tương thích:** crate này không liên kết trực tiếp crate `egui` ở root nên code dùng `eframe::egui::{Context, ColorImage}` (cùng một kiểu với `egui::` trong `src/gui`), và import `cpal::traits::{DeviceTrait, HostTrait, StreamTrait}` theo phiên bản cpal 0.15.3 đang dùng.
 
+## Bổ sung theo review của Lead (cùng ngày 28/12/2026)
+
+Ba lỗi logic được Lead chỉ ra khi review đã được sửa trong `src/video_player.rs`:
+
+1. **Parse FPS có dấu cách:** `parse_ffmpeg_probe_output(text) -> Option<(f64, u32, u32, f64)>` giờ là hàm public (trả về `(duration_secs, width, height, fps)`) và duyệt token theo cặp `(prev, curr)` trên dòng `Video:` — khi `curr == "fps"`/`"tbr"` thì parse `prev`, đồng thời vẫn hỗ trợ dạng dính liền `"30fps"`/`"30tbr"`. `parse_ffmpeg_probe` nội bộ được rút gọn thành wrapper gọi hàm public này.
+2. **Audio dừng khi pause:** thêm `playing_flag: Arc<AtomicBool>` vào `VideoPlaybackSession`, được đồng bộ với mọi chuyển đổi trạng thái (`open`, `play`, `pause`, `seek`, `stop`, và khi spawn audio đồng bộ từ `SharedState.playing`). `spawn_audio` truyền cờ này vào `build_audio_stream(buffer, flags, playing)`: khi `!playing`, callback cpal điền `0.0` toàn bộ mà không `pop_front()` (không làm trượt audio); thread đọc pipe audio cũng `sleep(10ms)` và không đọc thêm khi đang pause.
+3. **Audio không còn nhảy cóc:** bỏ hoàn toàn cơ chế `buf.drain(..excess)` vứt audio cũ. Thay vào đó, khi độ dài ring buffer `>= 96_000` mẫu (≈1 giây stereo 48kHz), thread đọc `sleep(10ms)` chờ cpal tiêu thụ (backpressure qua pipe của ffmpeg). Trước khi spawn ffmpeg audio, đọc sample rate mặc định của thiết bị output cpal và truyền `-ar <device_sample_rate>` (fallback 48_000 khi không đọc được) để tránh méo tiếng/lệch tốc độ trên thiết bị khác 48kHz.
+
 ## Giới hạn đã biết (để Phase 4 xử lý)
 
-- Ba `GuiEvent::VideoDownload*` hiện là stub rỗng ở tầng GUI (chưa có UI hiển thị tiến độ/player); handler tải stream ở worker đã chạy thật và sẵn sàng nối UI.
-- Audio callback hiện chuyển đổi stereo 48kHz sang cấu hình mặc định của thiết bị theo kiểu lấy mẫu trực tiếp theo kênh (không resample); trên thiết bị 48kHz (hầu hết Windows hiện nay) là chính xác, thiết bị khác có thể lệch tốc độ nhẹ.
+- Ba `GuiEvent::VideoDownload*`: đã được nối UI thật trong Phase 4 (xem báo cáo Phase 4), không còn là stub.
+- Audio callback vẫn chuyển mẫu theo kênh trực tiếp từ buffer stereo sang cấu hình thiết bị, nhưng ffmpeg giờ xuất đúng sample rate của thiết bị (`-ar <device_sample_rate>`) nên không còn lệch tốc độ do khác tần số lấy mẫu.
 - Seek được thực hiện bằng spawn lại tiến trình ffmpeg từ đầu nguồn với `-ss` trước `-i` (tua nhanh, đúng bản chất), có độ trễ spawn lại ngắn mỗi lần seek.

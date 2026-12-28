@@ -636,6 +636,17 @@ impl ZaloGuiApp {
 
     pub(super) fn render_chat_workspace(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
         let ctx = &ui.ctx().clone();
+        if let Some(iv) = &mut self.active_inline_video {
+            let updated = iv.session.poll_frame();
+            if let Some(img) = updated {
+                let tex = ctx.load_texture(
+                    format!("inline_video_{}", iv.msg_id),
+                    img,
+                    egui::TextureOptions::LINEAR,
+                );
+                iv.tex = Some(crate::gui::keep_texture_alive(tex));
+            }
+        }
         self.load_selected_local_history();
         self.maybe_refresh_board_pins(false);
         self.process_pending_group_jump(ctx);
@@ -6617,6 +6628,9 @@ impl ZaloGuiApp {
                                                                     time: String::new(),
                                                                     zoom: 1.0,
                                                                     pan: Vec2::ZERO,
+                                                                    is_video_item: false,
+                                                                    video_url: None,
+                                                                    duration_ms: None,
                                                                     gallery: Vec::new(),
                                                                     gallery_index: 0,
                                                                 });
@@ -10790,6 +10804,74 @@ impl ZaloGuiApp {
                                                                 .as_ref()
                                                                 .map_or(100, crate::audio::VoicePlaybackHandle::speed_x100),
                                                         };
+                                                    let inline_stale = self
+                                                        .active_inline_video
+                                                        .as_ref()
+                                                        .is_some_and(|iv| {
+                                                            !thread
+                                                                .messages
+                                                                .iter()
+                                                                .any(|m| m.id == iv.msg_id)
+                                                        });
+                                                    if inline_stale {
+                                                        self.active_inline_video = None;
+                                                    }
+                                                    if let Some(iv) = &mut self.active_inline_video {
+                                                        if let Some(img) = iv.session.poll_frame() {
+                                                            let tex_name =
+                                                                format!("inline_video_{}", iv.msg_id);
+                                                            iv.tex = Some(ctx.load_texture(
+                                                                &tex_name,
+                                                                img,
+                                                                egui::TextureOptions::LINEAR,
+                                                            ));
+                                                        }
+                                                    }
+                                                    let inline_snapshot = self
+                                                        .active_inline_video
+                                                        .as_ref()
+                                                        .map(|iv| iv.session.snapshot());
+                                                    let pending_url = if self.active_inline_video.is_none() {
+                                                        self.pending_inline_video_url.clone()
+                                                    } else {
+                                                        None
+                                                    };
+                                                    let pending_msg_id = pending_url.as_ref().and_then(|u| {
+                                                        thread
+                                                            .messages
+                                                            .iter()
+                                                            .find(|m| {
+                                                                m.link_url.as_deref() == Some(u.as_str())
+                                                            })
+                                                            .map(|m| m.id.clone())
+                                                    });
+                                                    let pending_pct = pending_url.as_ref().and_then(|u| {
+                                                        self.inline_video_downloads.get(u).map(|t| t.2)
+                                                    });
+                                                    let inline_view = Some(crate::gui::messages::InlineVideoView {
+                                                            active_msg_id: self
+                                                                .active_inline_video
+                                                                .as_ref()
+                                                                .map(|iv| iv.msg_id.as_str()),
+                                                            pending_msg_id: pending_msg_id.as_deref(),
+                                                            tex: self
+                                                                .active_inline_video
+                                                                .as_ref()
+                                                                .and_then(|iv| iv.tex.as_ref()),
+                                                            playing: inline_snapshot
+                                                                .as_ref()
+                                                                .is_some_and(|s| s.playing),
+                                                            position_secs: inline_snapshot
+                                                                .as_ref()
+                                                                .map_or(0.0, |s| s.position_secs),
+                                                            duration_secs: inline_snapshot
+                                                                .as_ref()
+                                                                .map_or(0.0, |s| s.duration_secs),
+                                                            muted: inline_snapshot
+                                                                .as_ref()
+                                                                .is_some_and(|s| s.muted),
+                                                            download_percent: pending_pct,
+                                                        });
                                                     if let Some(action) = render_chat_bubble(
                                                         ui,
                                                         msg,
@@ -10826,6 +10908,7 @@ impl ZaloGuiApp {
                                                             zalo_bold: self.settings.zalo_single_star_bold,
                                                         },
                                                         Some(&voice_playback_view),
+                                                        inline_view.as_ref(),
                                                     ) {
                                                         pending_action = Some((idx, action));
                                                     }
@@ -11288,6 +11371,9 @@ impl ZaloGuiApp {
                                         time,
                                         zoom: 1.0,
                                         pan: Vec2::ZERO,
+                                        is_video_item: false,
+                                        video_url: None,
+                                        duration_ms: None,
                                         gallery: Vec::new(),
                                         gallery_index: 0,
                                     });
@@ -11319,67 +11405,141 @@ impl ZaloGuiApp {
                                     sender,
                                     time,
                                     thumb_key,
+                                    msg_id,
+                                    duration_ms,
                                 } => {
-                                    let hash = crate::crypto::md5_hex(&url);
-                                    let temp_path = crate::storage_manager::ensure_media_category_dir(
-                                        &self.user_uin,
-                                        crate::storage_manager::MediaCategory::Videos,
-                                    )
-                                    .join(format!("zlite_video_{hash}.mp4"));
+                                    let (handover_secs, handover_muted) = match &self.active_inline_video {
+                                        Some(iv)
+                                            if iv.url == url
+                                                || msg_id
+                                                    .as_ref()
+                                                    .is_some_and(|id| iv.msg_id == *id) =>
+                                        {
+                                            let snap = iv.session.snapshot();
+                                            (snap.position_secs, snap.muted)
+                                        }
+                                        _ => (0.0, false),
+                                    };
+                                    let was_inline = self.active_inline_video.as_ref().is_some_and(|iv| {
+                                        iv.url == url
+                                            || msg_id
+                                                .as_ref()
+                                                .is_some_and(|id| iv.msg_id == *id)
+                                    });
+                                    if was_inline {
+                                        self.active_inline_video = None;
+                                    }
+                                    let temp_path = cached_video_path(&self.user_uin, &url);
                                     let is_cached = temp_path.exists()
-                                        && std::fs::metadata(&temp_path).map(|m| m.len() > 0).unwrap_or(false);
-                                    let cached_path = if is_cached { Some(temp_path.clone()) } else { None };
-
-                                    self.video_player = Some(VideoPlayerModal {
-                                        url: url.clone(),
+                                        && std::fs::metadata(&temp_path)
+                                            .map(|m| m.len() > 0)
+                                            .unwrap_or(false);
+                                    if !is_cached {
+                                        self.request_video_download(&url);
+                                        self.show_toast("⏳ Đang tải video…");
+                                    }
+                                    self.viewer_video_start_secs = handover_secs;
+                                    self.viewer_video_muted = handover_muted;
+                                    self.viewer_video_session = None;
+                                    self.viewer_video_tex = None;
+                                    self.viewer_video_error = None;
+                                    self.viewer_video_url = url.clone();
+                                    self.image_viewer = Some(ImageViewerModal {
+                                        tex_key: thumb_key.unwrap_or_default(),
+                                        hd_tex_key: None,
+                                        full_url: url.clone(),
                                         title,
                                         sender,
                                         time,
-                                        thumb_key,
-                                        is_downloaded: is_cached,
-                                        is_downloading: !is_cached,
-                                        play_on_download: !is_cached,
-                                        cached_path,
+                                        is_video_item: true,
+                                        video_url: Some(url),
+                                        duration_ms,
+                                        zoom: 1.0,
+                                        pan: Vec2::ZERO,
+                                        gallery: Vec::new(),
+                                        gallery_index: 0,
                                     });
-
-                                    if is_cached {
-                                        let _ = open_external_url(temp_path.to_str().unwrap_or(&url));
-                                        self.show_toast("🎬 Đang phát video bằng Windows Media Player…");
-                                    } else if !url.is_empty()
-                                        && (url.starts_with("http://") || url.starts_with("https://"))
-                                    {
-                                        self.show_toast("⏳ Đang tải video để phát…");
-                                        let url_clone = url.clone();
-                                        let target_path = temp_path;
-                                        std::thread::spawn(move || {
-                                            let Some(proxy) = worker::applied_proxy_blocking() else {
-                                                crate::logger::log_sync("video download: applied proxy unknown, not connecting");
-                                                return;
-                                            };
-                                            let rt = tokio::runtime::Builder::new_current_thread()
-                                                .enable_all()
-                                                .build();
-                                            if let Ok(rt) = rt {
-                                                rt.block_on(async {
-                                                    let client = crate::session::proxied_client_builder(proxy.as_deref())
-                                                        .and_then(|b| Ok(b.timeout(std::time::Duration::from_secs(60)).build()?));
-                                                    if client.is_err() {
-                                                        crate::logger::log_sync("video download: proxy_config");
-                                                    }
-                                                    if let Ok(client) = client {
-                                                        if let Ok(resp) = client.get(&url_clone).send().await {
-                                                            if resp.status().is_success() {
-                                                                if let Ok(bytes) = resp.bytes().await {
-                                                                    if !bytes.is_empty() {
-                                                                        let _ = std::fs::write(&target_path, &bytes);
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                });
-                                            }
-                                        });
+                                }
+                                BubbleAction::PlayVideoInline {
+                                    msg_id,
+                                    url,
+                                    title,
+                                    thumb_key: _thumb_key,
+                                    duration_ms: _duration_ms,
+                                } => {
+                                    let already = self
+                                        .active_inline_video
+                                        .as_ref()
+                                        .is_some_and(|iv| iv.msg_id == msg_id);
+                                    if already {
+                                        if let Some(iv) = &mut self.active_inline_video {
+                                            iv.session.toggle_play_pause();
+                                        }
+                                    } else {
+                                        self.active_inline_video = None;
+                                        let path = cached_video_path(&self.user_uin, &url);
+                                        let is_cached = path.exists()
+                                            && std::fs::metadata(&path)
+                                                .map(|m| m.len() > 0)
+                                                .unwrap_or(false);
+                                        if is_cached {
+                                            let session = crate::video_player::VideoPlaybackSession::open(
+                                                path,
+                                                0.0,
+                                                854,
+                                                false,
+                                                1.0,
+                                                ctx.clone(),
+                                            );
+                                            self.active_inline_video = Some(InlineVideoSession {
+                                                msg_id,
+                                                url,
+                                                title,
+                                                session,
+                                                tex: None,
+                                                start_secs: 0.0,
+                                                muted: false,
+                                                volume: 1.0,
+                                            });
+                                        } else {
+                                            self.pending_inline_video_url = Some(url.clone());
+                                            self.request_video_download(&url);
+                                        }
+                                    }
+                                }
+                                BubbleAction::ToggleInlineVideo { msg_id } => {
+                                    let matches = self
+                                        .active_inline_video
+                                        .as_ref()
+                                        .is_some_and(|iv| iv.msg_id == msg_id);
+                                    if matches {
+                                        if let Some(iv) = &mut self.active_inline_video {
+                                            iv.session.toggle_play_pause();
+                                        }
+                                    }
+                                }
+                                BubbleAction::SeekInlineVideo { msg_id, secs } => {
+                                    let matches = self
+                                        .active_inline_video
+                                        .as_ref()
+                                        .is_some_and(|iv| iv.msg_id == msg_id);
+                                    if matches {
+                                        if let Some(iv) = &mut self.active_inline_video {
+                                            iv.session.seek(secs);
+                                        }
+                                    }
+                                }
+                                BubbleAction::ToggleInlineMute { msg_id } => {
+                                    let matches = self
+                                        .active_inline_video
+                                        .as_ref()
+                                        .is_some_and(|iv| iv.msg_id == msg_id);
+                                    if matches {
+                                        if let Some(iv) = &mut self.active_inline_video {
+                                            let now_muted = !iv.session.snapshot().muted;
+                                            iv.session.set_muted(now_muted);
+                                            iv.muted = now_muted;
+                                        }
                                     }
                                 }
                                 BubbleAction::DownloadFile { url, file_name } => {

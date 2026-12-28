@@ -56,12 +56,12 @@ pub use crate::media::run_bounded_pipe_command;
 pub use i18n::UiLang;
 use messages::*;
 pub use messages::{
-    classify_oa_banner_state, compute_oa_banner_size, compute_oa_card_width,
+    classify_oa_banner_state, classify_video_click, compute_oa_banner_size, compute_oa_card_width,
     compute_video_thumb_size, cover_uv_for, extract_oa_card_view, image_file_preview_size,
     is_displayable_sender_name, media_source_size, normalize_oa_card_copy, oa_card_has_banner,
     parse_inline_md_runs, parse_inline_md_runs_for_message, photo_display_size,
     render_oa_card_for_test, resolve_oa_card_header, resolve_oa_card_primary_url,
-    voice_duration_secs, InlineMdRun, OaBannerState,
+    voice_duration_secs, InlineMdRun, OaBannerState, VideoClickZone,
 };
 pub use modals::{
     call_bottom_panel_height, clamp_progress_fraction, compute_call_incoming_columns,
@@ -2454,6 +2454,9 @@ struct ImageViewerModal {
     title: String,
     sender: String,
     time: String,
+    is_video_item: bool,
+    video_url: Option<String>,
+    duration_ms: Option<u64>,
     zoom: f32,
     pan: Vec2,
     /// Every photo of the open conversation, oldest first, for prev/next browsing.
@@ -2507,6 +2510,9 @@ struct GalleryPhoto {
     title: String,
     sender: String,
     time: String,
+    is_video: bool,
+    video_url: Option<String>,
+    duration_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -2527,6 +2533,26 @@ struct MapViewerModal {
     address: Option<String>,
     sender: String,
     time: String,
+}
+
+pub(super) struct InlineVideoSession {
+    pub msg_id: String,
+    pub url: String,
+    pub title: String,
+    pub session: crate::video_player::VideoPlaybackSession,
+    pub tex: Option<egui::TextureHandle>,
+    pub start_secs: f64,
+    pub muted: bool,
+    pub volume: f32,
+}
+
+pub(super) fn cached_video_path(user_uin: &str, url: &str) -> std::path::PathBuf {
+    let hash = crate::crypto::md5_hex(url);
+    crate::storage_manager::ensure_media_category_dir(
+        user_uin,
+        crate::storage_manager::MediaCategory::Videos,
+    )
+    .join(format!("zlite_video_{hash}.mp4"))
 }
 
 #[derive(Debug, Clone)]
@@ -3769,6 +3795,17 @@ pub struct ZaloGuiApp {
     next_print_request_id: u64,
     map_viewer: Option<MapViewerModal>,
     pub(crate) video_player: Option<VideoPlayerModal>,
+    pub(super) active_inline_video: Option<InlineVideoSession>,
+    pub(super) inline_video_downloads: HashMap<String, (u64, Option<u64>, u8)>,
+    pub(super) video_downloads_requested: HashSet<String>,
+    pub(super) viewer_video_session: Option<crate::video_player::VideoPlaybackSession>,
+    pub(super) viewer_video_url: String,
+    pub(super) viewer_video_tex: Option<egui::TextureHandle>,
+    pub(super) viewer_video_error: Option<String>,
+    pub(super) viewer_video_seek_drag: Option<f32>,
+    pub(super) viewer_video_start_secs: f64,
+    pub(super) viewer_video_muted: bool,
+    pub(super) pending_inline_video_url: Option<String>,
 
     info_drawer_open: bool,
     sidebar_collapsed: bool,
@@ -4492,6 +4529,17 @@ impl ZaloGuiApp {
             next_print_request_id: 0,
             map_viewer: None,
             video_player: None,
+            active_inline_video: None,
+            inline_video_downloads: HashMap::new(),
+            video_downloads_requested: HashSet::new(),
+            viewer_video_session: None,
+            viewer_video_url: String::new(),
+            viewer_video_tex: None,
+            viewer_video_error: None,
+            viewer_video_seek_drag: None,
+            viewer_video_start_secs: 0.0,
+            viewer_video_muted: false,
+            pending_inline_video_url: None,
             status_msg: "Trực tuyến · Sẵn sàng".into(),
             info_drawer_open: loaded_settings.info_drawer_open,
             sidebar_collapsed: false,
@@ -10469,9 +10517,82 @@ impl ZaloGuiApp {
                         self.upload_decoded_texture(ctx, key, image);
                     }
                 }
-                GuiEvent::VideoDownloadProgress { .. }
-                | GuiEvent::VideoDownloadReady { .. }
-                | GuiEvent::VideoDownloadFailed { .. } => {}
+                GuiEvent::VideoDownloadProgress {
+                    url,
+                    downloaded_bytes,
+                    total_bytes,
+                    percent,
+                } => {
+                    self.inline_video_downloads.insert(
+                        url,
+                        (downloaded_bytes, total_bytes, percent),
+                    );
+                }
+                GuiEvent::VideoDownloadReady { url, local_path } => {
+                    self.inline_video_downloads.remove(&url);
+                    self.video_downloads_requested.remove(&url);
+                    if self.viewer_video_url == url {
+                        self.viewer_video_error = None;
+                    }
+                    let inline_pending = self.active_inline_video.is_none()
+                        && self.pending_inline_video_url.as_deref() == Some(url.as_str());
+                    if inline_pending {
+                        self.pending_inline_video_url = None;
+                    }
+                    if inline_pending {
+                        let found = self
+                            .threads
+                            .get(self.selected_thread_index)
+                            .and_then(|t| {
+                                t.messages
+                                    .iter()
+                                    .find(|m| m.link_url.as_deref() == Some(url.as_str()))
+                                    .map(|m| {
+                                        (
+                                            m.id.clone(),
+                                            m.link_title
+                                                .clone()
+                                                .filter(|s| !s.is_empty())
+                                                .unwrap_or_else(|| "Video".to_string()),
+                                        )
+                                    })
+                            });
+                        if let Some((msg_id, title)) = found {
+                            let session = crate::video_player::VideoPlaybackSession::open(
+                                local_path.clone(),
+                                0.0,
+                                854,
+                                false,
+                                1.0,
+                                ctx.clone(),
+                            );
+                            self.active_inline_video = Some(InlineVideoSession {
+                                msg_id,
+                                url: url.clone(),
+                                title,
+                                session,
+                                tex: None,
+                                start_secs: 0.0,
+                                muted: false,
+                                volume: 1.0,
+                            });
+                        }
+                    }
+                }
+                GuiEvent::VideoDownloadFailed { url, error } => {
+                    self.inline_video_downloads.remove(&url);
+                    self.video_downloads_requested.remove(&url);
+                    if self.pending_inline_video_url.as_deref() == Some(url.as_str()) {
+                        self.pending_inline_video_url = None;
+                        self.show_toast(format!("Không tải được video: {error}"));
+                    }
+                    if self.active_inline_video.as_ref().is_some_and(|v| v.url == url) {
+                        self.active_inline_video = None;
+                    }
+                    if self.viewer_video_url == url {
+                        self.viewer_video_error = Some(error);
+                    }
+                }
                 GuiEvent::StickerImageReady { key, image } => {
                     self.failed_stickers.remove(&key);
                     if is_call_texture_key(&key) {

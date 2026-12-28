@@ -134,7 +134,7 @@ struct ProbeInfo {
     fps: f64,
 }
 
-fn parse_ffmpeg_probe(text: &str) -> Option<ProbeInfo> {
+pub fn parse_ffmpeg_probe_output(text: &str) -> Option<(f64, u32, u32, f64)> {
     let mut duration_secs = 0.0f64;
     if let Some(rest) = text.split("Duration: ").nth(1) {
         let token: String = rest
@@ -152,11 +152,14 @@ fn parse_ffmpeg_probe(text: &str) -> Option<ProbeInfo> {
     let mut width = 0u32;
     let mut height = 0u32;
     let mut fps = 0.0f64;
+    let mut fps_via_tbr = 0.0f64;
     for line in text.lines() {
         if !line.contains("Video:") {
             continue;
         }
-        for tok in line.split(|c: char| c.is_whitespace() || c == ',') {
+        let tokens: Vec<&str> =
+            line.split(|c: char| c.is_whitespace() || c == ',').collect();
+        for tok in &tokens {
             if let Some((a, b)) = tok.split_once('x') {
                 if let (Ok(w), Ok(h)) = (a.parse::<u32>(), b.parse::<u32>()) {
                     if w > 0 && h > 0 {
@@ -165,6 +168,9 @@ fn parse_ffmpeg_probe(text: &str) -> Option<ProbeInfo> {
                     }
                 }
             }
+        }
+        let mut prev: Option<&str> = None;
+        for tok in &tokens {
             if fps == 0.0 {
                 if let Some(num) = tok.strip_suffix("fps") {
                     if let Ok(v) = num.parse::<f64>() {
@@ -174,28 +180,50 @@ fn parse_ffmpeg_probe(text: &str) -> Option<ProbeInfo> {
                     }
                 }
             }
-        }
-        if fps == 0.0 {
-            for tok in line.split(|c: char| c.is_whitespace() || c == ',') {
+            if fps_via_tbr == 0.0 {
                 if let Some(num) = tok.strip_suffix("tbr") {
                     if let Ok(v) = num.parse::<f64>() {
+                        if v > 0.0 {
+                            fps_via_tbr = v;
+                        }
+                    }
+                }
+            }
+            if fps == 0.0 && *tok == "fps" {
+                if let Some(p) = prev {
+                    if let Ok(v) = p.parse::<f64>() {
                         if v > 0.0 {
                             fps = v;
                         }
                     }
                 }
             }
+            if fps_via_tbr == 0.0 && *tok == "tbr" {
+                if let Some(p) = prev {
+                    if let Ok(v) = p.parse::<f64>() {
+                        if v > 0.0 {
+                            fps_via_tbr = v;
+                        }
+                    }
+                }
+            }
+            prev = Some(tok);
         }
         break;
     }
     if width == 0 || height == 0 {
         return None;
     }
-    Some(ProbeInfo {
+    let fps = if fps > 0.0 { fps } else { fps_via_tbr };
+    Some((duration_secs, width, height, sanitize_fps(fps)))
+}
+
+fn parse_ffmpeg_probe(text: &str) -> Option<ProbeInfo> {
+    parse_ffmpeg_probe_output(text).map(|(duration_secs, width, height, fps)| ProbeInfo {
         duration_secs,
         width,
         height,
-        fps: sanitize_fps(fps),
+        fps,
     })
 }
 
@@ -229,6 +257,7 @@ pub struct VideoPlaybackSession {
     frame_slot: Arc<Mutex<Option<eframe::egui::ColorImage>>>,
     state: Arc<Mutex<SharedState>>,
     audio_flags: Arc<AudioFlags>,
+    playing_flag: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     decode_child: Arc<Mutex<Option<std::process::Child>>>,
     audio_child: Arc<Mutex<Option<std::process::Child>>>,
@@ -263,6 +292,7 @@ impl VideoPlaybackSession {
                 muted: AtomicBool::new(muted),
                 volume_bits: AtomicU32::new(sanitize_volume(volume).to_bits()),
             }),
+            playing_flag: Arc::new(AtomicBool::new(false)),
             stop: Arc::new(AtomicBool::new(false)),
             decode_child: Arc::new(Mutex::new(None)),
             audio_child: Arc::new(Mutex::new(None)),
@@ -289,6 +319,7 @@ impl VideoPlaybackSession {
         {
             let mut st = lock_recover(&session.state);
             st.playing = true;
+            session.playing_flag.store(true, Ordering::Relaxed);
             st.position_secs = start;
         }
         session.status = PlayerBackendStatus::Ready;
@@ -403,9 +434,18 @@ impl VideoPlaybackSession {
     }
 
     fn spawn_audio(&mut self, start_secs: f64) {
+        let is_playing = lock_recover(&self.state).playing;
+        self.playing_flag.store(is_playing, Ordering::Relaxed);
         let holder = Arc::clone(&self.audio_child);
         let stop = Arc::clone(&self.stop);
         let flags = Arc::clone(&self.audio_flags);
+        let playing = Arc::clone(&self.playing_flag);
+        let sample_rate = cpal::default_host()
+            .default_output_device()
+            .and_then(|d| d.default_output_config().ok())
+            .map(|c| c.sample_rate().0)
+            .filter(|&r| r > 0)
+            .unwrap_or(48000);
         let mut cmd = crate::media::ffmpeg_command();
         cmd.args([
             "-hide_banner",
@@ -423,7 +463,7 @@ impl VideoPlaybackSession {
             "-ac",
             "2",
             "-ar",
-            "48000",
+            &sample_rate.to_string(),
             "pipe:1",
         ])
         .stdin(std::process::Stdio::null())
@@ -444,7 +484,11 @@ impl VideoPlaybackSession {
         *lock_recover(&holder) = Some(child);
         self.audio_thread = Some(std::thread::spawn(move || {
             let buffer = Arc::new(Mutex::new(VecDeque::<f32>::new()));
-            let stream = build_audio_stream(Arc::clone(&buffer), Arc::clone(&flags));
+            let stream = build_audio_stream(
+                Arc::clone(&buffer),
+                Arc::clone(&flags),
+                Arc::clone(&playing),
+            );
             if let Some(s) = &stream {
                 let _ = s.play();
             }
@@ -452,6 +496,17 @@ impl VideoPlaybackSession {
             loop {
                 if stop.load(Ordering::Relaxed) {
                     break;
+                }
+                if !playing.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
+                {
+                    let len = lock_recover(&buffer).len();
+                    if len >= 96_000 {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
                 }
                 match stdout.read(&mut chunk) {
                     Ok(0) | Err(_) => break,
@@ -465,12 +520,7 @@ impl VideoPlaybackSession {
                         if samples.is_empty() {
                             continue;
                         }
-                        let mut buf = lock_recover(&buffer);
-                        buf.extend(samples);
-                        let excess = buf.len().saturating_sub(192_000);
-                        if excess > 0 {
-                            buf.drain(..excess);
-                        }
+                        lock_recover(&buffer).extend(samples);
                     }
                 }
             }
@@ -524,10 +574,12 @@ impl VideoPlaybackSession {
             self.spawn_audio(pos);
         }
         lock_recover(&self.state).playing = true;
+        self.playing_flag.store(true, Ordering::Relaxed);
     }
 
     pub fn pause(&mut self) {
         lock_recover(&self.state).playing = false;
+        self.playing_flag.store(false, Ordering::Relaxed);
     }
 
     pub fn toggle_play_pause(&mut self) {
@@ -548,6 +600,7 @@ impl VideoPlaybackSession {
             let mut st = lock_recover(&self.state);
             st.position_secs = target;
             st.ended = false;
+            self.playing_flag.store(st.playing, Ordering::Relaxed);
         }
         *lock_recover(&self.frame_slot) = None;
         self.spawn_decode(target);
@@ -567,6 +620,7 @@ impl VideoPlaybackSession {
     pub fn stop(&mut self) {
         self.stop_threads();
         lock_recover(&self.state).playing = false;
+        self.playing_flag.store(false, Ordering::Relaxed);
     }
 }
 
@@ -579,6 +633,7 @@ impl Drop for VideoPlaybackSession {
 fn build_audio_stream(
     buffer: Arc<Mutex<VecDeque<f32>>>,
     flags: Arc<AudioFlags>,
+    playing: Arc<AtomicBool>,
 ) -> Option<cpal::Stream> {
     let host = cpal::default_host();
     let device = host.default_output_device()?;
@@ -592,6 +647,10 @@ fn build_audio_stream(
         .build_output_stream(
             &stream_cfg,
             move |data: &mut [f32], _| {
+                if !playing.load(Ordering::Relaxed) {
+                    data.fill(0.0);
+                    return;
+                }
                 let vol = if flags.muted.load(Ordering::Relaxed) {
                     0.0
                 } else {

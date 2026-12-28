@@ -985,6 +985,10 @@ impl ChatMessage {
                 && (text == "[Tin nhắn đã thu hồi]" || text.starts_with("[Đã thu hồi]")))
     }
 
+    pub fn merge_from(&mut self, incoming: &Self) -> bool {
+        self.merge_message_metadata(incoming)
+    }
+
     pub fn merge_message_metadata(&mut self, incoming: &Self) -> bool {
         let allows_media = self.allows_media_restore();
         let previous_mentions = self.resolved_mention_uids.clone();

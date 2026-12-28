@@ -6551,20 +6551,35 @@ pub(super) fn photo_effective_url<'a>(
         .as_deref()
         .filter(|url| crate::chat::is_safe_external_image_url(url));
     let primary = photo_primary_url(msg).or(original)?;
-    let mut current = primary;
+    let mut ordered: [&str; 3] = [primary, primary, primary];
+    let mut count = 1usize;
     for candidate in [msg.link_url.as_deref(), original].into_iter().flatten() {
-        let key = crate::gui::thumb_cache_key(current);
-        if !crate::gui::is_sticker_fetch_exhausted(failed_stickers, &key) {
-            break;
-        }
-        if candidate != primary
-            && (crate::chat::is_zalo_photo_cdn_url(candidate)
+        if candidate == primary
+            || !(crate::chat::is_zalo_photo_cdn_url(candidate)
                 || crate::chat::is_safe_external_image_url(candidate))
+            || ordered[..count].contains(&candidate)
         {
-            current = candidate;
+            continue;
+        }
+        if count < ordered.len() {
+            ordered[count] = candidate;
+            count += 1;
         }
     }
-    Some(current)
+    for untried_only in [true, false] {
+        for &url in &ordered[..count] {
+            let key = crate::gui::thumb_cache_key(url);
+            let eligible = if untried_only {
+                !crate::gui::sticker_fetch_failed_once(failed_stickers, &key)
+            } else {
+                !crate::gui::is_sticker_fetch_exhausted(failed_stickers, &key)
+            };
+            if eligible {
+                return Some(url);
+            }
+        }
+    }
+    Some(primary)
 }
 
 /// Album run length per message in display order; see

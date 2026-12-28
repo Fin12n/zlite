@@ -3674,8 +3674,9 @@ impl ZaloGuiApp {
                         }
                     });
 
-                if let Some((idx, q_str, msg_id)) = clicked_msg_hit {
-                    self.switch_thread_with_draft(idx);
+                if let Some((idx, q_str, msg_id)) =
+                    clicked_msg_hit.filter(|(idx, _, _)| self.switch_thread_with_draft(*idx))
+                {
                     self.in_chat_search_open = true;
                     self.in_chat_search_focus_pending = true;
                     self.in_chat_search_query = q_str;
@@ -3714,57 +3715,60 @@ impl ZaloGuiApp {
                         });
                     } else {
                         let switched_thread = self.selected_thread_index != resolved_idx;
+                        let mut opened = true;
                         if switched_thread {
-                            self.switch_thread_with_draft(resolved_idx);
+                            opened = self.switch_thread_with_draft(resolved_idx);
                         }
-                        self.composer_focus_pending = true;
-                        self.user_engaged_active_thread = true;
-                        self.reaction_unread_counts.remove(&tid);
-                        if self.unread_counts.remove(&tid).is_some() {
-                            self.sync_window_title_unread(ctx);
-                        }
-                        // Lưu read-point để mở app lại không đếm lại (#119, #146).
-                        if let Some(t) = self.threads.get_mut(resolved_idx) {
-                            for m in &t.messages {
-                                if !m.id.is_empty() {
-                                    self.notified_msg_ids.insert(m.id.clone());
+                        if opened {
+                            self.composer_focus_pending = true;
+                            self.user_engaged_active_thread = true;
+                            self.reaction_unread_counts.remove(&tid);
+                            if self.unread_counts.remove(&tid).is_some() {
+                                self.sync_window_title_unread(ctx);
+                            }
+                            // Lưu read-point để mở app lại không đếm lại (#119, #146).
+                            if let Some(t) = self.threads.get_mut(resolved_idx) {
+                                for m in &t.messages {
+                                    if !m.id.is_empty() {
+                                        self.notified_msg_ids.insert(m.id.clone());
+                                    }
+                                }
+                                if let Some(mid) = crate::gui::advance_thread_read_point(t) {
+                                    self.persist_gui_db_write_async(
+                                        super::worker::GuiDbWrite::SetThreadRead {
+                                            thread_id: tid.clone(),
+                                            last_msg_id: mid,
+                                        },
+                                    );
                                 }
                             }
-                            if let Some(mid) = crate::gui::advance_thread_read_point(t) {
-                                self.persist_gui_db_write_async(
-                                    super::worker::GuiDbWrite::SetThreadRead {
-                                        thread_id: tid.clone(),
-                                        last_msg_id: mid,
-                                    },
-                                );
-                            }
-                        }
-                        self.maybe_send_seen_receipt(resolved_idx);
-                        let current_len = self
-                            .threads
-                            .get(resolved_idx)
-                            .map_or(0, |t| t.messages.len());
-                        // Startup/refresh only preloads `PRELOAD_MSGS` (20) messages per thread;
-                        // hydrate deeper once from SQLite (and cloud for groups/Cloud) on first open.
-                        let needs_history = crate::history_sync::should_auto_hydrate_thread(
-                            switched_thread,
-                            current_len,
-                            self.hydrated_threads.contains(&tid)
-                                || self.hydrating_threads.contains(&tid),
-                            self.history_reached_start.contains(&tid),
-                        );
-                        if needs_history {
-                            if let Some(tx) = WORKER_TX.get() {
-                                if tx
-                                    .send(WorkerCmd::LoadGroupHistory {
-                                        group_id: tid.clone(),
-                                        is_group,
-                                        have: current_len,
-                                        user_initiated: false,
-                                    })
-                                    .is_ok()
-                                {
-                                    self.hydrating_threads.insert(tid);
+                            self.maybe_send_seen_receipt(resolved_idx);
+                            let current_len = self
+                                .threads
+                                .get(resolved_idx)
+                                .map_or(0, |t| t.messages.len());
+                            // Startup/refresh only preloads `PRELOAD_MSGS` (20) messages per thread;
+                            // hydrate deeper once from SQLite (and cloud for groups/Cloud) on first open.
+                            let needs_history = crate::history_sync::should_auto_hydrate_thread(
+                                switched_thread,
+                                current_len,
+                                self.hydrated_threads.contains(&tid)
+                                    || self.hydrating_threads.contains(&tid),
+                                self.history_reached_start.contains(&tid),
+                            );
+                            if needs_history {
+                                if let Some(tx) = WORKER_TX.get() {
+                                    if tx
+                                        .send(WorkerCmd::LoadGroupHistory {
+                                            group_id: tid.clone(),
+                                            is_group,
+                                            have: current_len,
+                                            user_initiated: false,
+                                        })
+                                        .is_ok()
+                                    {
+                                        self.hydrating_threads.insert(tid);
+                                    }
                                 }
                             }
                         }
@@ -3942,8 +3946,9 @@ impl ZaloGuiApp {
                             }
                         }
                         ThreadCtxAction::OpenSchedule(idx) => {
-                            self.switch_thread_with_draft(idx);
-                            self.schedule_modal_open = true;
+                            if self.switch_thread_with_draft(idx) {
+                                self.schedule_modal_open = true;
+                            }
                         }
                         ThreadCtxAction::DeleteConv(idx, tid, tname, is_group, last_msg_id) => {
                             self.pending_delete_thread =
@@ -10987,7 +10992,12 @@ impl ZaloGuiApp {
                             }
                         }
                     }
-                    if self.voice_recorder.is_some() {
+                    let recording_here = self.voice_recorder.is_some()
+                        && self
+                            .voice_record_thread
+                            .as_deref()
+                            .is_none_or(|owner| owner == thread_id);
+                    if recording_here {
                         let mut voice_cancel = false;
                         let mut voice_send = false;
                         let (elapsed_s, rec_levels, rec_err) = self
@@ -10999,9 +11009,13 @@ impl ZaloGuiApp {
                             if let Some(rec) = self.voice_recorder.take() {
                                 rec.cancel();
                             }
+                            self.voice_record_thread = None;
+                            self.pending_voice_switch = None;
                             self.show_toast(err);
                         } else {
-                            if ui.input(|i| i.key_pressed(Key::Escape)) {
+                            if self.pending_voice_switch.is_none()
+                                && ui.input(|i| i.key_pressed(Key::Escape))
+                            {
                                 voice_cancel = true;
                             }
                             let level = crate::media::mic_level_permille();
@@ -11130,6 +11144,8 @@ impl ZaloGuiApp {
                                 if let Some(rec) = self.voice_recorder.take() {
                                     rec.cancel();
                                 }
+                                self.voice_record_thread = None;
+                                self.pending_voice_switch = None;
                                 self.show_toast("Đã hủy ghi âm");
                             }
                             if voice_send {
@@ -11173,6 +11189,7 @@ impl ZaloGuiApp {
                     }
                     if !self.pending_attachments.is_empty()
                         && self.image_viewer.is_none()
+                        && self.pending_voice_switch.is_none()
                         && self.pending_excel_paste.is_none()
                         && self.pending_unpin_confirm.is_none()
                         && ui.input(|i| i.key_pressed(Key::Escape))
@@ -11663,7 +11680,10 @@ impl ZaloGuiApp {
                                         self.show_toast("Đang tải lên và gửi nhanh…");
                                     }
                                 } else if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::PrepareAttachments { paths: dropped });
+                                    let _ = tx.send(WorkerCmd::PrepareAttachments {
+                                        paths: dropped,
+                                        thread_id: thread_id.clone(),
+                                    });
                                 }
                             }
 
@@ -11674,7 +11694,12 @@ impl ZaloGuiApp {
                                 self.begin_screenshot_capture(ui.ctx());
                                 #[cfg(not(target_os = "windows"))]
                                 if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::TriggerScreenshot);
+                                    let thread_id = self.composer_thread_id();
+                                    let generation = self.screenshot_capture_gen;
+                                    let _ = tx.send(WorkerCmd::TriggerScreenshot {
+                                        thread_id,
+                                        generation,
+                                    });
                                     self.show_toast("Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp");
                                 }
                             }
@@ -12384,6 +12409,7 @@ impl ZaloGuiApp {
                                     if let Some(tx) = WORKER_TX.get() {
                                         let _ = tx.send(WorkerCmd::PickAttachments {
                                             mode: super::attachments::PickMode::Images,
+                                            thread_id: thread_id.clone(),
                                         });
                                     }
                                 }
@@ -12559,7 +12585,10 @@ impl ZaloGuiApp {
                                 );
                                 if let Some(mode) = pick_mode {
                                     if let Some(tx) = WORKER_TX.get() {
-                                        let _ = tx.send(WorkerCmd::PickAttachments { mode });
+                                        let _ = tx.send(WorkerCmd::PickAttachments {
+                                            mode,
+                                            thread_id: thread_id.clone(),
+                                        });
                                     }
                                 }
 
@@ -12598,7 +12627,12 @@ impl ZaloGuiApp {
                                     self.begin_screenshot_capture(ui.ctx());
                                     #[cfg(not(target_os = "windows"))]
                                     if let Some(tx) = WORKER_TX.get() {
-                                        let _ = tx.send(WorkerCmd::TriggerScreenshot);
+                                        let thread_id = self.composer_thread_id();
+                                        let generation = self.screenshot_capture_gen;
+                                        let _ = tx.send(WorkerCmd::TriggerScreenshot {
+                                            thread_id,
+                                            generation,
+                                        });
                                         self.show_toast("Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp");
                                     }
                                 }
@@ -12619,7 +12653,11 @@ impl ZaloGuiApp {
                                     Vec2::new(30.0, 28.0),
                                     Sense::click(),
                                 );
-                                let mic_active = self.voice_recorder.is_some();
+                                let mic_active = self.voice_recorder.is_some()
+                                    && self
+                                        .voice_record_thread
+                                        .as_deref()
+                                        .is_none_or(|owner| owner == thread_id);
                                 if mic_resp.hovered() || mic_active {
                                     ui.painter().rect_filled(
                                         mic_rect,
@@ -14046,6 +14084,122 @@ impl ZaloGuiApp {
         self.render_poll_detail_modal(ctx, pal);
         self.render_create_poll_modal(ctx, pal);
 
+        if self.pending_voice_switch.is_some() && self.voice_recorder.is_some() {
+            let mut stay = false;
+            let mut cancel_and_switch = false;
+            let max_mw = (ctx.content_rect().width() - 32.0).clamp(260.0, 400.0);
+            egui::Window::new("Đang ghi âm")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .fixed_size(Vec2::new(max_mw, 0.0))
+                .frame(
+                    egui::Frame::NONE
+                        .fill(pal.bg_elevated)
+                        .corner_radius(CornerRadius::same(12))
+                        .stroke(Stroke::new(1.0_f32, pal.border))
+                        .inner_margin(Margin::same(18)),
+                )
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new("Bạn đang ghi âm ở hội thoại này.")
+                            .size(14.0)
+                            .color(pal.text_primary)
+                            .strong(),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(
+                            "Tiếp tục ghi âm tại đây, hoặc hủy bản ghi trước khi chuyển sang hội thoại khác.",
+                        )
+                        .size(12.5)
+                        .color(pal.text_secondary),
+                    );
+                    ui.add_space(14.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Tiếp tục ghi âm").color(pal.text_primary),
+                                )
+                                .fill(pal.bg_input)
+                                .stroke(Stroke::new(1.0_f32, pal.border))
+                                .corner_radius(CornerRadius::same(8))
+                                .min_size(Vec2::new(120.0, 32.0)),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            stay = true;
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Hủy ghi âm và chuyển")
+                                            .color(Color32::WHITE)
+                                            .strong(),
+                                    )
+                                    .fill(pal.danger)
+                                    .corner_radius(CornerRadius::same(8))
+                                    .min_size(Vec2::new(150.0, 32.0)),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                cancel_and_switch = true;
+                            }
+                        });
+                    });
+                });
+            if stay || ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.pending_voice_switch = None;
+            } else if cancel_and_switch {
+                if let Some(dest) = self.pending_voice_switch.take() {
+                    let ids: Vec<String> = self
+                        .threads
+                        .iter()
+                        .map(|thread| thread.id.clone())
+                        .collect();
+                    if let Some(next) = voice_switch_index(&ids, &dest) {
+                        self.cancel_voice_recording();
+                        if self.switch_thread_with_draft(next) {
+                            if let Some((tid, is_group, current_len)) =
+                                self.threads.get(self.selected_thread_index).map(|thread| {
+                                    (thread.id.clone(), thread.is_group, thread.messages.len())
+                                })
+                            {
+                                let needs_history = crate::history_sync::should_auto_hydrate_thread(
+                                    true,
+                                    current_len,
+                                    self.hydrated_threads.contains(&tid)
+                                        || self.hydrating_threads.contains(&tid),
+                                    self.history_reached_start.contains(&tid),
+                                );
+                                if needs_history {
+                                    if let Some(tx) = WORKER_TX.get() {
+                                        if tx
+                                            .send(WorkerCmd::LoadGroupHistory {
+                                                group_id: tid.clone(),
+                                                is_group,
+                                                have: current_len,
+                                                user_initiated: false,
+                                            })
+                                            .is_ok()
+                                        {
+                                            self.hydrating_threads.insert(tid);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if self.pending_voice_switch.is_some() {
+            self.pending_voice_switch = None;
+        }
+
         if let Some((del_idx, del_tid, del_name, del_is_group, del_last_id)) =
             self.pending_delete_thread.clone()
         {
@@ -14120,6 +14274,8 @@ impl ZaloGuiApp {
                 });
             if confirmed_delete {
                 self.delete_local_thread_async(&del_tid);
+                let selected_id = self.composer_thread_id();
+                let removed_open = selected_id == del_tid;
                 if let Some(pos) = self.threads.iter().position(|t| t.id == del_tid).or_else(|| {
                     if del_idx < self.threads.len() {
                         Some(del_idx)
@@ -14128,11 +14284,14 @@ impl ZaloGuiApp {
                     }
                 }) {
                     self.threads.remove(pos);
-                    if self.selected_thread_index >= self.threads.len() && !self.threads.is_empty()
-                    {
-                        self.selected_thread_index = self.threads.len() - 1;
-                    }
+                    let ids: Vec<String> = self.threads.iter().map(|thread| thread.id.clone()).collect();
+                    self.selected_thread_index = crate::gui::selected_index_after_removal(
+                        &ids,
+                        &selected_id,
+                        self.selected_thread_index,
+                    );
                 }
+                self.drop_removed_thread_media(&del_tid, removed_open);
                 if let Some(tx) = WORKER_TX.get() {
                     let _ = tx.send(WorkerCmd::DeleteThread {
                         thread_id: del_tid,
@@ -14227,6 +14386,8 @@ impl ZaloGuiApp {
                 });
             if confirmed_leave {
                 self.delete_local_thread_async(&del_tid);
+                let selected_id = self.composer_thread_id();
+                let removed_open = selected_id == del_tid;
                 if let Some(pos) = self.threads.iter().position(|t| t.id == del_tid).or_else(|| {
                     if del_idx < self.threads.len() {
                         Some(del_idx)
@@ -14235,10 +14396,14 @@ impl ZaloGuiApp {
                     }
                 }) {
                     self.threads.remove(pos);
-                    if self.selected_thread_index >= self.threads.len() && !self.threads.is_empty() {
-                        self.selected_thread_index = self.threads.len() - 1;
-                    }
+                    let ids: Vec<String> = self.threads.iter().map(|thread| thread.id.clone()).collect();
+                    self.selected_thread_index = crate::gui::selected_index_after_removal(
+                        &ids,
+                        &selected_id,
+                        self.selected_thread_index,
+                    );
                 }
+                self.drop_removed_thread_media(&del_tid, removed_open);
                 if let Some(tx) = WORKER_TX.get() {
                     let _ = tx.send(WorkerCmd::LeaveGroup {
                         uin: self.user_uin.clone(),
@@ -15472,9 +15637,17 @@ impl ZaloGuiApp {
         if self.voice_recorder.is_some() {
             return;
         }
+        let Some(thread) = self.threads.get(self.selected_thread_index) else {
+            self.show_toast("Chọn một hội thoại trước khi ghi âm");
+            return;
+        };
+        let thread_id = thread.id.clone();
+        let is_group = thread.is_group;
         match crate::audio::VoiceRecorder::start() {
             Ok(rec) => {
                 self.voice_recorder = Some(rec);
+                self.voice_record_thread = Some(thread_id);
+                self.voice_record_is_group = is_group;
                 self.show_toast("Đang thu âm — bấm Gửi hoặc nhấn Esc để hủy");
             }
             Err(e) => {
@@ -15488,6 +15661,14 @@ impl ZaloGuiApp {
         let Some(rec) = self.voice_recorder.take() else {
             return;
         };
+        let to_id = voice_send_thread(self.voice_record_thread.as_deref(), thread_id).to_string();
+        let send_group = if self.voice_record_thread.is_some() {
+            self.voice_record_is_group
+        } else {
+            is_group
+        };
+        self.voice_record_thread = None;
+        self.pending_voice_switch = None;
         match rec.stop_for_encoding() {
             Ok((samples, duration_secs)) => {
                 let mm = duration_secs / 60;
@@ -15496,8 +15677,8 @@ impl ZaloGuiApp {
                 if let Some(tx) = WORKER_TX.get() {
                     if tx
                         .send(WorkerCmd::SendVoicePcm {
-                            to_id: thread_id.to_string(),
-                            is_group,
+                            to_id,
+                            is_group: send_group,
                             samples,
                             duration_secs,
                         })

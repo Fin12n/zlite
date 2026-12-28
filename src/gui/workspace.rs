@@ -42,6 +42,26 @@ pub fn filter_quick_message_candidates(
         .collect()
 }
 
+/// Vertical prefetch margin (logical pixels) above and below the chat stream viewport
+/// within which off-screen rows may still enqueue media fetches (#432).
+pub const CHAT_MEDIA_PREFETCH_MARGIN_PX: f32 = 600.0;
+
+/// Returns `true` when a message row starting at `row_top_y` is inside or near `clip_rect`
+/// so off-screen messages in long group chats do not flood `media_decode_sem` (#432).
+pub fn is_row_near_viewport(row_top_y: f32, clip_rect: Rect, margin_px: f32) -> bool {
+    if !row_top_y.is_finite()
+        || !clip_rect.min.y.is_finite()
+        || !clip_rect.max.y.is_finite()
+        || clip_rect.height() <= 0.0
+    {
+        return true;
+    }
+    let m = margin_px.max(0.0);
+    let max_row_height_allowance = 600.0;
+    row_top_y >= clip_rect.min.y - m - max_row_height_allowance
+        && row_top_y <= clip_rect.max.y + m
+}
+
 /// Options for [`render_chat_stream_frame`].
 pub struct ChatStreamFrameOpts<'a> {
     pub central_rect: Rect,
@@ -329,29 +349,12 @@ pub(crate) fn compute_thread_row_reserved_right(
     9.0 + time_w + 10.0 + pin_w + mute_w + 6.0
 }
 
-fn trim_hhmmss_fallback(fallback: &str) -> &str {
-    let b = fallback.as_bytes();
-    if b.len() == 8
-        && b[2] == b':'
-        && b[5] == b':'
-        && b[0].is_ascii_digit()
-        && b[1].is_ascii_digit()
-        && b[3].is_ascii_digit()
-        && b[4].is_ascii_digit()
-        && b[6].is_ascii_digit()
-        && b[7].is_ascii_digit()
-    {
-        &fallback[..5]
-    } else {
-        fallback
-    }
-}
-
-pub(crate) fn format_sidebar_time(ts_raw: i64, now_unix_secs: i64, fallback: &str) -> String {
+/// Format a sidebar thread activity timestamp relative to `now_unix_secs`.
+/// Returns an empty string when `ts_raw <= 0` so stale group-fetch clock strings are hidden.
+pub fn format_sidebar_time(ts_raw: i64, now_unix_secs: i64, _fallback: &str) -> String {
     use chrono::{Datelike, Timelike};
-    let clean_fb = trim_hhmmss_fallback(fallback);
     if ts_raw <= 0 {
-        return clean_fb.to_string();
+        return String::new();
     }
     let secs = if ts_raw > 10_000_000_000 {
         ts_raw / 1000
@@ -362,7 +365,7 @@ pub(crate) fn format_sidebar_time(ts_raw: i64, now_unix_secs: i64, fallback: &st
         chrono::DateTime::from_timestamp(secs, 0),
         chrono::DateTime::from_timestamp(now_unix_secs, 0),
     ) else {
-        return clean_fb.to_string();
+        return String::new();
     };
     let dt = utc_dt.with_timezone(&chrono::Local);
     let now_dt = now_utc.with_timezone(&chrono::Local);
@@ -2533,12 +2536,7 @@ impl ZaloGuiApp {
                                     t.is_group,
                                     &self.settings.pinned_threads,
                                 );
-                            let latest_ts = t
-                                .messages
-                                .iter()
-                                .map(|m| normalize_ts_ms(m.ts))
-                                .max()
-                                .unwrap_or(0);
+                            let latest_ts = t.sidebar_activity_ts();
                             (idx, is_pinned, latest_ts)
                         })
                         .collect();
@@ -2857,7 +2855,7 @@ impl ZaloGuiApp {
                                     text_left
                                 };
                                 let row_time = format_sidebar_time(
-                                    t.messages.last().map(|m| m.ts).unwrap_or(0),
+                                    t.sidebar_activity_ts(),
                                     now_unix,
                                     &t.time,
                                 );
@@ -3719,6 +3717,7 @@ impl ZaloGuiApp {
                         if switched_thread {
                             self.switch_thread_with_draft(resolved_idx);
                         }
+                        self.composer_focus_pending = true;
                         self.user_engaged_active_thread = true;
                         self.reaction_unread_counts.remove(&tid);
                         if self.unread_counts.remove(&tid).is_some() {
@@ -7737,7 +7736,18 @@ impl ZaloGuiApp {
                                         );
                                     }
 
-                                    if !is_cloud_thread && !is_system_thread && !is_self_thread {
+                                    let group_exited = is_group
+                                        && self
+                                            .threads
+                                            .get(self.selected_thread_index)
+                                            .is_some_and(|t| {
+                                                t.presentation.group_exit_reason.is_some()
+                                            });
+                                    if !is_cloud_thread
+                                        && !is_system_thread
+                                        && !is_self_thread
+                                        && !group_exited
+                                    {
                                     let vid_btn_w = if is_group && !header_narrow { 96.0 } else { btn_sz };
                                     let (vid_rect, vid_resp) = ui.allocate_exact_size(
                                         Vec2::new(vid_btn_w, if header_narrow { btn_sz } else { 32.0 }),
@@ -8348,7 +8358,7 @@ impl ZaloGuiApp {
                         })
                         .unwrap_or_default();
 
-                    let mut unpin_banner_req: Option<(Option<usize>, String, String)> = None;
+                    let mut unpin_banner_req: Option<(Option<usize>, String, String, String)> = None;
                     let mut jump_banner_id: Option<String> = None;
                     if !pinned_items.is_empty() {
                         let pin_expand_id = Id::new(("pin_banner_expanded", thread_id.as_str()));
@@ -8486,6 +8496,7 @@ impl ZaloGuiApp {
                                                                 top.msg_idx,
                                                                 top.jump_id.clone(),
                                                                 top.topic_id.clone(),
+                                                                top.preview.clone(),
                                                             ));
                                                         }
 
@@ -8753,6 +8764,8 @@ impl ZaloGuiApp {
                                                                                         .clone(),
                                                                                     item.topic_id
                                                                                         .clone(),
+                                                                                    item.preview
+                                                                                        .clone(),
                                                                                 ));
                                                                         }
                                                                     },
@@ -8780,48 +8793,34 @@ impl ZaloGuiApp {
                     if let Some(target_id) = jump_banner_id {
                         self.group_jump_pending = Some((thread_id.clone(), target_id));
                     }
-                    if let Some((uidx, msg_id, topic_id)) = unpin_banner_req {
-                        let mut unpin_msg = ChatMessage {
-                            id: msg_id.clone(),
-                            board_topic_id: topic_id.clone(),
-                            ..Default::default()
-                        };
-                        let mut delta = None;
-                        if let Some(t) = self.threads.get_mut(self.selected_thread_index) {
-                            let updated =
-                                if let Some(real) = uidx.and_then(|i| t.messages.get_mut(i)) {
-                                    real.is_pinned = false;
-                                    Some(real.clone())
-                                } else {
-                                    None
-                                };
-                            if let Some(u) = updated {
-                                unpin_msg = u.clone();
-                                delta = Some(t.delta_clone(vec![u]));
+                    if let Some((uidx, msg_id, topic_id, banner_preview)) = unpin_banner_req {
+                        let unpin_msg = self
+                            .threads
+                            .get(self.selected_thread_index)
+                            .and_then(|t| uidx.and_then(|i| t.messages.get(i)).cloned())
+                            .unwrap_or_else(|| ChatMessage {
+                                id: msg_id.clone(),
+                                board_topic_id: topic_id.clone(),
+                                text: banner_preview.clone(),
+                                ..Default::default()
+                            });
+                        let preview = if !banner_preview.trim().is_empty() {
+                            banner_preview
+                        } else {
+                            let p = unpin_msg.text.trim().replace('\n', " ");
+                            if p.is_empty() {
+                                "[Tin nhắn đã ghim]".to_string()
+                            } else {
+                                p
                             }
-                        }
-                        if let Some(list) = self.board_pins_by_thread.get_mut(&thread_id) {
-                            list.retain(|topic| {
-                                !((!topic_id.is_empty() && topic.id == topic_id)
-                                    || (!msg_id.is_empty()
-                                        && topic.msg_ids.iter().any(|id| id == &msg_id)))
-                            });
-                        }
-                        self.status_msg = "Đang bỏ ghim tin nhắn…".into();
-                        if let Some(tx) = WORKER_TX.get() {
-                            let _ = tx.send(WorkerCmd::PinMessage {
-                                epoch: self.active_account_epoch,
-                                thread_id: thread_id.clone(),
-                                is_group,
-                                msg: unpin_msg,
-                                pin: false,
-                                topic_id,
-                            });
-                        }
-                        if let Some(d) = delta {
-                            self.persist_message_delta_async(vec![d]);
-                        }
-                        self.persist_threads_async();
+                        };
+                        self.pending_unpin_confirm = Some(PendingUnpinAction {
+                            thread_id: thread_id.clone(),
+                            is_group,
+                            msg: unpin_msg,
+                            topic_id,
+                            preview,
+                        });
                     }
 
                     // 1c-0. GitHub Release Update Available Notification Banner
@@ -9139,6 +9138,10 @@ impl ZaloGuiApp {
 
                     let posting_restricted = self.threads.get(self.selected_thread_index)
                         .is_some_and(|thread| thread.is_group && thread.presentation.posting_restricted == Some(true));
+                    let group_exit_reason = self.threads.get(self.selected_thread_index)
+                        .filter(|thread| thread.is_group)
+                        .and_then(|thread| thread.presentation.group_exit_reason);
+                    let composer_locked = posting_restricted || group_exit_reason.is_some();
 
                     let composer_id = Id::new(("chat_composer_input", &thread_id));
                     let mut composer_cursor_char =
@@ -9213,7 +9216,8 @@ impl ZaloGuiApp {
                         || self.edit_history_open.is_some()
                         || self.pending_delete_thread.is_some()
                         || self.pending_leave_group.is_some()
-                        || self.pending_excel_paste.is_some();
+                        || self.pending_excel_paste.is_some()
+                        || self.pending_unpin_confirm.is_some();
                     if !mention_candidates.is_empty()
                         && composer_focused
                         && !chat_modal_open
@@ -9236,7 +9240,7 @@ impl ZaloGuiApp {
                         self.composer_focus_pending = true;
                     }
 
-                    let contextual_stickers = if posting_restricted
+                    let contextual_stickers = if composer_locked
                         || !mention_candidates.is_empty()
                         || !emoji_candidates.is_empty()
                     {
@@ -9247,7 +9251,7 @@ impl ZaloGuiApp {
                     } else {
                         self.resolve_contextual_sticker_suggestions(ctx)
                     };
-                    let composer_link_preview = if posting_restricted {
+                    let composer_link_preview = if composer_locked {
                         None
                     } else {
                         self.resolve_composer_link_preview(ctx)
@@ -9265,7 +9269,7 @@ impl ZaloGuiApp {
                         .scheduled_items
                         .iter()
                         .any(|s| s.thread_id == thread_id);
-                    let picker_reserve = if posting_restricted {
+                    let picker_reserve = if composer_locked {
                         0.0
                     } else {
                         (if self.replying_to.is_some() { 52.0 } else { 0.0 })
@@ -9356,9 +9360,9 @@ impl ZaloGuiApp {
                         .map(|seg| seg.chars().count().div_ceil(approx_chars_per_line).max(1))
                         .sum::<usize>()
                         .clamp(1, 5);
-                    let composer_extra_h = if posting_restricted { 0.0 } else { (composer_lines.saturating_sub(1) as f32) * 20.0 };
-                    let base_composer_h = if posting_restricted { 64.0 } else { COMPOSER_BASE_HEIGHT };
-                    let toolbar_extra_h = if posting_restricted {
+                    let composer_extra_h = if composer_locked { 0.0 } else { (composer_lines.saturating_sub(1) as f32) * 20.0 };
+                    let base_composer_h = if composer_locked { 64.0 } else { COMPOSER_BASE_HEIGHT };
+                    let toolbar_extra_h = if composer_locked {
                         0.0
                     } else {
                         compute_composer_toolbar_extra_height(
@@ -9722,7 +9726,8 @@ impl ZaloGuiApp {
                                                 || self.edit_history_open.is_some()
                                                 || self.poll_detail_modal.is_some()
                                                 || self.create_poll_modal.is_some()
-                                                || self.pending_excel_paste.is_some();
+                                                || self.pending_excel_paste.is_some()
+                                                || self.pending_unpin_confirm.is_some();
                                             ctx.data_mut(|d| {
                                                 d.insert_temp(
                                                     Id::new("pref_double_click_to_reply"),
@@ -9779,7 +9784,15 @@ impl ZaloGuiApp {
                                                     ui.add_space(10.0);
                                                 }
 
-                                                let row = ui.scope(|ui| {
+                                                let row_near_viewport = row_holds_jump
+                                                    || is_row_near_viewport(
+                                                        ui.cursor().top(),
+                                                        ui.clip_rect(),
+                                                        CHAT_MEDIA_PREFETCH_MARGIN_PX,
+                                                    );
+                                                let row = crate::gui::with_media_fetch_allowed(
+                                                    row_near_viewport,
+                                                    || ui.scope(|ui| {
                                                     if is_system_notice_message(msg) {
                                                         render_system_notice_pill(ui, msg, pal);
                                                         ui.add_space(6.0);
@@ -9944,7 +9957,7 @@ impl ZaloGuiApp {
                                                         16.0
                                                     };
                                                     ui.add_space(space);
-                                                });
+                                                }));
                                                 if row_holds_jump {
                                                     // Highlight the whole album, but scroll to the quoted photo:
                                                     // an expanded album can be taller than the view.
@@ -10117,25 +10130,69 @@ impl ZaloGuiApp {
                                     self.composer_focus_pending = true;
                                 }
                                 BubbleAction::JumpToQuoted(reference) => {
-                                    let index = self
+                                    let mut index = self
                                         .threads
                                         .get(self.selected_thread_index)
                                         .and_then(|thread| {
-                                            crate::message_navigation::unique_reference_index(&thread.messages, &reference)
+                                            crate::message_navigation::unique_reference_index(
+                                                &thread.messages,
+                                                &reference,
+                                            )
                                         });
-                                    if index.is_some() {
+                                    if index.is_none()
+                                        && !reference.trim().is_empty()
+                                        && crate::account_manager::is_safe_uin(&self.user_uin)
+                                    {
+                                        let db =
+                                            crate::store::db_path_for_account(&self.user_uin);
+                                        if let Ok(store) = crate::store::MessageStore::open(&db) {
+                                            if let Some(thread) =
+                                                self.threads.get_mut(self.selected_thread_index)
+                                            {
+                                                if store
+                                                    .hydrate_thread_for_reference(
+                                                        thread,
+                                                        &reference,
+                                                        30,
+                                                    )
+                                                    .unwrap_or(false)
+                                                {
+                                                    index = crate::message_navigation::unique_reference_index(
+                                                        &thread.messages,
+                                                        &reference,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if let Some(target_idx) = index {
+                                        if let Some(thread) =
+                                            self.threads.get(self.selected_thread_index)
+                                        {
+                                            if self.chat_render_window.0 != thread_id {
+                                                self.chat_render_window =
+                                                    (thread_id.clone(), CHAT_RENDER_STEP);
+                                            }
+                                            self.chat_render_window.1 =
+                                                crate::message_navigation::render_limit_for_target(
+                                                    self.chat_render_window.1,
+                                                    thread.messages.len(),
+                                                    target_idx,
+                                                );
+                                        }
                                         self.filter_starred_only = false;
                                         self.in_chat_search_open = false;
                                         self.in_chat_search_query.clear();
-                                        self.quote_jump = Some(QuoteJump {
-                                            thread_id: thread_id.clone(),
+                                        self.quote_jump = Some(QuoteJump::new(
+                                            thread_id.clone(),
                                             reference,
-                                            highlight_until: std::time::Instant::now() + std::time::Duration::from_secs(3),
-                                            scroll_pending: true,
-                                        });
+                                            Duration::from_secs(3),
+                                        ));
                                         ctx.request_repaint();
                                     } else {
-                                        self.show_toast("Chưa có tin nhắn gốc đã tải với ID duy nhất. Hãy tải thêm lịch sử rồi thử lại.");
+                                        self.show_toast(
+                                            "Chưa có tin nhắn gốc đã tải với ID duy nhất. Hãy tải thêm lịch sử rồi thử lại.",
+                                        );
                                     }
                                 }
                                 BubbleAction::Forward => {
@@ -10169,6 +10226,32 @@ impl ZaloGuiApp {
                                     }
                                 }
                                 BubbleAction::TogglePin | BubbleAction::ToggleStar => {
+                                    let pending_unpin = if action == BubbleAction::TogglePin {
+                                        self.threads
+                                            .get(self.selected_thread_index)
+                                            .and_then(|t| t.messages.get(idx))
+                                            .filter(|real| real.is_pinned)
+                                            .map(|real| {
+                                                let p = real.text.trim().replace('\n', " ");
+                                                let preview = if p.is_empty() {
+                                                    "[Tin nhắn đã ghim]".to_string()
+                                                } else {
+                                                    p
+                                                };
+                                                PendingUnpinAction {
+                                                    thread_id: thread_id.clone(),
+                                                    is_group,
+                                                    topic_id: real.board_topic_id.clone(),
+                                                    msg: real.clone(),
+                                                    preview,
+                                                }
+                                            })
+                                    } else {
+                                        None
+                                    };
+                                    if let Some(pending) = pending_unpin {
+                                        self.pending_unpin_confirm = Some(pending);
+                                    } else {
                                     let mut pin_now = false;
                                     let mut topic_id = String::new();
                                     let mut star_sync: Option<(String, String, bool)> = None;
@@ -10244,6 +10327,7 @@ impl ZaloGuiApp {
                                     }
                                     if let Some(d) = delta {
                                         self.persist_message_delta_async(vec![d]);
+                                    }
                                     }
                                 }
                                 BubbleAction::EditMessage => {
@@ -10656,7 +10740,8 @@ impl ZaloGuiApp {
                         }
                     }
 
-                    if posting_restricted {
+                    if composer_locked {
+                        self.composer_focus_pending = false;
                         let restricted_w = (central_rect.width() - 28.0).max(0.0);
                         egui::Frame::NONE
                             .fill(pal.bg_sidebar)
@@ -10666,10 +10751,43 @@ impl ZaloGuiApp {
                                 ui.set_width(restricted_w);
                                 ui.set_max_width(restricted_w);
                                 ui.vertical_centered(|ui| {
-                                    let notice = if self.settings.language == "English" {
-                                        "Only group owners and deputies can send messages to this group"
-                                    } else {
-                                        "Chỉ trưởng/phó nhóm được gửi tin nhắn vào nhóm"
+                                    let is_en = self.settings.language == "English";
+                                    let notice = match group_exit_reason {
+                                        Some(crate::chat::GroupExitReason::Disbanded) => {
+                                            if is_en {
+                                                "This group has been disbanded. You can no longer send messages."
+                                            } else {
+                                                "Nhóm đã được giải tán. Bạn không thể gửi tin nhắn vào nhóm này."
+                                            }
+                                        }
+                                        Some(crate::chat::GroupExitReason::Removed) => {
+                                            if is_en {
+                                                "You were removed from this group and can no longer send messages."
+                                            } else {
+                                                "Bạn đã bị xóa khỏi nhóm và không thể gửi tin nhắn."
+                                            }
+                                        }
+                                        Some(crate::chat::GroupExitReason::Blocked) => {
+                                            if is_en {
+                                                "You were blocked from this group and can no longer send messages."
+                                            } else {
+                                                "Bạn đã bị chặn khỏi nhóm và không thể gửi tin nhắn."
+                                            }
+                                        }
+                                        Some(crate::chat::GroupExitReason::Left) => {
+                                            if is_en {
+                                                "You left this group and can no longer send messages."
+                                            } else {
+                                                "Bạn đã rời khỏi nhóm và không thể gửi tin nhắn."
+                                            }
+                                        }
+                                        None => {
+                                            if is_en {
+                                                "Only group owners and deputies can send messages to this group"
+                                            } else {
+                                                "Chỉ trưởng/phó nhóm được gửi tin nhắn vào nhóm"
+                                            }
+                                        }
                                     };
                                     ui.label(RichText::new(notice).color(pal.text_secondary).size(14.0));
                                 });
@@ -11056,6 +11174,7 @@ impl ZaloGuiApp {
                     if !self.pending_attachments.is_empty()
                         && self.image_viewer.is_none()
                         && self.pending_excel_paste.is_none()
+                        && self.pending_unpin_confirm.is_none()
                         && ui.input(|i| i.key_pressed(Key::Escape))
                     {
                         self.pending_attachments.clear();

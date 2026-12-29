@@ -1675,14 +1675,18 @@ impl ZaloGuiApp {
                                 if btn_primary(ui, "Tạo bình chọn", pal).clicked() {
                                     if let Some(tx) = WORKER_TX.get() {
                                         let _ = tx.send(WorkerCmd::CreatePoll {
+                                            epoch: self.active_account_epoch,
                                             group_id: group_id.clone(),
-                                            question: self.zf.poll_question.trim().to_string(),
-                                            options: valid_opts,
-                                            allow_multi_choices: self.zf.poll_multi_choice,
-                                            allow_add_new_option: self.zf.poll_allow_add,
-                                            is_anonymous: self.zf.poll_anonymous,
-                                            expired_time: 0,
-                                            pin_act: self.zf.poll_pin,
+                                            input: crate::poll::CreatePollInput {
+                                                question: self.zf.poll_question.trim().to_string(),
+                                                options: valid_opts,
+                                                expired_time: 0,
+                                                pin_act: self.zf.poll_pin,
+                                                allow_multi_choices: self.zf.poll_multi_choice,
+                                                allow_add_new_option: self.zf.poll_allow_add,
+                                                is_anonymous: self.zf.poll_anonymous,
+                                                is_hide_vote_preview: false,
+                                            },
                                         });
                                     }
                                     toast_msg = Some("Đang tạo bình chọn nhóm…".to_string());

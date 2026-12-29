@@ -39,3 +39,4 @@
 ## 7. `.github/workflows/pages.yml`
 
 - Bỏ trigger `push:` và `release:`; chỉ giữ `on:\n  workflow_dispatch:` để GitHub Pages không tự chạy/đỏ mỗi lần push.
+- Sprint 11 (bổ sung): thêm lại `release:\n    types: [published, edited]` bên cạnh `workflow_dispatch:` để pass test `#442` (`issue442_landing_auto_fetches_github_releases_and_updates_beta_fallback`) mà vẫn không tự chạy khi push lên `main`.

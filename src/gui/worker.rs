@@ -1805,17 +1805,6 @@ static BACKUP_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 pub(crate) static WORKER_TX: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<WorkerCmd>> =
     std::sync::OnceLock::new();
 
-/// The proxy applied to the live session (`Some(None)` = direct), asked from the worker.
-/// `None` when the worker does not answer in time: the caller must then not connect at all.
-/// Blocks; call it only from a background thread, never from the UI thread.
-pub(super) fn applied_proxy_blocking() -> Option<Option<String>> {
-    let (reply, answer) = std::sync::mpsc::sync_channel(1);
-    WORKER_TX
-        .get()?
-        .send(WorkerCmd::QueryAppliedProxy { reply })
-        .ok()?;
-    answer.recv_timeout(Duration::from_secs(10)).ok()
-}
 
 static QR_LOGIN_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

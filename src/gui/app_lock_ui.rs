@@ -472,7 +472,7 @@ fn load_ctx_temp<T: Clone + Default + Send + Sync + 'static>(
     ctx: &egui::Context,
     key: &str,
 ) -> T {
-    ctx.data(|d| d.get_temp::<T>(Id::new(key)).unwrap_or_default())
+    ctx.data(|d| d.get_temp::<T>(Id::unique(key)).unwrap_or_default())
 }
 
 /// Store a typed temporary UI state in `egui::Context` data store.
@@ -481,15 +481,15 @@ fn save_ctx_temp<T: Clone + Send + Sync + 'static>(
     key: &str,
     val: T,
 ) {
-    ctx.data_mut(|d| d.insert_temp(Id::new(key), val));
+    ctx.data_mut(|d| d.insert_temp(Id::unique(key), val));
 }
 
 /// Scrub all transient app-lock UI state (`setup_modal`, `settings_form_ui`, `unlock_show`) on lock.
 fn scrub_transient_ctx_state(ctx: &egui::Context) {
     ctx.data_mut(|d| {
-        d.remove_temp::<AppLockSetupModalState>(Id::new(APP_LOCK_SETUP_STATE_KEY));
-        d.remove_temp::<AppLockSettingsFormUi>(Id::new(APP_LOCK_SETTINGS_UI_KEY));
-        d.remove_temp::<bool>(Id::new(APP_LOCK_UNLOCK_SHOW_KEY));
+        d.remove_temp::<AppLockSetupModalState>(Id::unique(APP_LOCK_SETUP_STATE_KEY));
+        d.remove_temp::<AppLockSettingsFormUi>(Id::unique(APP_LOCK_SETTINGS_UI_KEY));
+        d.remove_temp::<bool>(Id::unique(APP_LOCK_UNLOCK_SHOW_KEY));
     });
 }
 
@@ -683,7 +683,7 @@ fn render_passcode_field(
     show_passcode: &mut bool,
     request_focus: bool,
 ) -> FieldOutput {
-    let field_id = Id::new(id_salt);
+    let field_id = Id::unique(id_salt);
     let had_focus = ui.memory(|m| m.has_focus(field_id));
     let enter_in_frame = ui.input(|i| i.key_pressed(Key::Enter));
     let mut out = FieldOutput::default();
@@ -773,7 +773,7 @@ fn render_pin4_entry(
     request_focus: bool,
     centered_lock_layout: bool,
 ) -> FieldOutput {
-    let field_id = Id::new(id_salt);
+    let field_id = Id::unique(id_salt);
     let had_focus = ui.memory(|m| m.has_focus(field_id));
     let enter_in_frame = ui.input(|i| i.key_pressed(Key::Enter));
     let mut any_box_clicked = false;
@@ -1314,7 +1314,7 @@ impl ZaloGuiApp {
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             ctx.data_mut(|d| {
-                d.remove_temp::<AppLockSetupModalState>(Id::new(APP_LOCK_SETUP_STATE_KEY));
+                d.remove_temp::<AppLockSetupModalState>(Id::unique(APP_LOCK_SETUP_STATE_KEY));
             });
             return;
         }
@@ -1326,7 +1326,7 @@ impl ZaloGuiApp {
         let mut close_modal = false;
         let mut enable_succeeded = false;
 
-        egui::Area::new(Id::new("app_lock_setup_backdrop"))
+        egui::Area::new(Id::unique("app_lock_setup_backdrop"))
             .order(egui::Order::Tooltip)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -1346,7 +1346,7 @@ impl ZaloGuiApp {
                 }
             });
 
-        let card_resp = egui::Area::new(Id::new("app_lock_setup_card"))
+        let card_resp = egui::Area::new(Id::unique("app_lock_setup_card"))
             .order(egui::Order::Tooltip)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
@@ -1555,7 +1555,7 @@ impl ZaloGuiApp {
 
         if close_modal || enable_succeeded {
             ctx.data_mut(|d| {
-                d.remove_temp::<AppLockSetupModalState>(Id::new(APP_LOCK_SETUP_STATE_KEY));
+                d.remove_temp::<AppLockSetupModalState>(Id::unique(APP_LOCK_SETUP_STATE_KEY));
             });
             ctx.request_repaint();
         } else {
@@ -1582,7 +1582,7 @@ impl ZaloGuiApp {
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(pal.bg_chat_canvas))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -2741,7 +2741,7 @@ impl ZaloGuiApp {
 
         if self.app_lock_ui.settings_action == AppLockSettingsAction::Idle {
             ctx.data_mut(|d| {
-                d.remove_temp::<AppLockSettingsFormUi>(Id::new(APP_LOCK_SETTINGS_UI_KEY));
+                d.remove_temp::<AppLockSettingsFormUi>(Id::unique(APP_LOCK_SETTINGS_UI_KEY));
             });
         } else {
             if form_ui.focus_step.is_some() {
@@ -2758,7 +2758,7 @@ impl ZaloGuiApp {
 /// Scrub quick-setup and settings drafts when the lock screen renders without disturbing unlock reveal toggle.
 fn scrub_transient_ctx_state_except_unlock(ctx: &egui::Context) {
     ctx.data_mut(|d| {
-        d.remove_temp::<AppLockSetupModalState>(Id::new(APP_LOCK_SETUP_STATE_KEY));
-        d.remove_temp::<AppLockSettingsFormUi>(Id::new(APP_LOCK_SETTINGS_UI_KEY));
+        d.remove_temp::<AppLockSetupModalState>(Id::unique(APP_LOCK_SETUP_STATE_KEY));
+        d.remove_temp::<AppLockSettingsFormUi>(Id::unique(APP_LOCK_SETTINGS_UI_KEY));
     });
 }

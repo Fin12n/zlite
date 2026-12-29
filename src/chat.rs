@@ -3412,7 +3412,7 @@ pub(crate) fn next_client_message_id() -> u64 {
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or(0);
     let previous = LAST_ID
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
             Some(now.max(last.saturating_add(1)))
         })
         .unwrap_or_else(|last| last);
@@ -11899,9 +11899,6 @@ fn extract_link_info(
                 src = Some("Thoại Zalo".to_string());
             } else if is_video {
                 src = Some("Video Zalo".to_string());
-                if file_ext.is_none() {
-                    file_ext = Some("mp4".to_string());
-                }
                 if title.is_none()
                     || title
                         .as_deref()
@@ -14542,7 +14539,7 @@ pub fn parse_suggested_conversations(resp: &Value) -> Vec<SuggestedConversation>
         match v {
             Value::String(s) => s.trim().to_string(),
             Value::Number(n) => n.to_string(),
-            Value::Object(m) => pick_str(v, &["id", "uid", "userId", "convId", "threadId", "grid"])
+            Value::Object(_m) => pick_str(v, &["id", "uid", "userId", "convId", "threadId", "grid"])
                 .unwrap_or_default(),
             _ => String::new(),
         }

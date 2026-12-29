@@ -946,7 +946,7 @@ impl ZaloGuiApp {
         let win_h = default_h.min((screen.height() - 40.0).max(280.0));
         let modal_rect = Rect::from_center_size(screen.center(), Vec2::new(win_w, win_h));
 
-        egui::Area::new(Id::new("zalo_feature_modal_backdrop"))
+        egui::Area::new(Id::unique("zalo_feature_modal_backdrop"))
             .order(egui::Order::Middle)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -963,7 +963,7 @@ impl ZaloGuiApp {
             });
 
         egui::Window::new(title)
-            .id(Id::new("zalo_feature_modal_window"))
+            .id(Id::unique("zalo_feature_modal_window"))
             .order(egui::Order::Foreground)
             .collapsible(false)
             .resizable(false)
@@ -1996,7 +1996,7 @@ impl ZaloGuiApp {
                                             let mut drew_thumb = false;
                                             if let Some(k) = tex_key.as_ref() {
                                                 if let Some(tex) = self.sticker_textures.get(k) {
-                                                    let tsize = tex.size_vec2();
+                                                    let tsize = tex.resolution_vec2();
                                                     let taspect = if tsize.y > 0.0 {
                                                         tsize.x / tsize.y
                                                     } else {

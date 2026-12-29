@@ -60,17 +60,17 @@ pub(super) struct AlbumRenderCtx<'a, 'b> {
 /// Egui memory id of an album, derived from its first photo in display order so the grid and
 /// a quote jump address the same album. Two albums in one view never share it.
 fn album_root_id(first: &ChatMessage) -> Id {
-    Id::new(("photo_album", &first.id, first.ts))
+    Id::unique(("photo_album", &first.id, first.ts))
 }
 
 /// Egui memory slot naming the album photo a quote jump is scrolling to.
 fn jump_target_slot() -> Id {
-    Id::new("photo_album_jump_target")
+    Id::unique("photo_album_jump_target")
 }
 
 /// Egui memory slot holding where that photo's tile was drawn this frame.
 fn jump_tile_slot() -> Id {
-    Id::new("photo_album_jump_tile")
+    Id::unique("photo_album_jump_tile")
 }
 
 /// Prepare a quote jump to `target_msg_id` inside `album`: expand the album so the photo gets a
@@ -478,7 +478,7 @@ fn render_album_tile(
     let resp = match sticker_textures.get(&key) {
         Some(tex) => {
             crate::gui::mark_texture_used(&key);
-            let [tw, th] = tex.size();
+            let [tw, th] = tex.resolution();
             ui.add(
                 egui::Image::new(tex)
                     .uv(cover_uv_for(tw as f32, th as f32, size.x / size.y.max(1.0)))
@@ -530,7 +530,7 @@ fn render_album_tile(
     }
 
     let save_clicked = tile.overflow.is_none()
-        && media_save_overlay(ui, resp.rect, Id::new(("album_save", &m.id, m.ts)));
+        && media_save_overlay(ui, resp.rect, Id::unique(("album_save", &m.id, m.ts)));
     // Each tile has its own menu so reply / delete / recall hit this photo, not the album's
     // first one.
     let menu_action = bubble_context_menu(

@@ -978,7 +978,7 @@ impl ZaloGuiApp {
         let bar_x = ((chat_left + chat_right) * 0.5).clamp(min_x, max_x);
         let bar_y = (screen.bottom() - 124.0).max(screen.top() + 110.0);
 
-        egui::Area::new(Id::new("pending_msg_undo_bar"))
+        egui::Area::new(Id::unique("pending_msg_undo_bar"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(Pos2::new(bar_x, bar_y))
@@ -1186,7 +1186,7 @@ impl ZaloGuiApp {
                             .and_then(|k| self.sticker_textures.get(k))
                         {
                             crate::gui::mark_texture_used(cover_key.as_deref().unwrap_or_default());
-                            let s = tex.size_vec2();
+                            let s = tex.resolution_vec2();
                             let target = 16.0_f32 / 9.0;
                             let aspect = s.x.max(1.0) / s.y.max(1.0);
                             let uv = if aspect > target {
@@ -1251,7 +1251,7 @@ impl ZaloGuiApp {
                         let av_rect = Rect::from_center_size(av_center, Vec2::splat(84.0));
                         let av_resp = ui.interact(
                             av_rect,
-                            Id::new("profile_page_avatar_click"),
+                            Id::unique("profile_page_avatar_click"),
                             Sense::click(),
                         );
                         if av_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -1440,7 +1440,7 @@ impl ZaloGuiApp {
             resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
         };
 
-        let area_resp = egui::Area::new(Id::new("left_rail_profile_popover"))
+        let area_resp = egui::Area::new(Id::unique("left_rail_profile_popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(Pos2::new(68.0, 44.0))
             .show(ctx, |ui| {
@@ -1947,7 +1947,7 @@ impl ZaloGuiApp {
             });
 
         let opened_frame = ctx
-            .data(|d| d.get_temp::<u64>(Id::new("profile_menu_opened_frame")))
+            .data(|d| d.get_temp::<u64>(Id::unique("profile_menu_opened_frame")))
             .unwrap_or(0);
         if ctx.cumulative_frame_nr() > opened_frame
             && ctx.input(|i| i.pointer.any_click())
@@ -2094,7 +2094,7 @@ impl ZaloGuiApp {
         let mut refresh_threads = false;
         let mut open_full_settings = false;
 
-        let area_resp = egui::Area::new(Id::new("left_rail_sync_popover"))
+        let area_resp = egui::Area::new(Id::unique("left_rail_sync_popover"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::LEFT_BOTTOM, Vec2::new(68.0, -14.0))
             .show(ctx, |ui| {
@@ -2343,7 +2343,7 @@ impl ZaloGuiApp {
             {
                 close_popup = true;
             } else if bubble_mode == super::TrayBubbleMode::Simple {
-                const POPUP_TITLE: &str = "ctdozlite — Tin nhắn mới";
+                const POPUP_TITLE: &str = "Zalo Lite — Tin nhắn mới";
                 ctx.request_repaint_after(Duration::from_millis(40));
                 let popup_w = 244.0_f32;
                 let popup_h = 44.0_f32;
@@ -2391,7 +2391,7 @@ impl ZaloGuiApp {
                                 .corner_radius(CornerRadius::same(10))
                                 .inner_margin(Margin::symmetric(12, 8)),
                         )
-                        .show_inside(vp_ctx, |ui| {
+                        .show(vp_ctx, |ui| {
                             let vp_ctx = ui.ctx().clone();
                             let full_rect = ui.max_rect();
                             ui.horizontal_centered(|ui| {
@@ -2457,7 +2457,7 @@ impl ZaloGuiApp {
                 }
             } else {
                 const POPUP_DURATION_MS: u64 = 6500;
-                const POPUP_TITLE: &str = "ctdozlite — Tin nhắn mới";
+                const POPUP_TITLE: &str = "Zalo Lite — Tin nhắn mới";
                 ctx.request_repaint_after(Duration::from_millis(40));
                 let popup_w = 376.0_f32;
                 // Fits header + one-line name + two-line preview + quick reply; the preview is
@@ -2530,7 +2530,7 @@ impl ZaloGuiApp {
                                 .corner_radius(CornerRadius::same(12))
                                 .inner_margin(Margin::symmetric(14, 10)),
                         )
-                        .show_inside(vp_ctx, |ui| {
+                        .show(vp_ctx, |ui| {
                             let vp_ctx = ui.ctx().clone();
                             let full_rect = ui.max_rect();
 
@@ -2546,7 +2546,7 @@ impl ZaloGuiApp {
                                     ui.painter().circle_filled(dr.center(), 4.0, pal.primary);
                                 }
                                 ui.label(
-                                    RichText::new("ctdozlite · Tin nhắn mới")
+                                    RichText::new("Zalo Lite · Tin nhắn mới")
                                         .size(11.5)
                                         .color(pal.text_secondary)
                                         .strong(),
@@ -2685,7 +2685,7 @@ impl ZaloGuiApp {
                             if allow_interact {
                                 let body_click = ui.interact(
                                     body_resp.rect,
-                                    Id::new("popup_body_jump_click"),
+                                    Id::unique("popup_body_jump_click"),
                                     Sense::click(),
                                 );
                                 if body_click.hovered() {
@@ -2845,7 +2845,7 @@ impl ZaloGuiApp {
             if raw < 1.0 {
                 ctx.request_repaint();
             }
-            self.anim_value(ctx, Id::new("floating_toast_slide"), raw, 0.08)
+            self.anim_value(ctx, Id::unique("floating_toast_slide"), raw, 0.08)
         } else {
             ctx.request_repaint_after(Duration::from_millis(60));
             1.0
@@ -2908,7 +2908,7 @@ impl ZaloGuiApp {
         let remaining_frac = (1.0 - (elapsed_ms as f32 / lifetime.max(1) as f32)).clamp(0.0, 1.0);
         let mut reveal_clicked = false;
         let mut dismiss_clicked = false;
-        let area = egui::Area::new(Id::new("floating_toast_notice"))
+        let area = egui::Area::new(Id::unique("floating_toast_notice"))
             .order(egui::Order::Tooltip)
             .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-16.0, top_gap - slide_y))
             .interactable(true)
@@ -3572,7 +3572,7 @@ impl ZaloGuiApp {
         let content_pad_x = if win_w < 600.0 { 14.0_f32 } else { 24.0_f32 };
         let modal_rect = Rect::from_center_size(screen.center(), Vec2::new(win_w, win_h));
 
-        egui::Area::new(Id::new("settings_modal_frosted_backdrop"))
+        egui::Area::new(Id::unique("settings_modal_frosted_backdrop"))
             .order(egui::Order::Middle)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -3825,7 +3825,7 @@ impl ZaloGuiApp {
                                 );
                                 let lo_resp = ui.interact(
                                     lo_rect,
-                                    Id::new("settings_sidebar_logout_btn"),
+                                    Id::unique("settings_sidebar_logout_btn"),
                                     Sense::click(),
                                 );
                                 if lo_resp.hovered() {
@@ -3914,7 +3914,7 @@ impl ZaloGuiApp {
                                 );
                                 let c_resp = ui.interact(
                                     close_r,
-                                    Id::new("settings_modal_close_x"),
+                                    Id::unique("settings_modal_close_x"),
                                     Sense::click(),
                                 );
                                 if c_resp.hovered() {
@@ -4069,7 +4069,7 @@ impl ZaloGuiApp {
                                                                                 let resp = ui.add_sized(
                                                                                     [68.0, 30.0],
                                                                                     egui::TextEdit::singleline(&mut self.settings.translate_target)
-                                                                                        .vertical_align(Align::Center)
+                                                                                        .align(egui::Align2::LEFT_CENTER)
                                                                                         .hint_text("vi"),
                                                                                 );
                                                                                 if resp.lost_focus() {
@@ -4394,7 +4394,7 @@ impl ZaloGuiApp {
                                                                     ui.add_sized(
                                                                         [(card_w - 156.0).max(140.0), 30.0],
                                                                         egui::TextEdit::singleline(&mut self.settings.proxy_url)
-                                                                            .vertical_align(Align::Center)
+                                                                            .align(egui::Align2::LEFT_CENTER)
                                                                             .hint_text(lang.pick(
                                                                                 "http://user:pass@ip:port hoặc socks5://127.0.0.1:1080",
                                                                                 "http://user:pass@ip:port or socks5://127.0.0.1:1080",
@@ -4625,7 +4625,7 @@ impl ZaloGuiApp {
                                                                     ui.add_sized(
                                                                         [150.0, 30.0],
                                                                         egui::TextEdit::singleline(&mut self.settings.multi_profile_name)
-                                                                            .vertical_align(Align::Center)
+                                                                            .align(egui::Align2::LEFT_CENTER)
                                                                             .hint_text("acc2, work, shop…"),
                                                                     );
                                                                     ui.with_layout(
@@ -5031,7 +5031,7 @@ impl ZaloGuiApp {
                                                                     ui.add_sized(
                                                                         [(card_w - 150.0).max(160.0), 30.0],
                                                                         egui::TextEdit::singleline(&mut *self.backup_key)
-                                                                            .vertical_align(Align::Center)
+                                                                            .align(egui::Align2::LEFT_CENTER)
                                                                             .password(true)
                                                                             .hint_text("UIN nội bộ (32 ký tự)"),
                                                                     );
@@ -5385,8 +5385,8 @@ impl ZaloGuiApp {
                                                 inner_w,
                                                 lang.pick("Phong cách", "Style"),
                                                 Some(lang.pick(
-                                                    "ZLite mặc định, hoặc phong cách Zalo PC quen thuộc như Zalo trên máy tính",
-                                                    "ZLite default, or the familiar Zalo PC desktop style",
+                                                    "Zalo Lite mặc định, hoặc phong cách Zalo PC quen thuộc như Zalo trên máy tính",
+                                                    "Zalo Lite default, or the familiar Zalo PC desktop style",
                                                 )),
                                                 None,
                                                 pal,
@@ -5401,10 +5401,10 @@ impl ZaloGuiApp {
                                                     for (style_key, style_name, style_desc) in [
                                                         (
                                                             "zlite",
-                                                            lang.pick("ZLite", "ZLite"),
+                                                            lang.pick("Zalo Lite", "Zalo Lite"),
                                                             lang.pick(
-                                                                "Giao diện mặc định của ZLite",
-                                                                "ZLite default interface",
+                                                                "Giao diện mặc định của Zalo Lite",
+                                                                "Zalo Lite default interface",
                                                             ),
                                                         ),
                                                         (
@@ -7268,7 +7268,7 @@ impl ZaloGuiApp {
                                                             .add_sized(
                                                                 [input_w, 30.0],
                                                                 egui::TextEdit::singleline(item)
-                                                                    .vertical_align(Align::Center)
+                                                                    .align(egui::Align2::LEFT_CENTER)
                                                                     .char_limit(120),
                                                             )
                                                             .changed()
@@ -7314,7 +7314,7 @@ impl ZaloGuiApp {
                                                             egui::TextEdit::singleline(
                                                                 &mut self.settings.quick_reply_draft,
                                                             )
-                                                            .vertical_align(Align::Center)
+                                                            .align(egui::Align2::LEFT_CENTER)
                                                             .hint_text("Nhập mẫu phản hồi nhanh mới…")
                                                             .char_limit(120),
                                                         );
@@ -7831,7 +7831,7 @@ impl ZaloGuiApp {
                                                 ui.add_sized(
                                                     [card_w, 30.0],
                                                     egui::TextEdit::singleline(&mut self.settings.llm_base_url)
-                                                        .vertical_align(Align::Center)
+                                                        .align(egui::Align2::LEFT_CENTER)
                                                         .hint_text("https://.../v1 — trống = theo opencode.json"),
                                                 );
                                                 ui.add_space(8.0);
@@ -7840,7 +7840,7 @@ impl ZaloGuiApp {
                                                 ui.add_sized(
                                                     [card_w, 30.0],
                                                     egui::TextEdit::singleline(&mut self.settings.llm_api_key)
-                                                        .vertical_align(Align::Center)
+                                                        .align(egui::Align2::LEFT_CENTER)
                                                         .hint_text("sk-... (biến CTDOZ_API_KEY ưu tiên hơn)")
                                                         .password(true),
                                                 );
@@ -7850,7 +7850,7 @@ impl ZaloGuiApp {
                                                 ui.add_sized(
                                                     [card_w, 30.0],
                                                     egui::TextEdit::singleline(&mut self.settings.llm_model)
-                                                        .vertical_align(Align::Center)
+                                                        .align(egui::Align2::LEFT_CENTER)
                                                         .hint_text("agnes-2.0-flash — trống = theo opencode.json"),
                                                 );
                                                 ui.add_space(10.0);
@@ -7945,7 +7945,7 @@ impl ZaloGuiApp {
                                                         ui.vertical(|ui| {
                                                             ui.horizontal(|ui| {
                                                                 ui.label(
-                                                                    RichText::new("ctdozlite")
+                                                                    RichText::new("Zalo Lite")
                                                                         .size(15.0)
                                                                         .color(pal.text_primary)
                                                                         .strong(),
@@ -8460,7 +8460,7 @@ impl ZaloGuiApp {
 
         let mut close = false;
         let screen = ctx.content_rect();
-        egui::Area::new(Id::new("hidden_pin_modal_scrim"))
+        egui::Area::new(Id::unique("hidden_pin_modal_scrim"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -8493,7 +8493,7 @@ impl ZaloGuiApp {
 
         let mw = (screen.width() - 32.0).clamp(260.0, 360.0);
         egui::Window::new("hidden_pin_modal_win")
-            .id(Id::new("hidden_pin_modal_win"))
+            .id(Id::unique("hidden_pin_modal_win"))
             .order(egui::Order::Foreground)
             .title_bar(false)
             .collapsible(false)
@@ -8572,7 +8572,7 @@ impl ZaloGuiApp {
                         [iw, 30.0],
                         egui::TextEdit::singleline(&mut st.current_pin)
                             .password(true)
-                            .vertical_align(Align::Center)
+                            .align(egui::Align2::LEFT_CENTER)
                             .hint_text("••••"),
                     );
                     if st.focus_pending {
@@ -8595,7 +8595,7 @@ impl ZaloGuiApp {
                         [iw, 30.0],
                         egui::TextEdit::singleline(&mut st.new_pin)
                             .password(true)
-                            .vertical_align(Align::Center)
+                            .align(egui::Align2::LEFT_CENTER)
                             .hint_text("••••"),
                     );
                     if st.focus_pending {
@@ -8613,7 +8613,7 @@ impl ZaloGuiApp {
                         [iw, 30.0],
                         egui::TextEdit::singleline(&mut st.confirm_pin)
                             .password(true)
-                            .vertical_align(Align::Center)
+                            .align(egui::Align2::LEFT_CENTER)
                             .hint_text("••••"),
                     );
                     if resp_cfm.changed() {
@@ -8882,7 +8882,7 @@ impl ZaloGuiApp {
         let mut remind_later = false;
 
         let screen = ctx.content_rect();
-        egui::Area::new(Id::new("update_modal_backdrop"))
+        egui::Area::new(Id::unique("update_modal_backdrop"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -8898,7 +8898,7 @@ impl ZaloGuiApp {
             });
 
         let card_w = (screen.width() - 48.0).clamp(420.0, 560.0);
-        egui::Area::new(Id::new("update_modal_card"))
+        egui::Area::new(Id::unique("update_modal_card"))
             .order(egui::Order::Tooltip)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
@@ -9264,7 +9264,7 @@ impl ZaloGuiApp {
 
         let screen = ctx.content_rect();
         let mut backdrop_clicked_pos: Option<Pos2> = None;
-        egui::Area::new(Id::new("schedule_modal_backdrop"))
+        egui::Area::new(Id::unique("schedule_modal_backdrop"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -9280,7 +9280,7 @@ impl ZaloGuiApp {
             });
 
         let card_w = (screen.width() - 48.0).clamp(380.0, 520.0);
-        let card_area = egui::Area::new(Id::new("schedule_modal_card"))
+        let card_area = egui::Area::new(Id::unique("schedule_modal_card"))
             .order(egui::Order::Tooltip)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
@@ -9365,7 +9365,7 @@ impl ZaloGuiApp {
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new(
-                                            "⚠ Lưu ý: Hiện tại ứng dụng không sử dụng máy chủ trung gian, nên chức năng hẹn giờ gửi tin nhắn chỉ khả dụng khi đang chạy ctdozlite.",
+                                            "⚠ Lưu ý: Hiện tại ứng dụng không sử dụng máy chủ trung gian, nên chức năng hẹn giờ gửi tin nhắn chỉ khả dụng khi đang chạy Zalo Lite.",
                                         )
                                         .size(12.5)
                                         .color(warn_fg)
@@ -9771,7 +9771,7 @@ impl ZaloGuiApp {
                     // Dùng buffer cục bộ qua egui memory để giữ text giữa các frame.
                     let mut name = ui
                         .ctx()
-                        .data_mut(|d| d.get_temp::<String>(Id::new("folder_new_name")))
+                        .data_mut(|d| d.get_temp::<String>(Id::unique("folder_new_name")))
                         .unwrap_or_default();
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut name)
@@ -9779,7 +9779,7 @@ impl ZaloGuiApp {
                             .hint_text("Tên thư mục mới…"),
                     );
                     ui.ctx().data_mut(|d| {
-                        d.insert_temp(Id::new("folder_new_name"), name.clone());
+                        d.insert_temp(Id::unique("folder_new_name"), name.clone());
                     });
                     let name_trim = name.trim().to_string();
                     let dup = self
@@ -9796,7 +9796,7 @@ impl ZaloGuiApp {
                             ..Default::default()
                         });
                         ui.ctx().data_mut(|d| {
-                            d.insert_temp(Id::new("folder_new_name"), String::new());
+                            d.insert_temp(Id::unique("folder_new_name"), String::new());
                         });
                         changed = true;
                     }
@@ -10330,7 +10330,7 @@ impl ZaloGuiApp {
                     top: 12,
                     bottom: 4,
                 }))
-                .show_inside(vp_ctx, |ui| {
+                .show(vp_ctx, |ui| {
                     let pill_accent = if has_err {
                         pal.danger
                     } else if pal.is_dark {
@@ -10430,8 +10430,8 @@ impl ZaloGuiApp {
                         } else {
                             &self.settings.selected_mic_device
                         };
-                        let mic_btn_id = Id::new("call_vp_mic_btn");
-                        let mic_id = Id::new("call_vp_mic_popup");
+                        let mic_btn_id = Id::unique("call_vp_mic_btn");
+                        let mic_id = Id::unique("call_vp_mic_popup");
                         let mic_open = egui::Popup::is_id_open(ui.ctx(), mic_id);
                         let mic_resp = ui
                             .interact(mic_rect, mic_btn_id, Sense::click())
@@ -10530,8 +10530,8 @@ impl ZaloGuiApp {
                             &cams,
                             call_dev_scanning,
                         );
-                        let cam_btn_id = Id::new("call_vp_cam_btn");
-                        let cam_id = Id::new("call_vp_cam_popup");
+                        let cam_btn_id = Id::unique("call_vp_cam_btn");
+                        let cam_id = Id::unique("call_vp_cam_popup");
                         let cam_open = egui::Popup::is_id_open(ui.ctx(), cam_id);
                         let cam_resp = ui
                             .interact(cam_rect, cam_btn_id, Sense::click())
@@ -10637,7 +10637,7 @@ impl ZaloGuiApp {
                             });
 
                         let ref_resp =
-                            ui.interact(ref_rect, Id::new("call_vp_ref_btn"), Sense::click());
+                            ui.interact(ref_rect, Id::unique("call_vp_ref_btn"), Sense::click());
                         ui.painter().rect_filled(
                             ref_rect,
                             CornerRadius::same(8),
@@ -10700,7 +10700,7 @@ impl ZaloGuiApp {
                     top: 4,
                     bottom: 14,
                 }))
-                .show_inside(vp_ctx, |ui| {
+                .show(vp_ctx, |ui| {
                     let vp_ctx = ui.ctx().clone();
                     let max_bot_w = (vp_w - 40.0).max(280.0);
                     ui.set_max_width(max_bot_w);
@@ -10881,7 +10881,7 @@ impl ZaloGuiApp {
                                 let circle_c = Pos2::new(cx, dock_rect.top() + 27.0);
                                 let hit_r = Rect::from_center_size(circle_c, Vec2::splat(52.0));
                                 let resp = ui
-                                    .interact(hit_r, Id::new(id_tag), Sense::click())
+                                    .interact(hit_r, Id::unique(id_tag), Sense::click())
                                     .on_hover_cursor(CursorIcon::PointingHand)
                                     .on_hover_text(tip);
                                 ui.painter().circle_filled(circle_c, 25.0, fill);
@@ -11069,7 +11069,7 @@ impl ZaloGuiApp {
                                     Vec2::splat(radius * 2.0 + 4.0),
                                 );
                                 let resp = ui
-                                    .interact(hit_r, Id::new(id_tag), Sense::click())
+                                    .interact(hit_r, Id::unique(id_tag), Sense::click())
                                     .on_hover_cursor(CursorIcon::PointingHand)
                                     .on_hover_text(tip);
                                 ui.painter().circle_filled(circle_c, radius, fill);
@@ -11377,7 +11377,7 @@ impl ZaloGuiApp {
                                 let circle_c = Pos2::new(cx, dock_rect.top() + 26.0);
                                 let hit_r = Rect::from_center_size(circle_c, Vec2::splat(46.0));
                                 let mem_resp = ui
-                                    .interact(hit_r, Id::new("call_act_members"), Sense::click())
+                                    .interact(hit_r, Id::unique("call_act_members"), Sense::click())
                                     .on_hover_cursor(CursorIcon::PointingHand)
                                     .on_hover_text(format!(
                                         "Thành viên cuộc gọi Zavi ({}) & Mời thêm",
@@ -11578,7 +11578,7 @@ impl ZaloGuiApp {
             if can_quick_reply && call.quick_reply_popover_open {
                 let mut picked_tpl: Option<String> = None;
                 let mut dismiss_quick_reply = false;
-                let qr_area_resp = egui::Area::new(Id::new("call_quick_reply_popover"))
+                let qr_area_resp = egui::Area::new(Id::unique("call_quick_reply_popover"))
                     .order(egui::Order::Foreground)
                     .anchor(
                         egui::Align2::CENTER_BOTTOM,
@@ -11650,7 +11650,7 @@ impl ZaloGuiApp {
                 let mut popover_open = call.members_popover_open;
                 let mut invited_member: Option<(String, String)> = None;
                 egui::Window::new(format!("Thành viên cuộc gọi ({})", group_remotes.len()))
-                    .id(Id::new("group_call_members_popover"))
+                    .id(Id::unique("group_call_members_popover"))
                     .open(&mut popover_open)
                     .collapsible(false)
                     .resizable(false)
@@ -11857,7 +11857,7 @@ impl ZaloGuiApp {
                                         .sticker_textures
                                         .get(&tk)
                                         .map(|t| {
-                                            let s = t.size_vec2();
+                                            let s = t.resolution_vec2();
                                             if s.y > 0.0 {
                                                 s.x / s.y
                                             } else {
@@ -11909,7 +11909,7 @@ impl ZaloGuiApp {
                                     let is_self_tile = global_idx == 0;
                                     let tile_resp = ui.interact(
                                         tile_rect,
-                                        Id::new(("call_group_tile", global_idx)),
+                                        Id::unique(("call_group_tile", global_idx)),
                                         Sense::click(),
                                     );
                                     if tile_resp
@@ -11960,7 +11960,7 @@ impl ZaloGuiApp {
                                         if let Some(vtex) = self.sticker_textures.get(&tex_key) {
                                             crate::gui::mark_texture_used(&tex_key);
                                             let t_inner = tile_rect.shrink(6.0);
-                                            let tex_size = vtex.size_vec2();
+                                            let tex_size = vtex.resolution_vec2();
                                             let tex_aspect = if tex_size.y > 0.0 {
                                                 tex_size.x / tex_size.y
                                             } else {
@@ -12085,7 +12085,7 @@ impl ZaloGuiApp {
                             {
                                 crate::gui::mark_texture_used("call_remote_video");
                                 let inner = stage_rect.shrink(10.0);
-                                let tex_size = vtex.size_vec2();
+                                let tex_size = vtex.resolution_vec2();
                                 let tex_aspect = if tex_size.y > 0.0 {
                                     tex_size.x / tex_size.y
                                 } else {
@@ -12191,7 +12191,7 @@ impl ZaloGuiApp {
                                     {
                                         crate::gui::mark_texture_used("call_local_video");
                                         let inner_pip = pip_rect.shrink(2.0);
-                                        let lsize = ltex.size_vec2();
+                                        let lsize = ltex.resolution_vec2();
                                         let laspect = if lsize.y > 0.0 {
                                             lsize.x / lsize.y
                                         } else {
@@ -12299,7 +12299,7 @@ impl ZaloGuiApp {
                                 );
                                 let inner_sp = sp_rect.shrink(2.0);
                                 if let Some(tex) = self.zf.call_screen_preview.as_ref() {
-                                    let ssize = tex.size_vec2();
+                                    let ssize = tex.resolution_vec2();
                                     let saspect = if ssize.y > 0.0 {
                                         ssize.x / ssize.y
                                     } else {
@@ -12525,10 +12525,10 @@ impl ZaloGuiApp {
             .map(|(_, v)| v.clone())
             .unwrap_or_default();
         let has_visual = !visual_pages.is_empty();
-        let search_id = egui::Id::new("doc_viewer_search").with(&msg_id);
-        let sheet_id = egui::Id::new("doc_viewer_sheet").with(&msg_id);
-        let mode_id = egui::Id::new("doc_viewer_text_mode").with(&msg_id);
-        let zoom_id = egui::Id::new("doc_viewer_zoom").with(&msg_id);
+        let search_id = egui::Id::unique("doc_viewer_search").with(&msg_id);
+        let sheet_id = egui::Id::unique("doc_viewer_sheet").with(&msg_id);
+        let mode_id = egui::Id::unique("doc_viewer_text_mode").with(&msg_id);
+        let zoom_id = egui::Id::unique("doc_viewer_zoom").with(&msg_id);
         let mut query = ctx
             .data(|d| d.get_temp::<String>(search_id))
             .unwrap_or_default();
@@ -12687,7 +12687,7 @@ impl ZaloGuiApp {
                             let base_w = (ui.available_width() - 24.0).max(240.0);
                             ui.vertical_centered(|ui| {
                                 for (p_idx, tex) in visual_pages.iter().enumerate() {
-                                    let [tw, th] = tex.size();
+                                    let [tw, th] = tex.resolution();
                                     let aspect = (th.max(1) as f32) / (tw.max(1) as f32);
                                     let draw_w = (base_w * zoom).max(200.0);
                                     let draw_h = (draw_w * aspect).max(120.0);
@@ -12813,7 +12813,7 @@ impl ZaloGuiApp {
                                 );
                                 ui.add_space(6.0);
                             }
-                            egui::Grid::new(egui::Id::new("doc_archive_grid").with(&msg_id))
+                            egui::Grid::new(egui::Id::unique("doc_archive_grid").with(&msg_id))
                                 .striped(true)
                                 .spacing(Vec2::new(14.0, 4.0))
                                 .show(ui, |ui| {
@@ -13584,7 +13584,7 @@ impl ZaloGuiApp {
         let mut close_modal = false;
         let mut submit_share = false;
 
-        egui::Area::new(Id::new("forward_share_modal_scrim"))
+        egui::Area::new(Id::unique("forward_share_modal_scrim"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -13966,7 +13966,7 @@ impl ZaloGuiApp {
                 ui.add_sized(
                     [inner_w, 34.0],
                     egui::TextEdit::singleline(&mut self.forward_note)
-                        .vertical_align(Align::Center)
+                        .align(egui::Align2::LEFT_CENTER)
                         .hint_text("Nhập tin nhắn…"),
                 );
 
@@ -14079,7 +14079,7 @@ impl ZaloGuiApp {
         }
 
         let screen = ctx.content_rect();
-        egui::Area::new(Id::new("mention_profile_sheet_backdrop"))
+        egui::Area::new(Id::unique("mention_profile_sheet_backdrop"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -14112,7 +14112,7 @@ impl ZaloGuiApp {
             color: Color32::from_black_alpha(if pal.is_dark { 150 } else { 42 }),
         };
 
-        egui::Area::new(Id::new("mention_profile_sheet_card"))
+        egui::Area::new(Id::unique("mention_profile_sheet_card"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
@@ -14352,7 +14352,7 @@ impl ZaloGuiApp {
         let mut close_editor = false;
         let mut save_editor = false;
         egui::Window::new("Vẽ lên ảnh")
-            .id(Id::new("image_draw_editor_window"))
+            .id(Id::unique("image_draw_editor_window"))
             .order(egui::Order::Foreground)
             .collapsible(false)
             .resizable(false)
@@ -14368,7 +14368,7 @@ impl ZaloGuiApp {
                 let Some(ed) = self.image_draw_editor.as_mut() else {
                     return;
                 };
-                let tsize = ed.tex.size_vec2();
+                let tsize = ed.tex.resolution_vec2();
                 let aspect = if tsize.y > 0.0 {
                     tsize.x / tsize.y
                 } else {
@@ -14597,8 +14597,107 @@ impl ZaloGuiApp {
             self.show_toast("Ảnh gốc không còn trong hàng đính kèm");
         }
     }
+}
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VideoViewerControlRects {
+    pub play_r: egui::Rect,
+    pub seek_r: egui::Rect,
+    pub time_r: egui::Rect,
+    pub mute_r: egui::Rect,
+    pub vol_r: egui::Rect,
+    pub ext_r: egui::Rect,
+}
+
+pub fn layout_video_viewer_controls(bar_r: egui::Rect) -> VideoViewerControlRects {
+    let play_r = Rect::from_min_max(
+        Pos2::new(bar_r.left() + 6.0, bar_r.top()),
+        Pos2::new(bar_r.left() + 40.0, bar_r.bottom()),
+    );
+    let ext_r = Rect::from_min_max(
+        Pos2::new(bar_r.right() - 8.0 - 96.0, bar_r.top() + 8.0),
+        Pos2::new(bar_r.right() - 8.0, bar_r.top() + 36.0),
+    );
+    let vol_right = ext_r.left() - 10.0;
+    let vol_w = if bar_r.width() < 420.0 { 44.0 } else { 60.0 };
+    let vol_r = Rect::from_min_max(
+        Pos2::new(vol_right - vol_w, bar_r.center().y - 3.0),
+        Pos2::new(vol_right, bar_r.center().y + 3.0),
+    );
+    let mute_right = vol_r.left() - 6.0;
+    let mute_r = Rect::from_min_max(
+        Pos2::new(mute_right - 28.0, bar_r.top()),
+        Pos2::new(mute_right, bar_r.bottom()),
+    );
+    let time_right = mute_r.left() - 6.0;
+    let seek_left = play_r.right() + 8.0;
+    let time_w = if bar_r.width() < 420.0 { 74.0 } else { 84.0 };
+    let time_r = Rect::from_min_max(
+        Pos2::new(time_right - time_w, bar_r.top()),
+        Pos2::new(time_right, bar_r.bottom()),
+    );
+    let seek_right = (time_r.left() - 8.0).max(seek_left);
+    let seek_r = Rect::from_min_max(
+        Pos2::new(seek_left, bar_r.center().y - 3.0),
+        Pos2::new(seek_right, bar_r.center().y + 3.0),
+    );
+    VideoViewerControlRects {
+        play_r,
+        seek_r,
+        time_r,
+        mute_r,
+        vol_r,
+        ext_r,
+    }
+}
+
+/// Crisp vector speaker icon (on/muted) for the MediaViewer video control bar.
+fn draw_viewer_speaker_icon(painter: &egui::Painter, c: Pos2, muted: bool, col: Color32) {
+    let body = vec![
+        Pos2::new(c.x - 7.0, c.y - 3.0),
+        Pos2::new(c.x - 3.5, c.y - 3.0),
+        Pos2::new(c.x + 1.0, c.y - 6.5),
+        Pos2::new(c.x + 1.0, c.y + 6.5),
+        Pos2::new(c.x - 3.5, c.y + 3.0),
+        Pos2::new(c.x - 7.0, c.y + 3.0),
+    ];
+    painter.add(egui::Shape::convex_polygon(body, col, Stroke::NONE));
+    let stroke = Stroke::new(1.6, col);
+    if muted {
+        painter.line_segment(
+            [Pos2::new(c.x + 3.5, c.y - 3.5), Pos2::new(c.x + 8.5, c.y + 3.5)],
+            stroke,
+        );
+        painter.line_segment(
+            [Pos2::new(c.x + 8.5, c.y - 3.5), Pos2::new(c.x + 3.5, c.y + 3.5)],
+            stroke,
+        );
+    } else {
+        painter.line_segment(
+            [Pos2::new(c.x + 4.0, c.y - 3.0), Pos2::new(c.x + 5.2, c.y)],
+            stroke,
+        );
+        painter.line_segment(
+            [Pos2::new(c.x + 5.2, c.y), Pos2::new(c.x + 4.0, c.y + 3.0)],
+            stroke,
+        );
+        painter.line_segment(
+            [Pos2::new(c.x + 6.8, c.y - 5.2), Pos2::new(c.x + 8.5, c.y)],
+            stroke,
+        );
+        painter.line_segment(
+            [Pos2::new(c.x + 8.5, c.y), Pos2::new(c.x + 6.8, c.y + 5.2)],
+            stroke,
+        );
+    }
+}
+
+impl ZaloGuiApp {
     pub(super) fn render_image_viewer_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        self.render_image_viewer_modal_impl(ctx, pal);
+    }
+
+    fn render_image_viewer_modal_impl(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         let Some(mut viewer) = self.image_viewer.clone() else {
             self.viewer_video_session = None;
             self.viewer_video_tex = None;
@@ -14680,9 +14779,13 @@ impl ZaloGuiApp {
             self.ensure_viewer_video(&cur_video_url, ctx);
             if let Some(sess) = &mut self.viewer_video_session {
                 if let Some(img) = sess.poll_frame() {
-                    self.viewer_video_tex = Some(
-                        ctx.load_texture("viewer_video", img, egui::TextureOptions::LINEAR),
-                    );
+                    if let Some(tex) = &mut self.viewer_video_tex {
+                        tex.set(img, egui::TextureOptions::LINEAR);
+                    } else {
+                        self.viewer_video_tex = Some(
+                            ctx.load_texture("viewer_video", img, egui::TextureOptions::LINEAR),
+                        );
+                    }
                 }
             }
             if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(Key::Space)) {
@@ -14778,35 +14881,48 @@ impl ZaloGuiApp {
             active_tex.clone()
         };
 
-        let max_stage_w = (stage_area_rect.width() - 48.0).max(160.0);
-        let max_stage_h = (stage_area_rect.height() - 36.0).max(120.0);
+        let bottom_reserve = if cur_is_video {
+            if gallery_len > 1 { 140.0 } else { 76.0 }
+        } else if gallery_len > 1 {
+            84.0
+        } else {
+            24.0
+        };
+        let max_stage_w = (stage_area_rect.width() - 96.0).max(200.0);
+        let max_stage_h = (stage_area_rect.height() - bottom_reserve - 28.0).max(140.0);
 
-        let (base_w, base_h, natural_dims) = if let Some(ref tex) = stage_tex {
-            let [tw, th] = tex.size();
+        let sizing_tex = stage_tex.as_ref().or(active_tex.as_ref());
+        let (base_w, base_h, natural_dims) = if let Some(tex) = sizing_tex {
+            let [tw, th] = tex.resolution();
             let tw_f = (tw.max(1)) as f32;
             let th_f = (th.max(1)) as f32;
             let fit_scale = (max_stage_w / tw_f).min(max_stage_h / th_f).min(1.5);
             (tw_f * fit_scale, th_f * fit_scale, Some((tw, th)))
         } else {
-            (340.0_f32.min(max_stage_w), 220.0_f32.min(max_stage_h), None)
+            (480.0_f32.min(max_stage_w), 270.0_f32.min(max_stage_h), None)
         };
 
-        // Mouse-wheel zoom around cursor using raw_scroll_delta only (smooth_scroll_delta replays one notch over multiple frames).
-        let scroll_y = ctx.input(|i| i.smooth_scroll_delta.y);
-        let notch = 40.0_f32;
-        let accum_id = Id::new("image_viewer_wheel_zoom_accum");
-        let accum = ctx.data(|d| d.get_temp::<f32>(accum_id).unwrap_or(0.0));
-        let (new_zoom, accum) = image_viewer_wheel_zoom(viewer.zoom, accum, scroll_y, notch);
-        ctx.data_mut(|d| d.insert_temp(accum_id, accum));
-        if new_zoom != viewer.zoom {
-            let old_zoom = viewer.zoom;
-            if let Some(ptr) = ctx.input(|i| i.pointer.hover_pos()) {
-                if stage_area_rect.contains(ptr) {
-                    let rel = ptr - (stage_area_rect.center() + viewer.pan);
-                    viewer.pan -= rel * (new_zoom / old_zoom - 1.0);
+        // Mouse-wheel zoom around cursor (images only; video uses native stage fit).
+        if !cur_is_video {
+            let scroll_y = ctx.input(|i| i.smooth_scroll_delta.y);
+            let notch = 40.0_f32;
+            let accum_id = Id::unique("image_viewer_wheel_zoom_accum");
+            let accum = ctx.data(|d| d.get_temp::<f32>(accum_id).unwrap_or(0.0));
+            let (new_zoom, accum) = image_viewer_wheel_zoom(viewer.zoom, accum, scroll_y, notch);
+            ctx.data_mut(|d| d.insert_temp(accum_id, accum));
+            if new_zoom != viewer.zoom {
+                let old_zoom = viewer.zoom;
+                if let Some(ptr) = ctx.input(|i| i.pointer.hover_pos()) {
+                    if stage_area_rect.contains(ptr) {
+                        let rel = ptr - (stage_area_rect.center() + viewer.pan);
+                        viewer.pan -= rel * (new_zoom / old_zoom - 1.0);
+                    }
                 }
+                viewer.zoom = new_zoom;
             }
-            viewer.zoom = new_zoom;
+        } else {
+            viewer.zoom = 1.0;
+            viewer.pan = Vec2::ZERO;
         }
 
         let disp_w = (base_w * viewer.zoom).max(48.0);
@@ -14819,7 +14935,7 @@ impl ZaloGuiApp {
         viewer.pan.y = viewer.pan.y.clamp(-max_pan_y, max_pan_y);
 
         // 1. Unified Clipped Stage Canvas (never uses a floating Area at img_pos so it NEVER shifts left!)
-        egui::Area::new(Id::new("image_viewer_backdrop"))
+        egui::Area::new(Id::unique("image_viewer_backdrop"))
             .order(egui::Order::Foreground)
             .constrain(false)
             .fixed_pos(stage_area_rect.min)
@@ -14834,7 +14950,12 @@ impl ZaloGuiApp {
                 };
                 painter.rect_filled(bg_rect, CornerRadius::ZERO, bg_col);
 
-                let img_center = bg_rect.center() + viewer.pan;
+                let stage_center_y = if cur_is_video {
+                    bg_rect.top() + (bg_rect.height() - bottom_reserve).max(140.0) * 0.5 + 14.0
+                } else {
+                    bg_rect.center().y
+                };
+                let img_center = Pos2::new(bg_rect.center().x, stage_center_y) + viewer.pan;
                 let img_rect = Rect::from_center_size(img_center, Vec2::new(disp_w, disp_h));
 
                 if let Some(ref tex) = stage_tex {
@@ -14851,30 +14972,43 @@ impl ZaloGuiApp {
                         egui::StrokeKind::Middle,
                     );
 
-                    if bg_resp.dragged_by(egui::PointerButton::Primary) {
-                        viewer.pan += bg_resp.drag_delta();
-                        viewer.pan.x = viewer.pan.x.clamp(-max_pan_x, max_pan_x);
-                        viewer.pan.y = viewer.pan.y.clamp(-max_pan_y, max_pan_y);
-                        ctx.set_cursor_icon(CursorIcon::Grabbing);
-                    } else if let Some(ptr) = bg_resp.hover_pos() {
-                        if img_rect.contains(ptr) && (max_pan_x > 1.0 || max_pan_y > 1.0) {
-                            ctx.set_cursor_icon(CursorIcon::Grab);
+                    if !cur_is_video {
+                        if bg_resp.dragged_by(egui::PointerButton::Primary) {
+                            viewer.pan += bg_resp.drag_delta();
+                            viewer.pan.x = viewer.pan.x.clamp(-max_pan_x, max_pan_x);
+                            viewer.pan.y = viewer.pan.y.clamp(-max_pan_y, max_pan_y);
+                            ctx.set_cursor_icon(CursorIcon::Grabbing);
+                        } else if let Some(ptr) = bg_resp.hover_pos() {
+                            if img_rect.contains(ptr) && (max_pan_x > 1.0 || max_pan_y > 1.0) {
+                                ctx.set_cursor_icon(CursorIcon::Grab);
+                            }
                         }
-                    }
 
-                    if bg_resp.double_clicked() {
-                        if (viewer.zoom - 1.0).abs() < 0.05 {
-                            viewer.zoom = 2.0;
-                        } else {
-                            viewer.zoom = 1.0;
-                            viewer.pan = Vec2::ZERO;
+                        if bg_resp.double_clicked() {
+                            if (viewer.zoom - 1.0).abs() < 0.05 {
+                                viewer.zoom = 2.0;
+                            } else {
+                                viewer.zoom = 1.0;
+                                viewer.pan = Vec2::ZERO;
+                            }
+                        } else if bg_resp.clicked() {
+                            let ptr = bg_resp
+                                .interact_pointer_pos()
+                                .or_else(|| ctx.input(|i| i.pointer.latest_pos()));
+                            if ptr.map(|p| !img_rect.contains(p)).unwrap_or(false) {
+                                should_close = true;
+                            }
                         }
                     } else if bg_resp.clicked() {
                         let ptr = bg_resp
                             .interact_pointer_pos()
                             .or_else(|| ctx.input(|i| i.pointer.latest_pos()));
-                        if ptr.map(|p| !img_rect.contains(p)).unwrap_or(false) {
-                            should_close = true;
+                        if let Some(p) = ptr {
+                            if img_rect.contains(p) {
+                                video_toggle = true;
+                            } else {
+                                should_close = true;
+                            }
                         }
                     }
                 } else {
@@ -14920,20 +15054,39 @@ impl ZaloGuiApp {
                         } else {
                             msg_line.to_string()
                         };
+                        let card_w = (img_rect.width() - 32.0).clamp(240.0, 440.0);
+                        let card_h = if show_external { 92.0 } else { 48.0 };
+                        let card_r = Rect::from_center_size(img_rect.center(), Vec2::new(card_w, card_h));
+                        painter.rect_filled(
+                            card_r,
+                            CornerRadius::same(10),
+                            Color32::from_black_alpha(190),
+                        );
+                        painter.rect_stroke(
+                            card_r,
+                            CornerRadius::same(10),
+                            Stroke::new(1.0_f32, Color32::from_white_alpha(36)),
+                            egui::StrokeKind::Middle,
+                        );
+                        let text_y = if show_external {
+                            card_r.top() + 24.0
+                        } else {
+                            card_r.center().y
+                        };
                         painter.text(
-                            img_rect.center() - Vec2::new(0.0, 12.0),
+                            Pos2::new(card_r.center().x, text_y),
                             egui::Align2::CENTER_CENTER,
                             loading_line,
-                            FontId::proportional(13.5),
-                            pal.text_primary,
+                            FontId::proportional(13.0),
+                            Color32::WHITE,
                         );
                         if show_external {
                             let ext_r = Rect::from_center_size(
-                                img_rect.center() + Vec2::new(0.0, 24.0),
-                                Vec2::new(190.0, 32.0),
+                                Pos2::new(card_r.center().x, card_r.bottom() - 26.0),
+                                Vec2::new(176.0, 32.0),
                             );
                             let ext_resp = ui
-                                .interact(ext_r, Id::new("viewer_video_external"), Sense::click())
+                                .interact(ext_r, Id::unique("viewer_video_external"), Sense::click())
                                 .on_hover_cursor(CursorIcon::PointingHand)
                                 .on_hover_text("Mở video bằng trình phát mặc định của máy");
                             painter.rect_filled(
@@ -14969,7 +15122,7 @@ impl ZaloGuiApp {
                             Vec2::new(124.0, 30.0),
                         );
                         let retry_resp = ui
-                            .interact(retry_r, Id::new("img_viewer_retry"), Sense::click())
+                            .interact(retry_r, Id::unique("img_viewer_retry"), Sense::click())
                             .on_hover_cursor(CursorIcon::PointingHand);
                         painter.rect_filled(
                             retry_r,
@@ -15037,7 +15190,7 @@ impl ZaloGuiApp {
                     Vec2::splat(36.0),
                 );
                 let close_resp = ui
-                    .interact(close_r, Id::new("img_viewer_float_close"), Sense::click())
+                    .interact(close_r, Id::unique("img_viewer_float_close"), Sense::click())
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .on_hover_text("Đóng (Esc)");
                 painter.circle_filled(
@@ -15093,7 +15246,7 @@ impl ZaloGuiApp {
                         }
                         let r = Rect::from_center_size(Pos2::new(x, mid_y), Vec2::splat(46.0));
                         let resp = ui
-                            .interact(r, Id::new(("img_viewer_nav", dir)), Sense::click())
+                            .interact(r, Id::unique(("img_viewer_nav", dir)), Sense::click())
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .on_hover_text(tip);
                         painter.circle_filled(
@@ -15128,7 +15281,7 @@ impl ZaloGuiApp {
                         );
                         x += cell + gap;
                         let resp = ui
-                            .interact(r, Id::new(("img_viewer_thumb", *i)), Sense::click())
+                            .interact(r, Id::unique(("img_viewer_thumb", *i)), Sense::click())
                             .on_hover_cursor(CursorIcon::PointingHand);
                         match tex {
                             Some(t) => {
@@ -15138,7 +15291,7 @@ impl ZaloGuiApp {
                                 // wgpu validation panic ("texture has been destroyed").
                                 crate::gui::mark_texture_used(&viewer.gallery[*i].tex_key);
                                 // Centre-crop to a square.
-                                let [tw, th] = t.size();
+                                let [tw, th] = t.resolution();
                                 let (tw, th) = (tw.max(1) as f32, th.max(1) as f32);
                                 let uv = if tw > th {
                                     let d = (1.0 - th / tw) * 0.5;
@@ -15192,10 +15345,13 @@ impl ZaloGuiApp {
                 }
 
                 if cur_is_video {
-                    if let Some(snap) = &viewer_snap {
+                    if let Some(snap) = viewer_snap
+                        .as_ref()
+                        .filter(|s| s.backend == crate::video_player::PlayerBackendStatus::Ready)
+                    {
                         let bar_w = (img_rect.width() + 24.0)
                             .min(bg_rect.width() - 32.0)
-                            .max(320.0);
+                            .max(360.0);
                         let bar_bottom = if gallery_len > 1 {
                             bg_rect.bottom() - 84.0
                         } else {
@@ -15208,11 +15364,18 @@ impl ZaloGuiApp {
                         painter.rect_filled(
                             bar_r,
                             CornerRadius::same(10),
-                            Color32::from_black_alpha(175),
+                            Color32::from_black_alpha(185),
                         );
-                        let pp_r = Rect::from_min_size(bar_r.min, Vec2::new(40.0, 44.0));
+                        painter.rect_stroke(
+                            bar_r,
+                            CornerRadius::same(10),
+                            Stroke::new(1.0_f32, Color32::from_white_alpha(28)),
+                            egui::StrokeKind::Middle,
+                        );
+                        let ctrl = layout_video_viewer_controls(bar_r);
+                        let pp_r = ctrl.play_r;
                         let pp_resp = ui
-                            .interact(pp_r, Id::new("viewer_video_pp"), Sense::click())
+                            .interact(pp_r, Id::unique("viewer_video_pp"), Sense::click())
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .on_hover_text(if snap.playing {
                                 "Tạm dừng (Space)"
@@ -15222,23 +15385,12 @@ impl ZaloGuiApp {
                         if snap.playing {
                             draw_icon_pause(&painter, pp_r.center(), 18.0, Color32::WHITE);
                         } else {
-                            draw_icon_play(
-                                &painter,
-                                pp_r.center() + Vec2::new(2.0, 0.0),
-                                18.0,
-                                Color32::WHITE,
-                            );
+                            draw_icon_play(&painter, pp_r.center(), 18.0, Color32::WHITE);
                         }
                         if pp_resp.clicked() {
                             video_toggle = true;
                         }
-                        let seek_x0 = bar_r.left() + 46.0;
-                        let right_reserve = 250.0_f32;
-                        let seek_x1 = (bar_r.right() - right_reserve).max(seek_x0 + 40.0);
-                        let seek_r = Rect::from_min_max(
-                            Pos2::new(seek_x0, bar_r.center().y - 3.0),
-                            Pos2::new(seek_x1, bar_r.center().y + 3.0),
-                        );
+                        let seek_r = ctrl.seek_r;
                         let dur = snap.duration_secs;
                         let drag_frac = self
                             .viewer_video_seek_drag
@@ -15250,22 +15402,31 @@ impl ZaloGuiApp {
                                     0.0
                                 }
                             });
-                        ui.painter().rect_filled(
+                        let seek_resp = ui
+                            .interact(
+                                seek_r.expand2(Vec2::new(0.0, 10.0)),
+                                Id::unique("viewer_video_seek"),
+                                Sense::click_and_drag(),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand);
+                        painter.rect_filled(
                             seek_r,
                             CornerRadius::same(3),
-                            Color32::from_white_alpha(70),
+                            Color32::from_white_alpha(75),
                         );
-                        let filled_r = Rect::from_min_max(
-                            seek_r.min,
-                            Pos2::new(
-                                seek_r.left() + seek_r.width() * drag_frac,
-                                seek_r.bottom(),
-                            ),
-                        );
+                        let knob_x = seek_r.left() + seek_r.width() * drag_frac;
+                        let filled_r =
+                            Rect::from_min_max(seek_r.min, Pos2::new(knob_x, seek_r.bottom()));
                         painter.rect_filled(filled_r, CornerRadius::same(3), pal.primary);
-                        let seek_resp = ui
-                            .interact(seek_r, Id::new("viewer_video_seek"), Sense::click_and_drag())
-                            .on_hover_cursor(CursorIcon::PointingHand);
+                        painter.circle_filled(
+                            Pos2::new(knob_x, seek_r.center().y),
+                            if seek_resp.hovered() || seek_resp.dragged() {
+                                6.5
+                            } else {
+                                4.5
+                            },
+                            Color32::WHITE,
+                        );
                         if seek_resp.drag_started() || seek_resp.dragged() || seek_resp.clicked() {
                             if let Some(p) = seek_resp.interact_pointer_pos() {
                                 let f = ((p.x - seek_r.left()) / seek_r.width().max(1.0))
@@ -15275,14 +15436,15 @@ impl ZaloGuiApp {
                                     video_seek_to = Some(f as f64 * dur.max(0.0));
                                 }
                             }
+                        } else if seek_resp.drag_stopped() {
+                            if let Some(f) = self.viewer_video_seek_drag.take() {
+                                video_seek_to = Some(f as f64 * dur.max(0.0));
+                            }
                         }
                         let pos_shown = self
                             .viewer_video_seek_drag
                             .map_or(snap.position_secs, |f| f as f64 * dur.max(0.0));
-                        let label_r = Rect::from_min_size(
-                            Pos2::new(seek_x1 + 6.0, bar_r.top()),
-                            Vec2::new(92.0, 44.0),
-                        );
+                        let label_r = ctrl.time_r;
                         painter.text(
                             label_r.center(),
                             egui::Align2::CENTER_CENTER,
@@ -15294,58 +15456,56 @@ impl ZaloGuiApp {
                             FontId::proportional(11.5),
                             Color32::WHITE,
                         );
-                        let mute_x = label_r.right() + 2.0;
-                        let mute_r = Rect::from_min_size(
-                            Pos2::new(mute_x, bar_r.top()),
-                            Vec2::new(30.0, 44.0),
-                        );
+                        let mute_r = ctrl.mute_r;
                         let mute_resp = ui
-                            .interact(mute_r, Id::new("viewer_video_mute"), Sense::click())
+                            .interact(mute_r, Id::unique("viewer_video_mute"), Sense::click())
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .on_hover_text(if snap.muted { "Bật tiếng" } else { "Tắt tiếng" });
-                        painter.text(
-                            mute_r.center(),
-                            egui::Align2::CENTER_CENTER,
-                            if snap.muted { "×" } else { "♪" },
-                            FontId::proportional(17.0),
-                            Color32::WHITE,
-                        );
+                        draw_viewer_speaker_icon(&painter, mute_r.center(), snap.muted, Color32::WHITE);
                         if mute_resp.clicked() {
                             video_mute_toggle = true;
                         }
-                        let vol_r = Rect::from_min_max(
-                            Pos2::new(mute_r.right() + 4.0, bar_r.center().y - 3.0),
-                            Pos2::new(mute_r.right() + 64.0, bar_r.center().y + 3.0),
-                        );
-                        ui.painter().rect_filled(
-                            vol_r,
-                            CornerRadius::same(3),
-                            Color32::from_white_alpha(70),
-                        );
-                        let vol_filled = Rect::from_min_max(
-                            vol_r.min,
-                            Pos2::new(
-                                vol_r.left() + vol_r.width() * snap.volume.clamp(0.0, 1.0),
-                                vol_r.bottom(),
-                            ),
-                        );
-                        painter.rect_filled(vol_filled, CornerRadius::same(3), Color32::WHITE);
+                        let vol_r = ctrl.vol_r;
                         let vol_resp = ui
-                            .interact(vol_r, Id::new("viewer_video_vol"), Sense::click_and_drag())
+                            .interact(
+                                vol_r.expand2(Vec2::new(0.0, 10.0)),
+                                Id::unique("viewer_video_vol"),
+                                Sense::click_and_drag(),
+                            )
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .on_hover_text("Âm lượng");
+                        painter.rect_filled(
+                            vol_r,
+                            CornerRadius::same(3),
+                            Color32::from_white_alpha(75),
+                        );
+                        let vol_frac = if snap.muted {
+                            0.0
+                        } else {
+                            snap.volume.clamp(0.0, 1.0)
+                        };
+                        let vol_knob_x = vol_r.left() + vol_r.width() * vol_frac;
+                        let vol_filled =
+                            Rect::from_min_max(vol_r.min, Pos2::new(vol_knob_x, vol_r.bottom()));
+                        painter.rect_filled(vol_filled, CornerRadius::same(3), Color32::WHITE);
+                        painter.circle_filled(
+                            Pos2::new(vol_knob_x, vol_r.center().y),
+                            if vol_resp.hovered() || vol_resp.dragged() {
+                                5.5
+                            } else {
+                                4.0
+                            },
+                            Color32::WHITE,
+                        );
                         if vol_resp.clicked() || vol_resp.dragged() {
                             if let Some(p) = vol_resp.interact_pointer_pos() {
                                 let f = ((p.x - vol_r.left()) / vol_r.width().max(1.0)).clamp(0.0, 1.0);
                                 video_volume_to = Some(f);
                             }
                         }
-                        let ext_r = Rect::from_min_size(
-                            Pos2::new(bar_r.right() - 104.0, bar_r.top() + 8.0),
-                            Vec2::new(96.0, 28.0),
-                        );
+                        let ext_r = ctrl.ext_r;
                         let ext_resp = ui
-                            .interact(ext_r, Id::new("viewer_video_ext"), Sense::click())
+                            .interact(ext_r, Id::unique("viewer_video_ext"), Sense::click())
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .on_hover_text("Mở video bằng trình phát mặc định của máy");
                         painter.rect_filled(
@@ -15367,6 +15527,7 @@ impl ZaloGuiApp {
                         if ext_resp.clicked() {
                             video_open_external = true;
                         }
+                        let _ = ui.interact(bar_r, Id::unique("viewer_video_bar_bg"), Sense::click());
                     }
                 }
             });
@@ -15382,13 +15543,17 @@ impl ZaloGuiApp {
                 }
             }
             if t.is_empty() {
-                "Hình ảnh đính kèm"
+                if cur_is_video {
+                    "Video đính kèm"
+                } else {
+                    "Hình ảnh đính kèm"
+                }
             } else {
                 t
             }
         };
 
-        egui::Area::new(Id::new("image_viewer_top_bar"))
+        egui::Area::new(Id::unique("image_viewer_top_bar"))
             .order(egui::Order::Tooltip)
             .fixed_pos(toolbar_rect.min)
             .show(ctx, |ui| {
@@ -15414,12 +15579,22 @@ impl ZaloGuiApp {
                                 CornerRadius::same(6),
                                 pal.bg_elevated,
                             );
-                            draw_icon_image(
-                                ui.painter(),
-                                badge_r.center(),
-                                15.0,
-                                pal.primary_hover,
-                            );
+                            if cur_is_video {
+                                draw_lucide_icon(
+                                    ui.painter(),
+                                    badge_r.center(),
+                                    lucide::VIDEO,
+                                    15.0,
+                                    pal.primary_hover,
+                                );
+                            } else {
+                                draw_icon_image(
+                                    ui.painter(),
+                                    badge_r.center(),
+                                    15.0,
+                                    pal.primary_hover,
+                                );
+                            }
                             ui.add_space(4.0);
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 1.0;
@@ -15444,7 +15619,7 @@ impl ZaloGuiApp {
                                 ui.label(RichText::new(sub).size(11.0).color(pal.text_muted));
                             });
 
-                            // Right: Unified Zoom + Actions + Close
+                            // Right: Unified Zoom (image only) + Actions + Close
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
 
@@ -15479,29 +15654,36 @@ impl ZaloGuiApp {
                                 );
                                 if close_resp
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Đóng xem ảnh (Esc)")
+                                    .on_hover_text("Đóng trình xem (Esc)")
                                     .clicked()
                                 {
                                     should_close = true;
                                 }
 
-                                if !viewer.full_url.is_empty() {
-                                    let print_btn = egui::Button::new(
-                                        RichText::new(format!("{} In", lucide::PRINTER))
-                                            .size(11.8)
-                                            .color(pal.text_primary),
-                                    )
-                                    .fill(pal.bg_elevated)
-                                    .stroke(Stroke::new(1.0_f32, pal.border))
-                                    .corner_radius(CornerRadius::same(6))
-                                    .min_size(Vec2::new(56.0, 28.0));
-                                    if ui
-                                        .add(print_btn)
-                                        .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text("In ảnh trực tiếp (Ctrl+P)")
-                                        .clicked()
-                                    {
-                                        open_print_from_shortcut = true;
+                                let action_url = if cur_is_video && !cur_video_url.is_empty() {
+                                    cur_video_url.as_str()
+                                } else {
+                                    viewer.full_url.as_str()
+                                };
+                                if !action_url.is_empty() {
+                                    if !cur_is_video {
+                                        let print_btn = egui::Button::new(
+                                            RichText::new(format!("{} In", lucide::PRINTER))
+                                                .size(11.8)
+                                                .color(pal.text_primary),
+                                        )
+                                        .fill(pal.bg_elevated)
+                                        .stroke(Stroke::new(1.0_f32, pal.border))
+                                        .corner_radius(CornerRadius::same(6))
+                                        .min_size(Vec2::new(56.0, 28.0));
+                                        if ui
+                                            .add(print_btn)
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text("In ảnh trực tiếp (Ctrl+P)")
+                                            .clicked()
+                                        {
+                                            open_print_from_shortcut = true;
+                                        }
                                     }
 
                                     let save_btn = egui::Button::new(
@@ -15516,11 +15698,15 @@ impl ZaloGuiApp {
                                     if ui
                                         .add(save_btn)
                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text("Tải ảnh về máy")
+                                        .on_hover_text(if cur_is_video {
+                                            "Tải video về máy"
+                                        } else {
+                                            "Tải ảnh về máy"
+                                        })
                                         .clicked()
                                     {
                                         self.save_media(
-                                            viewer.full_url.clone(),
+                                            action_url.to_string(),
                                             viewer.title.clone(),
                                         );
                                     }
@@ -15537,32 +15723,43 @@ impl ZaloGuiApp {
                                     if ui
                                         .add(copy_link_btn)
                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text("Sao chép đường dẫn ảnh")
+                                        .on_hover_text(if cur_is_video {
+                                            "Sao chép đường dẫn video"
+                                        } else {
+                                            "Sao chép đường dẫn ảnh"
+                                        })
                                         .clicked()
                                     {
-                                        ui.ctx().copy_text(viewer.full_url.clone());
-                                        self.show_toast("Đã sao chép đường dẫn ảnh vào bộ nhớ tạm");
+                                        ui.ctx().copy_text(action_url.to_string());
+                                        self.show_toast(if cur_is_video {
+                                            "Đã sao chép đường dẫn video vào bộ nhớ tạm"
+                                        } else {
+                                            "Đã sao chép đường dẫn ảnh vào bộ nhớ tạm"
+                                        });
                                     }
 
-                                    let copy_img_btn = egui::Button::new(
-                                        RichText::new(format!("{} Sao chép ảnh", lucide::COPY))
-                                            .size(11.8)
-                                            .color(pal.text_primary),
-                                    )
-                                    .fill(pal.bg_elevated)
-                                    .stroke(Stroke::new(1.0_f32, pal.border))
-                                    .corner_radius(CornerRadius::same(6))
-                                    .min_size(Vec2::new(96.0, 28.0));
-                                    if ui
-                                        .add(copy_img_btn)
-                                        .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text("Sao chép hình ảnh vào bộ nhớ tạm (Ctrl+C)")
-                                        .clicked()
-                                    {
-                                        self.copy_image_to_clipboard(viewer.full_url.clone());
+                                    if !cur_is_video {
+                                        let copy_img_btn = egui::Button::new(
+                                            RichText::new(format!("{} Sao chép ảnh", lucide::COPY))
+                                                .size(11.8)
+                                                .color(pal.text_primary),
+                                        )
+                                        .fill(pal.bg_elevated)
+                                        .stroke(Stroke::new(1.0_f32, pal.border))
+                                        .corner_radius(CornerRadius::same(6))
+                                        .min_size(Vec2::new(96.0, 28.0));
+                                        if ui
+                                            .add(copy_img_btn)
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text("Sao chép hình ảnh vào bộ nhớ tạm (Ctrl+C)")
+                                            .clicked()
+                                        {
+                                            self.copy_image_to_clipboard(viewer.full_url.clone());
+                                        }
                                     }
                                 }
 
+                                if !cur_is_video {
                                 let zin_btn = egui::Button::new(
                                     RichText::new(lucide::PLUS)
                                         .size(12.5)
@@ -15621,6 +15818,7 @@ impl ZaloGuiApp {
                                     if viewer.zoom <= 1.0 {
                                         viewer.pan = Vec2::ZERO;
                                     }
+                                }
                                 }
                             });
                         });
@@ -15712,7 +15910,7 @@ impl ZaloGuiApp {
             !modal.loading && !modal.printing && !modal.exporting && modal.image_bytes.is_some();
 
         let viewport_id = egui::ViewportId::from_hash_of("zalo_dedicated_image_print_window");
-        let win_title = format!("In ảnh · {} — ctdozlite", modal.title);
+        let win_title = format!("In ảnh · {} — Zalo Lite", modal.title);
         let mut builder = egui::ViewportBuilder::default()
             .with_title(win_title)
             .with_inner_size([960.0, 640.0])
@@ -15826,7 +16024,7 @@ impl ZaloGuiApp {
                                 .fill(pal.bg_sidebar)
                                 .inner_margin(Margin::symmetric(16, 12)),
                         )
-                        .show_inside(ui, |ui| {
+                        .show(ui, |ui| {
                             let foot_rect = ui.max_rect();
                             ui.painter().line_segment(
                                 [foot_rect.left_top(), foot_rect.right_top()],
@@ -15947,7 +16145,7 @@ impl ZaloGuiApp {
                                 .fill(pal.bg_sidebar)
                                 .inner_margin(Margin::same(16)),
                         )
-                        .show_inside(ui, |ui| {
+                        .show(ui, |ui| {
                             let inner_w = (sidebar_w - 44.0).max(240.0);
                             render_image_print_settings_pane(
                                 ui,
@@ -16141,7 +16339,7 @@ impl ZaloGuiApp {
             let muted = self.viewer_video_muted;
             self.viewer_video_start_secs = 0.0;
             self.viewer_video_session = Some(crate::video_player::VideoPlaybackSession::open(
-                path, start, 1280, muted, 1.0, ctx.clone(),
+                path, start, 960, muted, 1.0, ctx.clone(),
             ));
         } else {
             self.request_video_download(url);
@@ -16275,7 +16473,7 @@ impl ZaloGuiApp {
         let failed_err = self.failed_maps.get(&tex_key).cloned();
         let coords_text = crate::location::format_coords(viewer.lat, viewer.lon);
 
-        egui::Area::new(Id::new("map_viewer_backdrop"))
+        egui::Area::new(Id::unique("map_viewer_backdrop"))
             .order(egui::Order::Foreground)
             .constrain(false)
             .fixed_pos(stage_area_rect.min)
@@ -16413,7 +16611,7 @@ impl ZaloGuiApp {
                 );
             });
 
-        egui::Area::new(Id::new("map_viewer_toolbar"))
+        egui::Area::new(Id::unique("map_viewer_toolbar"))
             .order(egui::Order::Foreground)
             .constrain(false)
             .fixed_pos(toolbar_rect.min)
@@ -16604,7 +16802,7 @@ impl ZaloGuiApp {
         let max_stage_h = (stage_area_rect.height() - 96.0).max(120.0);
 
         let (disp_w, disp_h) = if let Some(ref tex) = active_tex {
-            let [tw, th] = tex.size();
+            let [tw, th] = tex.resolution();
             let tw_f = (tw.max(1)) as f32;
             let th_f = (th.max(1)) as f32;
             let fit_scale = (max_stage_w / tw_f).min(max_stage_h / th_f).min(2.0);
@@ -16613,7 +16811,7 @@ impl ZaloGuiApp {
             (480.0_f32.min(max_stage_w), 270.0_f32.min(max_stage_h))
         };
 
-        egui::Area::new(Id::new("video_player_backdrop"))
+        egui::Area::new(Id::unique("video_player_backdrop"))
             .order(egui::Order::Foreground)
             .constrain(false)
             .fixed_pos(stage_area_rect.min)
@@ -16723,7 +16921,7 @@ impl ZaloGuiApp {
             (stage_area_rect.bottom() - controls_h - 20.0).max(stage_area_rect.top() + 60.0),
         );
 
-        egui::Area::new(Id::new("video_player_controls"))
+        egui::Area::new(Id::unique("video_player_controls"))
             .order(egui::Order::Tooltip)
             .fixed_pos(controls_pos)
             .show(ctx, |ui| {
@@ -16848,7 +17046,7 @@ impl ZaloGuiApp {
             truncate_chars(&viewer.title, 40).to_string()
         };
 
-        egui::Area::new(Id::new("video_player_top_bar"))
+        egui::Area::new(Id::unique("video_player_top_bar"))
             .order(egui::Order::Tooltip)
             .fixed_pos(toolbar_rect.min)
             .show(ctx, |ui| {
@@ -17050,7 +17248,7 @@ impl ZaloGuiApp {
         );
         let mut dismiss_clicked = false;
 
-        egui::Area::new(Id::new("zalo_composer_link_preview_popover"))
+        egui::Area::new(Id::unique("zalo_composer_link_preview_popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .show(ctx, |ui| {
@@ -17269,7 +17467,6 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn render_contacts_page(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
-        let ctx = &ui.ctx().clone();
         egui::Panel::left("contacts_left_sidebar")
             .resizable(false)
             .exact_size(300.0)
@@ -17279,7 +17476,7 @@ impl ZaloGuiApp {
                     .stroke(Stroke::new(1.0_f32, pal.border))
                     .inner_margin(Margin::symmetric(12, 14)),
             )
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let sbox_w = (ui.available_width() - 74.0).max(120.0);
@@ -17325,7 +17522,7 @@ impl ZaloGuiApp {
                     edit_ui.set_clip_rect(edit_rect.intersect(ui.clip_rect()));
                     edit_ui.add(
                         egui::TextEdit::singleline(&mut self.contacts_search_query)
-                            .id(Id::new("contacts_sidebar_search"))
+                            .id(Id::unique("contacts_sidebar_search"))
                             .frame(egui::Frame::NONE)
                             .clip_text(true)
                             .hint_text("Tìm kiếm")
@@ -17453,7 +17650,7 @@ impl ZaloGuiApp {
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(pal.bg_chat_canvas))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 let (header_icon, header_title) = match self.contacts_sub_tab {
                     ContactsSubTab::Friends => (lucide::USER, "Danh sách bạn bè"),
                     ContactsSubTab::Groups => (lucide::USERS, "Danh sách nhóm và cộng đồng"),
@@ -17594,7 +17791,7 @@ impl ZaloGuiApp {
                                                         egui::TextEdit::singleline(
                                                             &mut self.contacts_search_query,
                                                         )
-                                                        .id(Id::new("contacts_main_filter_input"))
+                                                        .id(Id::unique("contacts_main_filter_input"))
                                                         .frame(egui::Frame::NONE)
                                                         .clip_text(true)
                                                         .hint_text(if want_group {
@@ -17886,7 +18083,6 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn render_feed_page(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
-        let ctx = &ui.ctx().clone();
         egui::Panel::left("feed_friends_sidebar")
             .resizable(false)
             .exact_size(292.0)
@@ -17896,7 +18092,7 @@ impl ZaloGuiApp {
                     .stroke(Stroke::new(1.0_f32, pal.border))
                     .inner_margin(Margin::symmetric(14, 14)),
             )
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("Tường nhà")
@@ -17967,7 +18163,7 @@ impl ZaloGuiApp {
                 edit_ui.set_clip_rect(edit_rect.intersect(ui.clip_rect()));
                 edit_ui.add(
                     egui::TextEdit::singleline(&mut self.feed_search_query)
-                        .id(Id::new("feed_sidebar_search"))
+                        .id(Id::unique("feed_sidebar_search"))
                         .frame(egui::Frame::NONE)
                         .clip_text(true)
                         .hint_text("Tìm kiếm bạn bè trên Nhật ký…")
@@ -18131,7 +18327,7 @@ impl ZaloGuiApp {
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(pal.bg_chat_canvas))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 let (hdr_rect, _) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 54.0), Sense::hover());
                 ui.painter()
@@ -18272,7 +18468,7 @@ impl ZaloGuiApp {
                         if let Some(tex) = self.sticker_textures.get(&ckey) {
                             crate::gui::mark_texture_used(&ckey);
                             let w = ui.available_width().max(120.0);
-                            let ts = tex.size_vec2();
+                            let ts = tex.resolution_vec2();
                             let uv = feed_cover_uv(ts.x, ts.y, w, 180.0);
                             let resp = ui.add(
                                 egui::Image::new(tex)
@@ -18645,7 +18841,7 @@ impl ZaloGuiApp {
                             let tex_size = self
                                 .sticker_textures
                                 .get(&mkey)
-                                .map(|t| t.size_vec2())
+                                .map(|t| t.resolution_vec2())
                                 .filter(|s| s.x > 2.0 && s.y > 2.0);
                             let disp = feed_single_image_size(
                                 tex_size,
@@ -18663,7 +18859,7 @@ impl ZaloGuiApp {
                                 if let Some(tex) = self
                                     .sticker_textures
                                     .get(&mkey)
-                                    .filter(|t| t.size()[0] > 2 && t.size()[1] > 2)
+                                    .filter(|t| t.resolution()[0] > 2 && t.resolution()[1] > 2)
                                 {
                                     crate::gui::mark_texture_used(&mkey);
                                     let resp = ui.add(
@@ -18756,10 +18952,10 @@ impl ZaloGuiApp {
                                             let resp = if let Some(tex) = self
                                                 .sticker_textures
                                                 .get(&mkey)
-                                                .filter(|t| t.size()[0] > 2 && t.size()[1] > 2)
+                                                .filter(|t| t.resolution()[0] > 2 && t.resolution()[1] > 2)
                                             {
                                                 crate::gui::mark_texture_used(&mkey);
-                                                let ts = tex.size_vec2();
+                                                let ts = tex.resolution_vec2();
                                                 let uv = feed_cover_uv(ts.x, ts.y, cell_w, cell_h);
                                                 let resp = ui.add(
                                                     egui::Image::new(tex)
@@ -18855,7 +19051,7 @@ impl ZaloGuiApp {
                                 });
                             let like_interact = ui.interact(
                                 like_resp.response.rect,
-                                egui::Id::new(("feed_like_chip", item.feed_id.as_str())),
+                                egui::Id::unique(("feed_like_chip", item.feed_id.as_str())),
                                 Sense::click(),
                             );
                             if like_interact
@@ -19119,10 +19315,10 @@ impl ZaloGuiApp {
                         let resp = if let Some(tex) = self
                             .sticker_textures
                             .get(&tkey)
-                            .filter(|t| t.size()[0] > 2 && t.size()[1] > 2)
+                            .filter(|t| t.resolution()[0] > 2 && t.resolution()[1] > 2)
                         {
                             crate::gui::mark_texture_used(&tkey);
-                            let ts = tex.size_vec2();
+                            let ts = tex.resolution_vec2();
                             let uv = feed_cover_uv(ts.x, ts.y, 130.0, 130.0);
                             ui.add(
                                 egui::Image::new(tex)
@@ -19815,8 +20011,8 @@ fn sync_image_print_preview_texture(ctx: &egui::Context, modal: &mut ImagePrintM
     };
     let raw_rgba: Vec<u8> = src.pixels().iter().flat_map(|c| c.to_array()).collect();
     if let Some((w, h, transformed_bytes)) = crate::image_print::apply_preview_rgba_transforms(
-        src.size()[0],
-        src.size()[1],
+        src.resolution()[0],
+        src.resolution()[1],
         &raw_rgba,
         &modal.options,
     ) {

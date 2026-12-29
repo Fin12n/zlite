@@ -939,7 +939,7 @@ impl ZaloGuiApp {
 
         let open_t = self.anim_bool(
             ui_ctx_or(ctx),
-            Id::new("sticker_picker_open_anim"),
+            Id::unique("sticker_picker_open_anim"),
             self.sticker_picker_open,
             0.14,
         );
@@ -959,7 +959,7 @@ impl ZaloGuiApp {
         let popover_h = layout.rect.height();
         let popover_w = layout.rect.width();
 
-        let area_resp = egui::Area::new(Id::new("zalo_sticker_picker_popover"))
+        let area_resp = egui::Area::new(Id::unique("zalo_sticker_picker_popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(anchor_pos)
             .show(ctx, |ui| {
@@ -2302,7 +2302,7 @@ impl ZaloGuiApp {
         let is_loading_live = !self.composer_sticker_loading.is_empty();
         let selected_idx = self.composer_sticker_selected;
 
-        egui::Area::new(Id::new("zalo_contextual_sticker_popover"))
+        egui::Area::new(Id::unique("zalo_contextual_sticker_popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .show(ctx, |ui| {
@@ -2377,7 +2377,7 @@ impl ZaloGuiApp {
                                             }
 
                                             if let Some(tex) = self.sticker_textures.get(&key) {
-                                                let [tw, th] = tex.size();
+                                                let [tw, th] = tex.resolution();
                                                 let tw_f = (tw.max(1)) as f32;
                                                 let th_f = (th.max(1)) as f32;
                                                 let box_side = if hovered || is_kb_sel {
@@ -2723,7 +2723,7 @@ fn paint_aspect_texture(
     container: Rect,
     max_side: f32,
 ) {
-    let [tw, th] = tex.size();
+    let [tw, th] = tex.resolution();
     let tw_f = tw.max(1) as f32;
     let th_f = th.max(1) as f32;
     let scale = (max_side / tw_f).min(max_side / th_f);

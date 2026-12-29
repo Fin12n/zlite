@@ -1308,7 +1308,7 @@ fn paint_circular_image(
     radius: f32,
     tex: &TextureHandle,
 ) {
-    let [tw, th] = tex.size();
+    let [tw, th] = tex.resolution();
     let (uv_min, uv_max) = if tw == th || tw == 0 || th == 0 {
         (Pos2::ZERO, Pos2::new(1.0, 1.0))
     } else if tw > th {

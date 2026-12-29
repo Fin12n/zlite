@@ -241,12 +241,12 @@ fn temporary_account_clients_use_the_proxy() {
         assert!(!f.contains("reqwest::Client::builder()"), "{path}: {start}");
     }
     let ws = std::fs::read_to_string("src/gui/workspace.rs").expect("workspace").replace("\r\n", "\n");
-    let video = ws.split("let target_path = temp_path;").nth(1).expect("video download");
-    let video = &video[..video.find("std::fs::write(&target_path").expect("write")];
-    assert!(video.contains("applied_proxy_blocking()"), "{video}");
-    assert!(video.contains("proxied_client_builder(proxy.as_deref())"), "{video}");
-    assert!(!video.contains("settings.proxy_url"), "never the editable settings field: {video}");
+    assert!(!ws.contains("reqwest::Client::builder()"), "workspace must never build an unproxied client");
     let w = std::fs::read_to_string("src/gui/worker.rs").expect("worker").replace("\r\n", "\n");
+    let vdl = w.split("WorkerCmd::DownloadVideoStream {").nth(1).expect("video stream download handler");
+    let vdl = &vdl[..vdl.find("WorkerCmd::SendTyping").expect("next arm")];
+    assert!(vdl.contains("session_clone.lock().await"), "video download must use live proxied session: {vdl}");
+    assert!(!vdl.contains("reqwest::Client::builder()"), "video download must not build an unproxied client: {vdl}");
     let query = w.split("WorkerCmd::QueryAppliedProxy { reply } => {").nth(1).expect("query handler");
     let query = &query[..query.find("WorkerCmd::SetProxy").expect("next arm")];
     assert!(query.contains(".lock().await.proxy_url.clone()"), "answers from the live session: {query}");

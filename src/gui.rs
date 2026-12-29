@@ -66,7 +66,8 @@ pub use messages::{
 pub use modals::{
     call_bottom_panel_height, clamp_progress_fraction, compute_call_incoming_columns,
     compute_call_top_bar_layout, image_viewer_fetch_exhausted, image_viewer_wheel_zoom,
-    toast_has_leading_icon, IMAGE_VIEWER_WHEEL_ZOOM_STEP,
+    layout_video_viewer_controls, toast_has_leading_icon, VideoViewerControlRects,
+    IMAGE_VIEWER_WHEEL_ZOOM_STEP,
 };
 use poll_card::*;
 use stickers::*;
@@ -839,7 +840,7 @@ mod win32_frameless {
         if len > 0 {
             let title = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
             if title == state.target_title
-                || (state.target_title == "ctdozlite" && title.ends_with(" ctdozlite"))
+                || (state.target_title == "Zalo Lite" && title.ends_with(" Zalo Lite"))
             {
                 state.matched = hwnd;
                 return 0;
@@ -901,7 +902,7 @@ mod win32_frameless {
             return dc_hwnd;
         }
 
-        let by_title = find_thread_window_by_title("ctdozlite");
+        let by_title = find_thread_window_by_title("Zalo Lite");
         if by_title != 0 {
             return by_title;
         }
@@ -2538,12 +2539,9 @@ struct MapViewerModal {
 pub(super) struct InlineVideoSession {
     pub msg_id: String,
     pub url: String,
-    pub title: String,
     pub session: crate::video_player::VideoPlaybackSession,
     pub tex: Option<egui::TextureHandle>,
-    pub start_secs: f64,
     pub muted: bool,
-    pub volume: f32,
 }
 
 pub(super) fn cached_video_path(user_uin: &str, url: &str) -> std::path::PathBuf {
@@ -3676,7 +3674,6 @@ pub(super) struct MentionProfileSheet {
     pub avatar: Option<String>,
     pub role_label: String,
     pub role_kind: String,
-    pub thread_id: String,
     pub is_group_context: bool,
 }
 
@@ -4056,7 +4053,7 @@ pub struct ZaloGuiApp {
     update_banner_dismissed: bool,
     last_notified_update_version: Option<String>,
     /// Last `(thread_id, Instant)` for which board pins were re-read from the server.
-    board_pins_last_refresh: HashMap<String, std::time::Instant>,
+
     dev_mode: bool,
     dev_panel_open: bool,
     dev_tab: DevTab,
@@ -4733,7 +4730,7 @@ impl ZaloGuiApp {
             update_modal_open: false,
             update_banner_dismissed: false,
             last_notified_update_version: None,
-            board_pins_last_refresh: HashMap::new(),
+
             dev_mode,
             dev_panel_open: false,
             dev_tab: DevTab::Logs,
@@ -5126,21 +5123,6 @@ pub(crate) fn handle_sticker_fetch_failure_ex(
     false
 }
 
-/// Handles a failed download while keeping failed non-call keys inside `loading` until cooldown/cap.
-/// Returns `true` when `key` is a remote call video texture whose cached handle should be removed.
-pub(crate) fn handle_sticker_fetch_failure(
-    loading: &mut HashSet<String>,
-    failures: &mut HashMap<String, (u8, std::time::Instant)>,
-    key: &str,
-    now: std::time::Instant,
-) -> bool {
-    if is_call_texture_key(key) {
-        loading.remove(key);
-        return key.starts_with("call_remote_video");
-    }
-    record_sticker_fetch_failure(failures, key, now);
-    false
-}
 
 /// Releases cooled non-call failed keys from `loading` when retries remain, leaving exhausted keys blocked.
 pub(crate) fn release_cooled_failed_stickers_with_elapsed<F>(
@@ -5385,7 +5367,7 @@ thread_local! {
 
 /// Register `handle` in the keep-alive queue and return it unchanged.
 pub(super) fn keep_texture_alive(handle: TextureHandle) -> TextureHandle {
-    let [w, h] = handle.size();
+    let [w, h] = handle.resolution();
     let bytes = (w as u64).saturating_mul(h as u64).saturating_mul(4);
     TEXTURE_KEEPALIVE.with(|cell| {
         if let Ok(mut q) = cell.try_borrow_mut() {
@@ -6107,22 +6089,6 @@ impl ZaloGuiApp {
             .unwrap_or_default();
     }
 
-    /// Bật/tắt lưu tin + đồng bộ star 2 chiều (WaveA2).
-    pub(super) fn toggle_saved_for(&mut self, thread_id: &str, msg_id: &str, starred: bool) {
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
-        if let Ok(mut st) = crate::store::MessageStore::open(&db) {
-            if starred {
-                let _ = st.save_message_item(msg_id, thread_id, now);
-            } else {
-                let _ = st.unsave_message_item(msg_id);
-            }
-        }
-        self.refresh_saved_items();
-    }
     /// Toast các tin đã lưu tới hạn (WaveA2). Gọi mỗi lần mở hộp Đã lưu / tick 2s.
     /// `due_at` nối scheduler: dùng format_schedule_time + toast, không gửi tin.
     pub(super) fn toast_due_saved(&mut self) {
@@ -7472,33 +7438,11 @@ impl ZaloGuiApp {
         }
     }
 
-    /// Fetch QR payloads for unseen friend ids (Zalo PC `getQRProfileUser`).
-    pub(super) fn maybe_fetch_qr_profiles(&mut self, fids: &[String]) {
-        let missing: Vec<String> = fids
-            .iter()
-            .map(|u| crate::chat::clean_seen_uid_for_status(u))
-            .filter(|u| {
-                !u.is_empty()
-                    && u != "0"
-                    && !self.qr_profiles.contains_key(u)
-                    && !self.qr_profiles_loading.contains(u)
-            })
-            .collect();
-        if missing.is_empty() {
-            return;
-        }
-        for uid in &missing {
-            self.qr_profiles_loading.insert(uid.clone());
-        }
-        if let Some(tx) = WORKER_TX.get() {
-            let _ = tx.send(WorkerCmd::FetchQrProfiles { fids: missing });
-        }
-    }
 
     /// Fetch batch avatar URLs for threads/profiles missing one (cmd 12153).
     pub(super) fn maybe_fetch_avatar_urls(&mut self) {
         let mut missing: Vec<String> = Vec::new();
-        let mut push = |uid: &str, has: bool, missing: &mut Vec<String>| {
+        let push = |uid: &str, has: bool, missing: &mut Vec<String>| {
             if has {
                 return;
             }
@@ -7894,9 +7838,9 @@ impl ZaloGuiApp {
         self.maybe_send_seen_receipt(self.selected_thread_index);
         let total_unread: usize = self.unread_counts.values().sum();
         let title = if total_unread > 0 {
-            format!("({total_unread}) ctdozlite")
+            format!("({total_unread}) Zalo Lite")
         } else {
-            "ctdozlite".to_string()
+            "Zalo Lite".to_string()
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
     }
@@ -7924,8 +7868,8 @@ impl ZaloGuiApp {
                     ..TextureOptions::LINEAR
                 }
             };
-        let bytes = (image.size()[0] as u64)
-            .saturating_mul(image.size()[1] as u64)
+        let bytes = (image.resolution()[0] as u64)
+            .saturating_mul(image.resolution()[1] as u64)
             .saturating_mul(4);
         let tex = keep_texture_alive(ctx.load_texture(&key, image, options));
         install_uploaded_texture(
@@ -9082,9 +9026,9 @@ impl ZaloGuiApp {
                         if notify || (parked && unread_changed) {
                             let total_unread: usize = self.unread_counts.values().sum();
                             let title = if total_unread > 0 {
-                                format!("({total_unread}) ctdozlite")
+                                format!("({total_unread}) Zalo Lite")
                             } else {
-                                "ctdozlite".to_string()
+                                "Zalo Lite".to_string()
                             };
                             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                         }
@@ -9877,8 +9821,7 @@ impl ZaloGuiApp {
                                     (tid, m_title, m_avt, is_grp, m_body)
                                 })
                                 .collect();
-                        #[cfg(windows)]
-                        {
+                        if cfg!(windows) {
                             if reactions_sound_on {
                                 crate::media::play_notification_chime();
                             }
@@ -9953,7 +9896,7 @@ impl ZaloGuiApp {
                                 );
                             }
                             continue;
-                        }
+                        } else {
                         match self.settings.tray_bubble_mode {
                             TrayBubbleMode::Off => {}
                             TrayBubbleMode::Simple => {
@@ -9972,7 +9915,7 @@ impl ZaloGuiApp {
                                     ctx.request_repaint();
                                 }
                                 #[cfg(not(target_os = "windows"))]
-                                crate::os_notify::notify("ctdozlite", &simple_body);
+                                crate::os_notify::notify("Zalo Lite", &simple_body);
                             }
                             TrayBubbleMode::Full => {
                                 #[cfg(target_os = "windows")]
@@ -10013,6 +9956,7 @@ impl ZaloGuiApp {
                             crate::media::play_notification_chime();
                             #[cfg(not(target_os = "windows"))]
                             crate::os_notify::play_notification_sound();
+                        }
                         }
                     }
                 }
@@ -10480,9 +10424,9 @@ impl ZaloGuiApp {
                     }
                     let total_unread: usize = self.unread_counts.values().sum();
                     let title = if total_unread > 0 {
-                        format!("({total_unread}) ctdozlite")
+                        format!("({total_unread}) Zalo Lite")
                     } else {
-                        "ctdozlite".to_string()
+                        "Zalo Lite".to_string()
                     };
                     ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                     ctx.request_repaint();
@@ -10557,11 +10501,11 @@ impl ZaloGuiApp {
                                         )
                                     })
                             });
-                        if let Some((msg_id, title)) = found {
+                        if let Some((msg_id, _title)) = found {
                             let session = crate::video_player::VideoPlaybackSession::open(
                                 local_path.clone(),
                                 0.0,
-                                854,
+                                480,
                                 false,
                                 1.0,
                                 ctx.clone(),
@@ -10569,12 +10513,9 @@ impl ZaloGuiApp {
                             self.active_inline_video = Some(InlineVideoSession {
                                 msg_id,
                                 url: url.clone(),
-                                title,
                                 session,
                                 tex: None,
-                                start_secs: 0.0,
                                 muted: false,
-                                volume: 1.0,
                             });
                         }
                     }
@@ -12463,8 +12404,8 @@ impl ZaloGuiApp {
                             .insert(msg_id.clone(), pages_png, total_png_bytes);
                     }
                     if let Some(img) = thumb {
-                        let thumb_bytes = img.size()[0]
-                            .saturating_mul(img.size()[1])
+                        let thumb_bytes = img.resolution()[0]
+                            .saturating_mul(img.resolution()[1])
                             .saturating_mul(4);
                         let handle = keep_texture_alive(ctx.load_texture(
                             format!("docthumb_{msg_id}"),
@@ -13134,7 +13075,7 @@ impl ZaloGuiApp {
         ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
     }
 
-    fn update_frame(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+    fn update_frame(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
         // Release QR textures retired in the previous frame only now: the
         // previous frame has been submitted by egui before this update runs,
@@ -13392,10 +13333,6 @@ impl ZaloGuiApp {
 
             for event in &mut i.events {
                 match event {
-                    egui::Event::Ime(egui::ImeEvent::Enabled) => {
-                        self.ime_active = true;
-                        was_composing = true;
-                    }
                     egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) => {
                         self.ime_active = !text.is_empty();
                         self.ime_preedit_active = !text.is_empty();
@@ -13425,11 +13362,6 @@ impl ZaloGuiApp {
                         self.ime_preedit_active = false;
                         self.ime_just_committed = true;
                         ime_commit_in_frame = true;
-                    }
-                    egui::Event::Ime(egui::ImeEvent::Disabled) => {
-                        self.ime_active = false;
-                        self.ime_preedit_active = false;
-                        self.ime_is_cjk = false;
                     }
                     _ => {}
                 }
@@ -13470,7 +13402,7 @@ impl ZaloGuiApp {
             egui::Panel::bottom("dev_inspector")
                 .resizable(true)
                 .default_size(250.0)
-                .show_inside(ui, |ui| {
+                .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.strong("Trình kiểm tra Dev & Giao thức");
                         ui.separator();
@@ -13517,7 +13449,7 @@ impl ZaloGuiApp {
         } else if !self.is_logged_in {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(pal.bg_chat_canvas))
-                .show_inside(ui, |ui| {
+                .show(ui, |ui| {
                     self.render_login_screen(ui, &pal);
                 });
             #[cfg(windows)]
@@ -13537,7 +13469,7 @@ impl ZaloGuiApp {
             let screen = ctx.content_rect();
             ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
-                Id::new("window_border_overlay"),
+                Id::unique("window_border_overlay"),
             ))
             .rect_stroke(
                 screen.shrink(0.5),
@@ -13804,7 +13736,7 @@ impl ZaloGuiApp {
                     })
                     .stroke(Stroke::new(1.0_f32, pal.border)),
             )
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 let bar_rect = ui.max_rect();
                 let mut buttons_left_x = bar_rect.right();
 
@@ -13825,7 +13757,7 @@ impl ZaloGuiApp {
 
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("ctdozlite")
+                        RichText::new("Zalo Lite")
                             .color(pal.text_primary)
                             .size(13.5)
                             .strong(),
@@ -14196,7 +14128,7 @@ impl ZaloGuiApp {
                 );
                 let drag_resp = ui.interact(
                     drag_rect,
-                    Id::new("custom_title_bar_drag"),
+                    Id::unique("custom_title_bar_drag"),
                     Sense::click_and_drag(),
                 );
                 if !resizing_now && drag_resp.double_clicked() {
@@ -14226,8 +14158,8 @@ pub enum QrVisualState {
 
 /// Produces an optically blurred, camera-unscannable copy of a QR image using a 3-pass separable box blur.
 pub fn blur_qr_color_image(src: &egui::ColorImage) -> egui::ColorImage {
-    let w = src.size()[0];
-    let h = src.size()[1];
+    let w = src.resolution()[0];
+    let h = src.resolution()[1];
     if w == 0 || h == 0 || src.pixels().len() != w.saturating_mul(h) {
         return egui::ColorImage::default();
     }
@@ -14667,7 +14599,7 @@ impl ZaloGuiApp {
                 }
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new("ctdozlite")
+                        RichText::new("Zalo Lite")
                             .font(FontId::new(16.5, crate::gui::theme::font_family_semibold()))
                             .color(pal.text_primary),
                     );
@@ -14856,7 +14788,7 @@ impl ZaloGuiApp {
             .show(ui, |ui| {
                 let slide_t = self.anim_bool(
                     ui.ctx(),
-                    Id::new("login_tab_slide"),
+                    Id::unique("login_tab_slide"),
                     self.login_tab == LoginTab::Password,
                     0.16,
                 );
@@ -14881,7 +14813,7 @@ impl ZaloGuiApp {
                     (left_rect, LoginTab::QrCode, "Quét mã QR"),
                     (right_rect, LoginTab::Password, "Số điện thoại"),
                 ] {
-                    let resp = ui.interact(rect, Id::new(("login_tab_btn", title)), Sense::click());
+                    let resp = ui.interact(rect, Id::unique(("login_tab_btn", title)), Sense::click());
                     let active = self.login_tab == tab;
                     let label_col = if active {
                         pal.primary_fg
@@ -15293,8 +15225,8 @@ impl ZaloGuiApp {
                 });
             }
             LoginTab::Password => {
-                let phone_id = Id::new("login_phone_input");
-                let pass_id = Id::new("login_password_input");
+                let phone_id = Id::unique("login_phone_input");
+                let pass_id = Id::unique("login_password_input");
                 let phone_focused = ui.memory(|m| m.has_focus(phone_id));
                 let pass_focused = ui.memory(|m| m.has_focus(pass_id));
                 let mut submit_requested = false;
@@ -15492,7 +15424,7 @@ impl ZaloGuiApp {
                     {
                         let req = crate::windows_toast::ToastRequest {
                             thread_id: String::new(),
-                            title: "ctdozlite".to_string(),
+                            title: "Zalo Lite".to_string(),
                             body: simple_body.clone(),
                             avatar_path: None,
                             masked: self.should_mask_notifications(),
@@ -15510,7 +15442,7 @@ impl ZaloGuiApp {
                         return;
                     }
                     #[cfg(not(target_os = "windows"))]
-                    crate::os_notify::notify("ctdozlite", &simple_body);
+                    crate::os_notify::notify("Zalo Lite", &simple_body);
                 }
                 TrayBubbleMode::Full => {
                     #[cfg(target_os = "windows")]

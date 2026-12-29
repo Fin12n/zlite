@@ -15,6 +15,7 @@ use std::sync::Mutex;
 static ACTIVATE_RETRIES: AtomicU8 = AtomicU8::new(0);
 static PENDING_XDG_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 /// `(wl_display*, wl_surface*)` as usize — refreshed from the UI thread.
+#[cfg(target_os = "linux")]
 static WAYLAND_PTRS: Mutex<Option<(usize, usize)>> = Mutex::new(None);
 
 /// Store an XDG activation token from the tray host (Plasma/GNOME).
@@ -41,6 +42,7 @@ pub fn take_xdg_activation_token() -> Option<String> {
     PENDING_XDG_TOKEN.lock().ok().and_then(|mut g| g.take())
 }
 
+#[cfg(target_os = "linux")]
 fn has_pending_xdg_token() -> bool {
     PENDING_XDG_TOKEN
         .lock()

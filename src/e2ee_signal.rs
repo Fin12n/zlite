@@ -37,7 +37,6 @@ use hmac::{Hmac, Mac};
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256, Sha512};
 use std::collections::HashMap;
-use zeroize::Zeroizing;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -995,7 +994,7 @@ impl E2eeStore {
         let (root_key, _a, _b) = hkdf3(&km, &[0u8; 32], b"ZaloText");
         let new_root = root_key;
         let chain_key = root_key;
-        let mut sess = SessionState {
+        let sess = SessionState {
             remote_identity_key: pkf.identity_key,
             remote_registration_id: Some(pkf.registration_id),
             root_key: new_root,

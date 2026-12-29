@@ -406,7 +406,7 @@ fn main() -> Result<()> {
             .with_decorations(false)
             .with_inner_size([1020.0, 700.0])
             .with_min_inner_size([480.0, 360.0])
-            .with_title("ctdozlite");
+            .with_title("Zalo Lite");
         if let Some(icon) = gui::load_app_icon() {
             viewport = viewport.with_icon(std::sync::Arc::new(icon));
         }
@@ -427,7 +427,7 @@ fn main() -> Result<()> {
         #[cfg(target_os = "linux")]
         zalo_rust::x11_io_error::install();
         let res = eframe::run_native(
-            "ctdozlite",
+            "Zalo Lite",
             native_options,
             Box::new(move |cc| {
                 if let Some(guard) = show_target {
@@ -468,7 +468,7 @@ fn main() -> Result<()> {
             }
             eprintln!("{formatted}");
             #[cfg(target_os = "windows")]
-            show_win32_error_box("ctdozlite — Lỗi khởi chạy GUI", &formatted);
+            show_win32_error_box("Zalo Lite — Lỗi khởi chạy GUI", &formatted);
             anyhow::anyhow!("{formatted}")
         });
         if res.is_ok() {

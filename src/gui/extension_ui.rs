@@ -451,7 +451,7 @@ pub(super) fn render_permission_consent_modal(
                         egui::Label::new(
                             RichText::new(
                                 "Tiện ích Tier-2 chạy tiến trình riêng trên máy tính của bạn. \
-                                 ctdozlite không truyền cookie/session Zalo cho tiện ích, nhưng chỉ nên \
+                                 Zalo Lite không truyền cookie/session Zalo cho tiện ích, nhưng chỉ nên \
                                  bật tiện ích từ nguồn bạn tin tưởng.",
                             )
                             .size(12.0)

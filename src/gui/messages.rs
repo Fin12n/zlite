@@ -14,6 +14,25 @@ pub(super) fn strip_recall_prefix(s: &str) -> &str {
         .unwrap_or(trimmed)
 }
 
+pub fn compute_compact_text_bubble_width(
+    text_w: f32,
+    quote_w: f32,
+    marks_w: f32,
+    h_margin: f32,
+    max_text_width: f32,
+) -> f32 {
+    let safe_max = max_text_width.max(0.0);
+    let inner = text_w
+        .max(quote_w)
+        .max(marks_w)
+        .max(0.0)
+        .min(safe_max)
+        .ceil()
+        + 4.0;
+    let content = inner.min(safe_max);
+    (content + h_margin.max(0.0) * 2.0).max(44.0)
+}
+
 pub(super) fn is_sticker_message(msg: &ChatMessage) -> Option<(u64, u64)> {
     if let Some(sid) = msg.sticker_id {
         if sid > 0 {
@@ -3177,6 +3196,7 @@ pub(super) struct InlineVideoView<'a> {
     pub position_secs: f64,
     pub duration_secs: f64,
     pub muted: bool,
+    pub volume: f32,
     pub download_percent: Option<u8>,
 }
 
@@ -4165,12 +4185,18 @@ pub(super) fn render_message_body(
                 .uv(cover_uv_for(tw as f32, th as f32, box_size.x / box_size.y))
                 .fit_to_exact_size(box_size)
                 .maintain_aspect_ratio(false)
-                .corner_radius(CornerRadius::same(6))
+                .corner_radius(CornerRadius::same(8))
                 .sense(Sense::click());
             let resp = ui
                 .add(img)
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text(&url);
+            ui.painter().rect_stroke(
+                resp.rect,
+                CornerRadius::same(8),
+                Stroke::new(1.0_f32, pal.border.linear_multiply(0.6)),
+                egui::StrokeKind::Inside,
+            );
             if resp.clicked() {
                 request_scan_url_open(&url);
             }
@@ -4225,7 +4251,7 @@ pub(super) fn render_message_body(
             && Some(*d) != custom_title
             && *d != url
             && *d != stripped_url
-            && caption.is_empty()
+            && *d != caption.trim()
     });
     if let Some(desc) = desc_opt {
         if custom_title.is_some() {
@@ -6113,16 +6139,23 @@ pub(super) fn render_video_thumb_block(
     };
 
     let mut inline_action: Option<BubbleAction> = None;
-    let mut bar_consumed_click = false;
+    let mut control_bar_rect: Option<Rect> = None;
+    let mut volume_popup_rect: Option<Rect> = None;
     if inline_active {
         if let Some(v) = inline {
             let show_bar = pointer_in_video || !v.playing;
             if show_bar {
                 let bar_h = 34.0_f32;
+                let has_react = !msg.reactions.is_empty() || !msg.reaction_summaries.is_empty();
+                let bottom_pad = if has_react { 18.0 } else { 6.0 };
                 let bar_r = Rect::from_min_max(
-                    Pos2::new(img_resp.rect.left() + 6.0, img_resp.rect.bottom() - bar_h - 6.0),
-                    Pos2::new(img_resp.rect.right() - 6.0, img_resp.rect.bottom() - 6.0),
+                    Pos2::new(
+                        img_resp.rect.left() + 6.0,
+                        img_resp.rect.bottom() - bar_h - bottom_pad,
+                    ),
+                    Pos2::new(img_resp.rect.right() - 6.0, img_resp.rect.bottom() - bottom_pad),
                 );
+                control_bar_rect = Some(bar_r);
                 ui.painter().rect_filled(
                     bar_r,
                     CornerRadius::same(8),
@@ -6228,6 +6261,72 @@ pub(super) fn render_video_thumb_block(
                         msg_id: msg.id.clone(),
                     });
                 }
+                let vol_popup_r = Rect::from_min_max(
+                    Pos2::new(mute_r.center().x - 14.0, mute_r.top() - 4.0 - 78.0),
+                    Pos2::new(mute_r.center().x + 14.0, mute_r.top() - 4.0),
+                );
+                let vol_open_id = Id::unique(("inline_vol_open", &msg.id, msg.ts));
+                let was_vol_open =
+                    ui.data(|d| d.get_temp::<bool>(vol_open_id).unwrap_or(false));
+                let vol_bridge_r = mute_r.union(vol_popup_r).expand(6.0);
+                let vol_zone_open = mute_resp.hovered()
+                    || ui.rect_contains_pointer(vol_popup_r.expand(6.0))
+                    || (was_vol_open && ui.rect_contains_pointer(vol_bridge_r));
+                ui.data_mut(|d| d.insert_temp(vol_open_id, vol_zone_open));
+                if vol_zone_open {
+                    volume_popup_rect = Some(vol_popup_r);
+                    ui.painter().rect_filled(
+                        vol_popup_r,
+                        CornerRadius::same(8),
+                        Color32::from_black_alpha(205),
+                    );
+                    ui.painter().rect_stroke(
+                        vol_popup_r,
+                        CornerRadius::same(8),
+                        Stroke::new(1.0_f32, Color32::from_white_alpha(32)),
+                        egui::StrokeKind::Middle,
+                    );
+                    let track_r =
+                        Rect::from_center_size(vol_popup_r.center(), Vec2::new(4.0, 58.0));
+                    ui.painter().rect_filled(
+                        track_r,
+                        CornerRadius::same(2),
+                        Color32::from_white_alpha(70),
+                    );
+                    let vol_frac = if v.muted {
+                        0.0
+                    } else {
+                        v.volume.clamp(0.0, 1.0)
+                    };
+                    let knob_y = track_r.bottom() - track_r.height() * vol_frac;
+                    let filled_r =
+                        Rect::from_min_max(Pos2::new(track_r.left(), knob_y), track_r.max);
+                    ui.painter()
+                        .rect_filled(filled_r, CornerRadius::same(2), pal.primary);
+                    ui.painter().circle_filled(
+                        Pos2::new(track_r.center().x, knob_y),
+                        5.0,
+                        Color32::WHITE,
+                    );
+                    let vol_resp = ui
+                        .interact(
+                            vol_popup_r,
+                            Id::unique(("video_inline_vol_v", &msg.id, msg.ts)),
+                            Sense::click_and_drag(),
+                        )
+                        .on_hover_cursor(CursorIcon::PointingHand);
+                    if vol_resp.clicked() || vol_resp.dragged() {
+                        if let Some(p) = vol_resp.interact_pointer_pos() {
+                            let new_vol = ((track_r.bottom() - p.y)
+                                / track_r.height().max(1.0))
+                            .clamp(0.0, 1.0);
+                            inline_action = Some(BubbleAction::SetInlineVolume {
+                                msg_id: msg.id.clone(),
+                                volume: new_vol,
+                            });
+                        }
+                    }
+                }
                 let expand_r = Rect::from_min_size(
                     Pos2::new(bar_r.right() - expand_w, bar_r.top()),
                     Vec2::new(expand_w, bar_h),
@@ -6253,20 +6352,6 @@ pub(super) fn render_video_thumb_block(
                             duration_ms: msg.video_duration_ms,
                         });
                     }
-                }
-                let bar_bg_resp = ui.interact(
-                    bar_r,
-                    Id::unique(("video_inline_bar_bg", &msg.id, msg.ts)),
-                    Sense::click(),
-                );
-                if bar_bg_resp.clicked()
-                    || pp_resp.clicked()
-                    || seek_resp.clicked()
-                    || seek_resp.dragged()
-                    || mute_resp.clicked()
-                    || expand_resp.clicked()
-                {
-                    bar_consumed_click = true;
                 }
             }
         }
@@ -6321,7 +6406,13 @@ pub(super) fn render_video_thumb_block(
             });
         }
     }
-    if img_resp.clicked() && !play_clicked && !bar_consumed_click {
+    if img_resp.clicked()
+        && !play_clicked
+        && img_resp.interact_pointer_pos().is_none_or(|p| {
+            !control_bar_rect.is_some_and(|r| r.contains(p))
+                && !volume_popup_rect.is_some_and(|r| r.contains(p))
+        })
+    {
         if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
             return Some(BubbleAction::OpenVideoPlayer {
                 url: url.to_string(),
@@ -8241,39 +8332,19 @@ pub(super) fn render_chat_bubble(
                 .size()
                 .x
         });
-        let sender_w = if show_group_sender {
-            ui.fonts_mut(|f| {
-                f.layout_no_wrap(
-                    truncate_chars(&msg.sender, 22).into_owned(),
-                    FontId::proportional(12.0),
-                    Color32::WHITE,
-                )
-                .size()
-                .x
-            }) + 8.0
-        } else {
-            0.0_f32
-        };
-        let marks_w = if !msg.reactions.is_empty() || msg.is_starred {
+        let marks_w = if !drop_reactions && (!msg.reactions.is_empty() || msg.is_starred) {
             78.0_f32
         } else {
             0.0_f32
         };
-        let ts_min_w = if show_timestamp && is_latest_outgoing && msg.is_outgoing {
-            96.0_f32
-        } else if show_timestamp {
-            44.0_f32
-        } else {
-            0.0_f32
-        };
-        text_w
-            .max(quote_w)
-            .max(sender_w)
-            .max(marks_w)
-            .max(ts_min_w)
-            .min(max_text_width)
-            .ceil()
-            + 4.0
+        let total_text_w = compute_compact_text_bubble_width(
+            text_w,
+            quote_w,
+            marks_w,
+            10.0_f32,
+            max_text_width,
+        );
+        (total_text_w - 20.0_f32).max(0.0)
     })
     .max(anti_recall_min_w)
     .max(quote_w)
@@ -8297,12 +8368,15 @@ pub(super) fn render_chat_bubble(
     let max_inner_w = (ui.available_width() - h_margin * 2.0 - 16.0).max(0.0);
     let content_width = content_width.min(max_inner_w);
     let raw_total_bubble_w = content_width + h_margin * 2.0;
+    let has_quote = quote_view.is_some();
     let total_bubble_w = if has_sticker || is_frameless_photo || is_frameless_video {
         raw_total_bubble_w
-    } else {
+    } else if has_interactive_card || is_photo_card || is_video_card || is_file_card || has_quote {
         raw_total_bubble_w.max(140.0)
+    } else {
+        raw_total_bubble_w.max(44.0)
     };
-    let content_width = (total_bubble_w - h_margin * 2.0).max(40.0);
+    let content_width = (total_bubble_w - h_margin * 2.0).max(20.0);
     let has_react_badge =
         msg.is_starred || !msg.reactions.is_empty() || !msg.reaction_summaries.is_empty();
     let is_pending_or_failed = matches!(
@@ -8550,9 +8624,10 @@ pub(super) fn render_chat_bubble(
             let footer_action: Option<BubbleAction> = if has_drop || show_out_time_pill {
                 let footer_top = bubble_bottom + if has_drop { -13.0 } else { 4.0 };
                 let avail_w = ui.available_width();
-                let left_pad = (avail_w - total_bubble_w - 4.0).max(0.0);
+                let footer_w = total_bubble_w.max(150.0).min(avail_w);
+                let left_pad = (avail_w - footer_w - 4.0).max(0.0);
                 let footer_pos = Pos2::new(ui.cursor().min.x + left_pad, footer_top);
-                let footer_rect = Rect::from_min_size(footer_pos, Vec2::new(total_bubble_w, 0.0));
+                let footer_rect = Rect::from_min_size(footer_pos, Vec2::new(footer_w, 0.0));
                 let act = ui
                     .scope_builder(
                         egui::UiBuilder::new()
@@ -8562,9 +8637,11 @@ pub(super) fn render_chat_bubble(
                             ui.spacing_mut().item_spacing.y = 0.0;
                             let mut act = None;
                             if has_drop {
-                                if let Some(a) = render_reactions(ui, msg, pal, emoji_textures) {
-                                    act = Some(a);
-                                }
+                                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                                    if let Some(a) = render_reactions(ui, msg, pal, emoji_textures) {
+                                        act = Some(a);
+                                    }
+                                });
                             }
                             if show_out_time_pill {
                                 let is_cancelled_call = call_card_opt
@@ -8602,7 +8679,9 @@ pub(super) fn render_chat_bubble(
                                 } else {
                                     status_str
                                 };
-                                render_time_pill(ui, &status_str);
+                                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                                    render_time_pill(ui, &status_str);
+                                });
                             }
                             act
                         },
@@ -8910,7 +8989,6 @@ pub(super) enum BubbleAction {
     React(&'static str),
     TogglePin,
     ToggleStar,
-    ScheduleReminder,
     /// Mở editor sửa tin (chỉ text của mình, trong 15 phút).
     EditMessage,
     /// Mở modal lịch sử các bản cũ của tin đã sửa.
@@ -8965,6 +9043,10 @@ pub(super) enum BubbleAction {
     },
     ToggleInlineMute {
         msg_id: String,
+    },
+    SetInlineVolume {
+        msg_id: String,
+        volume: f32,
     },
     DownloadFile {
         url: String,
@@ -11239,6 +11321,7 @@ mod preview_tests {
                         MdOptions::default(),
                         None,
                         None,
+                        UiLang::Vi,
                     );
                 });
             });

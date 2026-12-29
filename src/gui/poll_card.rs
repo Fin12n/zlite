@@ -16,9 +16,6 @@ pub(crate) struct PollCardState {
     /// Selection being edited; `None` shows the user's current votes.
     pub(crate) draft: Option<Vec<i64>>,
     pub(crate) voting: bool,
-    /// Text being typed in the "add option" row; `show_add_options` reveals it.
-    pub(crate) add_draft: String,
-    pub(crate) show_add_options: bool,
     /// Newest poll event timestamp the loaded detail reflects. A newer vote or create event
     /// in the conversation triggers a refetch, which keeps counts live.
     pub(crate) seen_event_ts: i64,

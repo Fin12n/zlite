@@ -269,8 +269,8 @@ fn app_icon_and_unread_badge_rasterize_from_svg_while_png_remains_intact() {
     // Rounded corners (`rx="116"` in 512x512) must remain transparent, not white-filled.
     assert_eq!(px_at(&icon.rgba, icon.width, 0, 0)[3], 0);
 
-    // Top-center background must be opaque blue matching `#0072FF`.
-    let bg_px = px_at(&icon.rgba, icon.width, 128, 12);
+    // Top-left background (away from Ferris mascot on top-right) must be opaque Zalo blue.
+    let bg_px = px_at(&icon.rgba, icon.width, 64, 16);
     assert_eq!(bg_px[3], 255);
     assert!(bg_px[0] < 20 && bg_px[2] > 200, "unexpected bg pixel: {bg_px:?}");
 

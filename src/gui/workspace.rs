@@ -11547,21 +11547,6 @@ impl ZaloGuiApp {
                                                     if inline_stale {
                                                         self.active_inline_video = None;
                                                     }
-                                                    if let Some(iv) = &mut self.active_inline_video {
-                                                        if let Some(img) = iv.session.poll_frame() {
-                                                            if let Some(tex) = &mut iv.tex {
-                                                                tex.set(img, egui::TextureOptions::LINEAR);
-                                                            } else {
-                                                                let tex_name =
-                                                                    format!("inline_video_{}", iv.msg_id);
-                                                                iv.tex = Some(ctx.load_texture(
-                                                                    &tex_name,
-                                                                    img,
-                                                                    egui::TextureOptions::LINEAR,
-                                                                ));
-                                                            }
-                                                        }
-                                                    }
                                                     let inline_snapshot = self
                                                         .active_inline_video
                                                         .as_ref()
@@ -11605,6 +11590,9 @@ impl ZaloGuiApp {
                                                             muted: inline_snapshot
                                                                 .as_ref()
                                                                 .is_some_and(|s| s.muted),
+                                                            volume: inline_snapshot
+                                                                .as_ref()
+                                                                .map_or(1.0, |s| s.volume),
                                                             download_percent: pending_pct,
                                                         });
                                                     if let Some(action) = render_chat_bubble(
@@ -12078,19 +12066,6 @@ impl ZaloGuiApp {
                                 BubbleAction::RemindMessage => {
                                     self.open_remind_picker(&thread_id, &m);
                                 }
-                                BubbleAction::ScheduleReminder => {
-                                    let snippet = m.text.trim();
-                                    self.schedule_draft_text = if !snippet.is_empty() {
-                                        format!("⏰ [Nhắc hẹn] {snippet}")
-                                    } else {
-                                        "⏰ [Nhắc hẹn] Kiểm tra lại tin nhắn".into()
-                                    };
-                                    self.schedule_draft_seeded = true;
-                                    self.schedule_editing_id = None;
-                                    self.schedule_modal_open = true;
-                                    self.refresh_scheduled_items();
-                                    self.show_toast("🕒 Chọn mốc thời gian để đặt nhắc hẹn");
-                                }
                                 BubbleAction::CallAgain { is_video } => {
                                     self.start_outgoing_call(
                                         thread_id.clone(),
@@ -12296,7 +12271,7 @@ impl ZaloGuiApp {
                                             let session = crate::video_player::VideoPlaybackSession::open(
                                                 path,
                                                 0.0,
-                                                480,
+                                                640,
                                                 false,
                                                 1.0,
                                                 ctx.clone(),
@@ -12346,6 +12321,21 @@ impl ZaloGuiApp {
                                             let now_muted = !iv.session.snapshot().muted;
                                             iv.session.set_muted(now_muted);
                                             iv.muted = now_muted;
+                                        }
+                                    }
+                                }
+                                BubbleAction::SetInlineVolume { msg_id, volume } => {
+                                    let matches = self
+                                        .active_inline_video
+                                        .as_ref()
+                                        .is_some_and(|iv| iv.msg_id == msg_id);
+                                    if matches {
+                                        if let Some(iv) = &mut self.active_inline_video {
+                                            iv.session.set_volume(volume);
+                                            if volume > 0.0 && iv.muted {
+                                                iv.session.set_muted(false);
+                                                iv.muted = false;
+                                            }
                                         }
                                     }
                                 }

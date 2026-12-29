@@ -2214,6 +2214,7 @@ mod profile_update_tests {
         );
     }
 
+    #[test]
     fn extract_full_avatar_url_supports_string_and_object_shapes() {
         let obj = json!({ "error_code": 0, "data": { "avatar": "https://ava.zadn.vn/a.jxl" } });
         assert_eq!(

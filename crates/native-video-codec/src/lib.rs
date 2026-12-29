@@ -12,6 +12,241 @@ const MAX_UNIT: usize = 1024 * 1024;
 const WIDTH: usize = 320;
 const HEIGHT: usize = 240;
 
+pub fn bgra_stride_to_rgba_rotated(
+    src: &[u8],
+    sw: usize,
+    sh: usize,
+    stride: isize,
+    dw: usize,
+    dh: usize,
+    rotation_deg: u32,
+) -> (usize, usize, Vec<u8>) {
+    let rotation = match rotation_deg % 360 {
+        d if (45..135).contains(&d) => 90,
+        d if (135..225).contains(&d) => 180,
+        d if (225..315).contains(&d) => 270,
+        _ => 0,
+    };
+    let (eff_w, eff_h) = if rotation == 90 || rotation == 270 {
+        (sh, sw)
+    } else {
+        (sw, sh)
+    };
+    let out_w = if dw > 0 { dw } else { eff_w };
+    let out_h = if dh > 0 { dh } else { eff_h };
+    let abs_stride = stride.unsigned_abs();
+    if sw == 0 || sh == 0 || out_w == 0 || out_h == 0 || abs_stride == 0 {
+        return (1, 1, vec![0, 0, 0, 0]);
+    }
+    let total = out_w.saturating_mul(out_h);
+    let mut out = vec![0u8; total.saturating_mul(4)];
+    for px in out.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+    let bottom_up = stride < 0;
+    let row_bytes = sw.saturating_mul(4);
+    let src_row_index = |logical_y: usize| -> usize {
+        if bottom_up {
+            sh - 1 - logical_y
+        } else {
+            logical_y
+        }
+    };
+    match rotation {
+        0 => {
+            if out_w == sw && out_h == sh {
+                for y in 0..sh {
+                    let src_off = src_row_index(y).saturating_mul(abs_stride);
+                    let Some(row_end) = src_off.checked_add(row_bytes) else {
+                        continue;
+                    };
+                    if row_end > src.len() {
+                        continue;
+                    }
+                    let row_slice = &src[src_off..row_end];
+                    let dst_row = &mut out[y * out_w * 4..(y + 1) * out_w * 4];
+                    for (dst_px, bgra) in dst_row
+                        .chunks_exact_mut(4)
+                        .zip(row_slice.chunks_exact(4))
+                    {
+                        dst_px[0] = bgra[2];
+                        dst_px[1] = bgra[1];
+                        dst_px[2] = bgra[0];
+                        dst_px[3] = 255;
+                    }
+                }
+            } else {
+                let sx_map: Vec<usize> = (0..out_w)
+                    .map(|x| ((x * sw) / out_w).min(sw - 1).saturating_mul(4))
+                    .collect();
+                for y in 0..out_h {
+                    let sy = ((y * sh) / out_h).min(sh - 1);
+                    let src_off = src_row_index(sy).saturating_mul(abs_stride);
+                    let Some(row_end) = src_off.checked_add(row_bytes) else {
+                        continue;
+                    };
+                    if row_end > src.len() {
+                        continue;
+                    }
+                    let row_slice = &src[src_off..row_end];
+                    let dst_row = &mut out[y * out_w * 4..(y + 1) * out_w * 4];
+                    for (dst_px, &x_byte) in dst_row.chunks_exact_mut(4).zip(sx_map.iter()) {
+                        let bgra = &row_slice[x_byte..x_byte + 3];
+                        dst_px[0] = bgra[2];
+                        dst_px[1] = bgra[1];
+                        dst_px[2] = bgra[0];
+                        dst_px[3] = 255;
+                    }
+                }
+            }
+        }
+        180 => {
+            let x_offs: Vec<usize> = (0..out_w)
+                .map(|ox| {
+                    let ex = ((ox * eff_w) / out_w).min(eff_w - 1);
+                    (sw - 1 - ex).saturating_mul(4)
+                })
+                .collect();
+            for oy in 0..out_h {
+                let ey = ((oy * eff_h) / out_h).min(eff_h - 1);
+                let sy = sh - 1 - ey;
+                let src_off = src_row_index(sy).saturating_mul(abs_stride);
+                let Some(row_end) = src_off.checked_add(row_bytes) else {
+                    continue;
+                };
+                if row_end > src.len() {
+                    continue;
+                }
+                let row_slice = &src[src_off..row_end];
+                let dst_row = &mut out[oy * out_w * 4..(oy + 1) * out_w * 4];
+                for (dst_px, &x_byte) in dst_row.chunks_exact_mut(4).zip(x_offs.iter()) {
+                    let bgra = &row_slice[x_byte..x_byte + 3];
+                    dst_px[0] = bgra[2];
+                    dst_px[1] = bgra[1];
+                    dst_px[2] = bgra[0];
+                    dst_px[3] = 255;
+                }
+            }
+        }
+        _ => {
+            let invalid = usize::MAX;
+            let row_base: Vec<usize> = (0..out_w)
+                .map(|ox| {
+                    let ex = ((ox * eff_w) / out_w).min(eff_w - 1);
+                    let sy = if rotation == 90 { sh - 1 - ex } else { ex };
+                    let off = src_row_index(sy).saturating_mul(abs_stride);
+                    match off.checked_add(row_bytes) {
+                        Some(end) if end <= src.len() => off,
+                        _ => invalid,
+                    }
+                })
+                .collect();
+            for oy in 0..out_h {
+                let ey = ((oy * eff_h) / out_h).min(eff_h - 1);
+                let sx = if rotation == 90 { ey } else { sw - 1 - ey };
+                let sx_byte = sx.saturating_mul(4);
+                let dst_row = &mut out[oy * out_w * 4..(oy + 1) * out_w * 4];
+                for (dst_px, &base) in dst_row.chunks_exact_mut(4).zip(row_base.iter()) {
+                    if base == invalid {
+                        continue;
+                    }
+                    let off = base + sx_byte;
+                    let bgra = &src[off..off + 3];
+                    dst_px[0] = bgra[2];
+                    dst_px[1] = bgra[1];
+                    dst_px[2] = bgra[0];
+                    dst_px[3] = 255;
+                }
+            }
+        }
+    }
+    (out_w, out_h, out)
+}
+
+pub fn nv12_stride_to_rgba_rotated(
+    src: &[u8],
+    sw: usize,
+    sh: usize,
+    stride: usize,
+    uv_offset: usize,
+    dw: usize,
+    dh: usize,
+    rotation_deg: u32,
+) -> (usize, usize, Vec<u8>) {
+    let rotation = match rotation_deg % 360 {
+        d if (45..135).contains(&d) => 90,
+        d if (135..225).contains(&d) => 180,
+        d if (225..315).contains(&d) => 270,
+        _ => 0,
+    };
+    let (eff_w, eff_h) = if rotation == 90 || rotation == 270 {
+        (sh, sw)
+    } else {
+        (sw, sh)
+    };
+    let out_w = if dw > 0 { dw } else { eff_w };
+    let out_h = if dh > 0 { dh } else { eff_h };
+    if sw == 0 || sh == 0 || stride == 0 || out_w == 0 || out_h == 0 {
+        return (1, 1, vec![0, 0, 0, 0]);
+    }
+    let total = out_w.saturating_mul(out_h);
+    let mut out = vec![0u8; total.saturating_mul(4)];
+    for px in out.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+    let ex_col: Vec<usize> = (0..out_w)
+        .map(|ox| (ox.saturating_mul(eff_w) / out_w).min(eff_w - 1))
+        .collect();
+    let ey_row: Vec<usize> = (0..out_h)
+        .map(|oy| (oy.saturating_mul(eff_h) / out_h).min(eff_h - 1))
+        .collect();
+    let chroma_h = sh / 2;
+    let sample = |sx: usize, sy: usize| -> [u8; 4] {
+        let y_idx = sy.saturating_mul(stride).saturating_add(sx);
+        let yv = if y_idx < src.len() { src[y_idx] } else { 16 };
+        let cy = sy >> 1;
+        let cx = sx >> 1;
+        let mut u_val = 128u8;
+        let mut v_val = 128u8;
+        if cy < chroma_h && uv_offset < src.len() {
+            let uv_idx = uv_offset
+                .saturating_add(cy.saturating_mul(stride))
+                .saturating_add(cx.saturating_mul(2));
+            if uv_idx.saturating_add(1) < src.len() {
+                u_val = src[uv_idx];
+                v_val = src[uv_idx + 1];
+            }
+        }
+        let c = yv as i32 - 16;
+        let d = u_val as i32 - 128;
+        let e = v_val as i32 - 128;
+        let r = ((298 * c + 409 * e + 128) >> 8).clamp(0, 255) as u8;
+        let g = ((298 * c - 100 * d - 208 * e + 128) >> 8).clamp(0, 255) as u8;
+        let b = ((298 * c + 516 * d + 128) >> 8).clamp(0, 255) as u8;
+        [r, g, b, 255]
+    };
+    let mut oi = 0usize;
+    for oy in 0..out_h {
+        let ey = ey_row[oy];
+        for ox in 0..out_w {
+            let ex = ex_col[ox];
+            let (sx, sy) = match rotation {
+                0 => (ex, ey),
+                90 => (ey, sh - 1 - ex),
+                180 => (sw - 1 - ex, sh - 1 - ey),
+                _ => (sw - 1 - ey, ex),
+            };
+            let px = sample(sx, sy);
+            out[oi] = px[0];
+            out[oi + 1] = px[1];
+            out[oi + 2] = px[2];
+            out[oi + 3] = 255;
+            oi += 4;
+        }
+    }
+    (out_w, out_h, out)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum YuvColorSpace {
     Bt601Limited,

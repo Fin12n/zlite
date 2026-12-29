@@ -1843,18 +1843,6 @@ pub(super) fn flush_storage_blocking() -> bool {
     answer.recv_timeout(Duration::from_secs(3)).is_ok()
 }
 
-/// The proxy applied to the live session (`Some(None)` = direct), asked from the worker.
-/// `None` when the worker does not answer in time: the caller must then not connect at all.
-/// Blocks; call it only from a background thread, never from the UI thread.
-pub(super) fn applied_proxy_blocking() -> Option<Option<String>> {
-    let (reply, answer) = std::sync::mpsc::sync_channel(1);
-    WORKER_TX
-        .get()?
-        .send(WorkerCmd::QueryAppliedProxy { reply })
-        .ok()?;
-    answer.recv_timeout(Duration::from_secs(10)).ok()
-}
-
 static QR_LOGIN_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// True only right after an explicit interactive QR or password login so reconnects
@@ -13933,6 +13921,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                 };
                                 use tokio::io::AsyncWriteExt as _;
+                                let started = std::time::Instant::now();
                                 let mut downloaded: u64 = 0;
                                 let mut last_pct: u8 = 0;
                                 let mut stream_err: Option<String> = None;
@@ -13966,6 +13955,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             break;
                                         }
                                     }
+                                }
+                                if stream_err.is_none() && downloaded > 0 {
+                                    let elapsed_ms = started.elapsed().as_millis().max(1) as f64;
+                                    let kbps = (downloaded as f64 * 8.0) / elapsed_ms;
+                                    crate::video_player::record_network_bandwidth_kbps(kbps);
                                 }
                                 if let Err(e) = file.flush().await {
                                     if stream_err.is_none() {

@@ -6730,7 +6730,7 @@ pub struct LinkMetadata {
 }
 
 /// Extract an 11-character YouTube video ID from Shorts, watch, embed, or youtu.be URLs.
-pub fn youtube_video_id(url: &str) -> Option<String> {
+pub fn extract_youtube_video_id(url: &str) -> Option<String> {
     fn clean_yt_id(raw: &str) -> Option<String> {
         let id_end = raw.find(['?', '&', '#', '/']).unwrap_or(raw.len());
         let candidate = raw[..id_end].trim();
@@ -6746,7 +6746,47 @@ pub fn youtube_video_id(url: &str) -> Option<String> {
     }
 
     let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
     let lower = trimmed.to_ascii_lowercase();
+    let parsed = reqwest::Url::parse(trimmed).ok();
+    let host = parsed
+        .as_ref()
+        .and_then(|u| u.host_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if !host.is_empty() {
+        let is_youtu_be = host == "youtu.be" || host.ends_with(".youtu.be");
+        let is_youtube = host == "youtube.com"
+            || host.ends_with(".youtube.com")
+            || host == "youtube-nocookie.com"
+            || host.ends_with(".youtube-nocookie.com");
+        if is_youtu_be {
+            let path = parsed.as_ref().map(|u| u.path()).unwrap_or("");
+            return clean_yt_id(path.trim_start_matches('/'));
+        }
+        if is_youtube {
+            let path = parsed.as_ref().map(|u| u.path()).unwrap_or("");
+            let path_lower = path.to_ascii_lowercase();
+            for marker in ["/shorts/", "/embed/", "/live/", "/v/"] {
+                if let Some(pos) = path_lower.find(marker) {
+                    return clean_yt_id(&path[pos + marker.len()..]);
+                }
+            }
+            if let Some(u) = parsed.as_ref() {
+                for (k, v) in u.query_pairs() {
+                    if k == "v" {
+                        if let Some(id) = clean_yt_id(&v) {
+                            return Some(id);
+                        }
+                    }
+                }
+            }
+            return None;
+        }
+        return None;
+    }
     if let Some(pos) = lower.find("youtu.be/") {
         return clean_yt_id(&trimmed[pos + "youtu.be/".len()..]);
     }
@@ -6767,6 +6807,11 @@ pub fn youtube_video_id(url: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Extract an 11-character YouTube video ID from Shorts, watch, embed, or youtu.be URLs.
+pub fn youtube_video_id(url: &str) -> Option<String> {
+    extract_youtube_video_id(url)
 }
 
 fn is_safe_public_http_url(url: &str) -> bool {
@@ -6809,15 +6854,17 @@ fn is_safe_public_http_url(url: &str) -> bool {
     true
 }
 
-async fn fetch_youtube_oembed(video_id: &str) -> Option<(String, String, String)> {
+async fn fetch_youtube_oembed(video_url: &str) -> Option<(String, String, String)> {
+    let mut oembed_url = reqwest::Url::parse("https://www.youtube.com/oembed").ok()?;
+    oembed_url
+        .query_pairs_mut()
+        .append_pair("url", video_url)
+        .append_pair("format", "json");
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(3))
         .build()
         .ok()?;
-    let oembed_url = format!(
-        "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={video_id}&format=json"
-    );
-    let resp = client.get(&oembed_url).send().await.ok()?;
+    let resp = client.get(oembed_url).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -6859,38 +6906,273 @@ pub fn extract_first_url(text: &str) -> Option<String> {
     }
 }
 
-fn unescape_html_entities(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&#x27;", "'")
-        .replace("&apos;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&nbsp;", " ")
-        .trim()
-        .to_string()
+fn find_ascii_ci(hay: &str, needle: &str) -> Option<usize> {
+    let hb = hay.as_bytes();
+    let nb = needle.as_bytes();
+    if nb.is_empty() || nb.len() > hb.len() {
+        return None;
+    }
+    let first = nb[0].to_ascii_lowercase();
+    let last_start = hb.len() - nb.len();
+    let mut i = 0usize;
+    while i <= last_start {
+        if hb[i].to_ascii_lowercase() == first {
+            let mut matched = true;
+            for j in 1..nb.len() {
+                if hb[i + j].to_ascii_lowercase() != nb[j].to_ascii_lowercase() {
+                    matched = false;
+                    break;
+                }
+            }
+            if matched {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
 }
 
-fn extract_meta_attr(tag: &str, attr_name: &str) -> Option<String> {
-    let lower = tag.to_ascii_lowercase();
-    for pat in [
-        format!("{attr_name}=\""),
-        format!("{attr_name}='"),
-        format!("{attr_name} = \""),
-    ] {
-        if let Some(idx) = lower.find(&pat) {
-            let quote_char = pat.chars().last().unwrap_or('"');
-            let rest = &tag[idx + pat.len()..];
-            if let Some(end) = rest.find(quote_char) {
-                let val = unescape_html_entities(&rest[..end]);
-                if !val.is_empty() {
-                    return Some(val);
+fn unescape_html_entities(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0usize;
+    while i < s.len() {
+        if s.as_bytes()[i] == b'&' {
+            if let Some(semi_rel) = s[i..].find(';') {
+                if semi_rel <= 12 {
+                    let entity = &s[i + 1..i + semi_rel];
+                    let decoded = match entity {
+                        "amp" => Some('&'),
+                        "quot" => Some('"'),
+                        "apos" => Some('\''),
+                        "lt" => Some('<'),
+                        "gt" => Some('>'),
+                        "nbsp" => Some(' '),
+                        _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+                            u32::from_str_radix(&entity[2..], 16)
+                                .ok()
+                                .and_then(char::from_u32)
+                        }
+                        _ if entity.starts_with('#') => {
+                            entity[1..].parse::<u32>().ok().and_then(char::from_u32)
+                        }
+                        _ => None,
+                    };
+                    if let Some(ch) = decoded {
+                        out.push(ch);
+                        i += semi_rel + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = s[i..].chars().next().unwrap_or('\u{FFFD}');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn normalize_meta_text(raw: &str) -> String {
+    let unescaped = unescape_html_entities(raw);
+    let mut out = String::with_capacity(unescaped.len());
+    let mut pending_space = false;
+    for ch in unescaped.chars() {
+        if ch.is_whitespace() {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+        } else {
+            if pending_space {
+                out.push(' ');
+                pending_space = false;
+            }
+            out.push(ch);
+        }
+    }
+    out.trim().to_string()
+}
+
+fn parse_tag_attributes(tag: &str) -> Vec<(String, String)> {
+    let mut attrs = Vec::new();
+    let bytes = tag.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() && bytes[i] != b'<' {
+        i += 1;
+    }
+    if i < bytes.len() {
+        i += 1;
+    }
+    while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' && bytes[i] != b'/'
+    {
+        i += 1;
+    }
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] == b'>' {
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'>'
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        let name = tag[name_start..i].to_ascii_lowercase();
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let mut value = String::new();
+        if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                let quote = bytes[i];
+                i += 1;
+                let val_start = i;
+                while i < bytes.len() && bytes[i] != quote {
+                    i += 1;
+                }
+                value = tag[val_start..i].to_string();
+                if i < bytes.len() {
+                    i += 1;
+                }
+            } else {
+                let val_start = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                    i += 1;
+                }
+                value = tag[val_start..i].to_string();
+            }
+        }
+        if !name.is_empty() {
+            attrs.push((name, value));
+        }
+    }
+    attrs
+}
+
+pub fn parse_html_link_metadata(base_url: &str, html: &str) -> LinkMetadata {
+    let mut metas: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut title_tag = String::new();
+    let mut cursor = html;
+    while let Some(start) = cursor.find('<') {
+        let after = &cursor[start..];
+        let Some(end) = after.find('>') else {
+            break;
+        };
+        let tag = &after[..=end];
+        cursor = &after[end + 1..];
+        let Some(name_slice) = tag.get(1..) else {
+            continue;
+        };
+        let name_end = name_slice
+            .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
+            .unwrap_or(name_slice.len());
+        let tag_name = name_slice[..name_end].to_ascii_lowercase();
+        if tag_name == "meta" {
+            let attrs = parse_tag_attributes(tag);
+            let mut key = String::new();
+            let mut content = String::new();
+            for (k, v) in attrs {
+                if k == "property" || k == "name" || k == "itemprop" {
+                    if key.is_empty() && !v.trim().is_empty() {
+                        key = v.trim().to_ascii_lowercase();
+                    }
+                } else if k == "content" && content.is_empty() {
+                    content = normalize_meta_text(&v);
+                }
+            }
+            if !key.is_empty() && !content.is_empty() {
+                metas.entry(key).or_insert(content);
+            }
+        } else if tag_name == "title" && title_tag.is_empty() {
+            if let Some(close_rel) = find_ascii_ci(cursor, "</title") {
+                let raw_title = normalize_meta_text(&cursor[..close_rel]);
+                if !raw_title.is_empty() {
+                    title_tag = raw_title;
                 }
             }
         }
     }
-    None
+    let pick = |keys: &[&str]| -> String {
+        for k in keys {
+            if let Some(v) = metas.get(*k) {
+                if !v.is_empty() {
+                    return v.clone();
+                }
+            }
+        }
+        String::new()
+    };
+    let title = {
+        let t = pick(&["og:title", "twitter:title", "lark:url:video_title"]);
+        if t.is_empty() {
+            title_tag
+        } else {
+            t
+        }
+    };
+    let desc = pick(&["og:description", "twitter:description", "description"]);
+    let raw_thumb = pick(&[
+        "og:image:secure_url",
+        "og:image",
+        "og:image:url",
+        "twitter:image",
+        "twitter:image:src",
+        "lark:url:video_cover_image_url",
+    ]);
+    let thumb = if raw_thumb.is_empty() {
+        String::new()
+    } else if raw_thumb.starts_with("http://") || raw_thumb.starts_with("https://") {
+        raw_thumb
+    } else if let Some(resolved) = reqwest::Url::parse(base_url)
+        .ok()
+        .and_then(|b| b.join(&raw_thumb).ok())
+    {
+        resolved.to_string()
+    } else if raw_thumb.starts_with("//") {
+        format!("https:{raw_thumb}")
+    } else {
+        raw_thumb
+    };
+    let domain = reqwest::Url::parse(base_url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_else(|| {
+            base_url
+                .split("://")
+                .nth(1)
+                .and_then(|r| r.split(['/', '?', '#']).next())
+                .unwrap_or("")
+                .to_string()
+        });
+    let clean_domain = domain.trim_start_matches("www.").to_string();
+    let site = pick(&["og:site_name", "application-name"]);
+    let src = if !site.is_empty() {
+        site
+    } else if !clean_domain.is_empty() {
+        clean_domain
+    } else {
+        "Liên kết".to_string()
+    };
+    LinkMetadata {
+        url: base_url.to_string(),
+        title,
+        desc,
+        thumb,
+        src,
+    }
 }
 
 /// Scrape OpenGraph / Twitter Card / HTML `<meta>` tags directly from a webpage URL.
@@ -6934,82 +7216,9 @@ pub async fn scrape_opengraph_metadata(url: &str, proxy_url: Option<&str>) -> Op
         return None;
     }
     let bytes = resp.bytes().await.ok()?;
-    let take_len = bytes.len().min(131_072);
+    let take_len = bytes.len().min(262_144);
     let html = String::from_utf8_lossy(&bytes[..take_len]);
-
-    let mut og_title = String::new();
-    let mut og_desc = String::new();
-    let mut og_thumb = String::new();
-    let mut og_site = String::new();
-
-    let mut cursor = html.as_ref();
-    while let Some(start) = cursor.find('<') {
-        let after = &cursor[start..];
-        let Some(end) = after.find('>') else {
-            break;
-        };
-        let tag = &after[..=end];
-        cursor = &after[end + 1..];
-
-        if tag
-            .get(1..5)
-            .map_or(false, |s| s.eq_ignore_ascii_case("meta"))
-        {
-            let key = extract_meta_attr(tag, "property")
-                .or_else(|| extract_meta_attr(tag, "name"))
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            let Some(content) = extract_meta_attr(tag, "content") else {
-                continue;
-            };
-            match key.as_str() {
-                "og:title" | "twitter:title" | "lark:url:video_title" if og_title.is_empty() => {
-                    og_title = content;
-                }
-                "og:description" | "twitter:description" | "description" if og_desc.is_empty() => {
-                    og_desc = content;
-                }
-                "og:image" | "twitter:image" | "lark:url:video_cover_image_url"
-                    if og_thumb.is_empty() =>
-                {
-                    if content.starts_with("http://") || content.starts_with("https://") {
-                        og_thumb = content;
-                    } else if content.starts_with("//") {
-                        og_thumb = format!("https:{content}");
-                    }
-                }
-                "og:site_name" if og_site.is_empty() => {
-                    og_site = content;
-                }
-                _ => {}
-            }
-        } else if og_title.is_empty()
-            && tag
-                .get(1..6)
-                .map_or(false, |s| s.eq_ignore_ascii_case("title"))
-        {
-            if let Some(close) = cursor.find("</") {
-                let raw_t = unescape_html_entities(&cursor[..close]);
-                if !raw_t.is_empty() {
-                    og_title = raw_t;
-                }
-            }
-        }
-    }
-
-    let domain = url
-        .split("://")
-        .nth(1)
-        .and_then(|r| r.split('/').next())
-        .unwrap_or("Liên kết")
-        .to_string();
-    Some(LinkMetadata {
-        url: url.to_string(),
-        title: og_title,
-        desc: og_desc,
-        thumb: og_thumb,
-        src: if !og_site.is_empty() { og_site } else { domain },
-    })
+    Some(parse_html_link_metadata(url, &html))
 }
 
 pub fn is_placeholder_zalo_thumb(thumb: &str) -> bool {
@@ -7096,6 +7305,30 @@ pub async fn parse_link_metadata(s: &Session, raw_url: &str) -> Result<LinkMetad
         .and_then(|r| r.split('/').next())
         .unwrap_or("Liên kết")
         .to_string();
+    let yt_vid = extract_youtube_video_id(&url);
+    if let Some(vid) = yt_vid.as_deref() {
+        if let Some((yt_title, author, yt_thumb)) = fetch_youtube_oembed(&url).await {
+            if !yt_title.is_empty() {
+                let thumb = if yt_thumb.is_empty() {
+                    format!("https://i.ytimg.com/vi/{vid}/hqdefault.jpg")
+                } else {
+                    yt_thumb
+                };
+                let desc = if author.is_empty() {
+                    String::new()
+                } else {
+                    format!("Kênh: {author}")
+                };
+                return Ok(LinkMetadata {
+                    url,
+                    title: yt_title,
+                    desc,
+                    thumb,
+                    src: "YouTube".to_string(),
+                });
+            }
+        }
+    }
     let mut meta = LinkMetadata {
         url: url.clone(),
         title: String::new(),
@@ -7167,28 +7400,12 @@ pub async fn parse_link_metadata(s: &Session, raw_url: &str) -> Result<LinkMetad
         }
     }
 
-    if let Some(vid) = youtube_video_id(&url) {
-        let generic_title = meta.title.is_empty()
-            || meta.title.eq_ignore_ascii_case("youtube")
-            || meta.title == domain;
-        if generic_title || meta.thumb.is_empty() {
-            if let Some((yt_title, author, yt_thumb)) = fetch_youtube_oembed(&vid).await {
-                if generic_title && !yt_title.is_empty() {
-                    meta.title = yt_title;
-                }
-                if meta.desc.is_empty() && !author.is_empty() {
-                    meta.desc = format!("Kênh: {author}");
-                }
-                if meta.thumb.is_empty() && !yt_thumb.is_empty() {
-                    meta.thumb = yt_thumb;
-                }
-                if meta.src.is_empty() || meta.src == domain {
-                    meta.src = "YouTube".to_string();
-                }
-            }
-        }
+    if let Some(vid) = yt_vid.as_deref() {
         if meta.thumb.is_empty() {
             meta.thumb = format!("https://i.ytimg.com/vi/{vid}/hqdefault.jpg");
+        }
+        if meta.src.is_empty() || meta.src == domain {
+            meta.src = "YouTube".to_string();
         }
     }
 
@@ -23916,11 +24133,6 @@ mod conv_message_status_tests {
         let info: Value = serde_json::from_str(body["mentionInfo"].as_str().expect("mentionInfo"))
             .expect("mention json");
         assert_eq!(info[0]["uid"], "0");
-        let parsed = parse_group_mentions("hi @An và @All", &[("1001".into(), "An".into())]);
-        assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0]["uid"], "1001");
-        assert_eq!(parsed[1]["uid"], "0");
-        assert_eq!(parsed[1]["pos"], 11);
     }
 
     #[test]

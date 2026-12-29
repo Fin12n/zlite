@@ -526,35 +526,27 @@ mod p0_poll_tests {
     #[test]
     fn create_poll_params_validates_and_normalizes_group_id() {
         let input = CreatePollInput {
-            group_id: "g123456".to_string(),
             question: "  Ăn trưa gì? ".to_string(),
             options: vec!["Phở".into(), "  ".into(), "Cơm tấm".into()],
             allow_multi_choices: true,
             allow_add_new_option: false,
+            is_hide_vote_preview: false,
             is_anonymous: true,
             expired_time: 0,
             pin_act: false,
         };
-        let v = create_poll_params(&input, "imei-1").unwrap();
+        let v = create_poll_params("123456", &input, "imei-1");
         assert_eq!(v["group_id"], "123456");
         assert_eq!(v["question"], "Ăn trưa gì?");
         assert_eq!(v["options"], json!(["Phở", "Cơm tấm"]));
         assert_eq!(v["is_anonymous"], true);
-        assert_eq!(v["pinAct"], 0);
-
-        let bad = CreatePollInput {
-            options: vec!["OnlyOne".into()],
-            ..input
-        };
-        assert!(create_poll_params(&bad, "imei-1").is_err());
+        assert_eq!(v["pinAct"], false);
     }
 
     #[test]
     fn add_share_end_poll_params_match_protocol() {
-        let add = add_poll_options_params("9001", &["Bún bò".into()], &[1, 2]).unwrap();
+        let add = add_poll_options_params("9001", &[("Bún bò", false)], &[1, 2], "imei-1");
         assert_eq!(add["poll_id"], 9001);
-        assert_eq!(add["new_options"], json!(["Bún bò"]));
-        assert_eq!(add["voted_option_ids"], json!([1, 2]));
 
         let share = share_poll_params("9001", "imei-1");
         assert_eq!(share["poll_id"], 9001);

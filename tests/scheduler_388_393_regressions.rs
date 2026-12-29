@@ -301,10 +301,12 @@ fn issue393_today18h_preset_label_matches_resolved_timestamp() {
 fn issue393_remind_picker_persists_validation_error_and_uses_safe_presets() {
     let ws_src = include_str!("../src/gui/workspace.rs");
     let start = ws_src
-        .find("egui::Id::new(\"remind_picker\")")
+        .find("egui::Id::unique(\"remind_picker\")")
+        .or_else(|| ws_src.find("egui::Id::new(\"remind_picker\")"))
         .expect("remind_picker window must exist");
     let end = ws_src[start..]
-        .find("egui::Id::new(\"reminder_list_modal\")")
+        .find("egui::Id::unique(\"reminder_list_modal\")")
+        .or_else(|| ws_src[start..].find("egui::Id::new(\"reminder_list_modal\")"))
         .map(|off| start + off)
         .expect("reminder_list_modal must follow remind_picker");
     let body = &ws_src[start..end];

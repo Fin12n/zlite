@@ -15704,40 +15704,132 @@ pub struct VideoViewerControlRects {
     pub mute_r: egui::Rect,
     pub vol_r: egui::Rect,
     pub ext_r: egui::Rect,
+    pub back5_r: egui::Rect,
+    pub fwd5_r: egui::Rect,
+    pub speed_r: egui::Rect,
+    pub quality_r: egui::Rect,
+}
+
+fn viewer_video_control_bar_rect(
+    bg_rect: egui::Rect,
+    img_rect: egui::Rect,
+    gallery_len: usize,
+) -> egui::Rect {
+    let bar_w = (img_rect.width() + 24.0)
+        .min(bg_rect.width() - 32.0)
+        .max(360.0);
+    let bar_bottom = if gallery_len > 1 {
+        bg_rect.bottom() - 84.0
+    } else {
+        bg_rect.bottom() - 16.0
+    };
+    egui::Rect::from_center_size(
+        Pos2::new(bg_rect.center().x, bar_bottom - 33.0),
+        Vec2::new(bar_w, 66.0),
+    )
 }
 
 pub fn layout_video_viewer_controls(bar_r: egui::Rect) -> VideoViewerControlRects {
-    let play_r = Rect::from_min_max(
+    if bar_r.height() >= 60.0 {
+        let compact = bar_r.width() < 620.0;
+        let pad = if compact { 6.0_f32 } else { 8.0_f32 };
+        let row_top = bar_r.top() + 24.0;
+        let row_bottom = bar_r.bottom() - 4.0;
+        let row_h = (row_bottom - row_top).max(12.0);
+        let seek_y = bar_r.top() + 12.0;
+        let seek_r = egui::Rect::from_min_max(
+            Pos2::new(bar_r.left() + 14.0, seek_y - 2.0),
+            Pos2::new(bar_r.right() - 14.0, seek_y + 2.0),
+        );
+        let (play_w, small_w, mute_w, vol_w, time_w, speed_w, ext_w, gap, quality_w) = if compact {
+            (
+                22.0_f32, 20.0_f32, 22.0_f32, 26.0_f32, 58.0_f32, 26.0_f32, 58.0_f32, 2.0_f32,
+                66.0_f32,
+            )
+        } else {
+            (
+                30.0_f32, 28.0_f32, 28.0_f32, 64.0_f32, 84.0_f32, 46.0_f32, 96.0_f32, 4.0_f32,
+                96.0_f32,
+            )
+        };
+        let mut x = bar_r.left() + pad;
+        let play_r =
+            egui::Rect::from_min_max(Pos2::new(x, row_top), Pos2::new(x + play_w, row_bottom));
+        x += play_w + gap;
+        let back5_r =
+            egui::Rect::from_min_max(Pos2::new(x, row_top), Pos2::new(x + small_w, row_bottom));
+        x += small_w + gap;
+        let fwd5_r =
+            egui::Rect::from_min_max(Pos2::new(x, row_top), Pos2::new(x + small_w, row_bottom));
+        x += small_w + gap + gap;
+        let mute_r =
+            egui::Rect::from_min_max(Pos2::new(x, row_top), Pos2::new(x + mute_w, row_bottom));
+        x += mute_w + gap;
+        let vol_y = row_top + (row_h - 5.0) * 0.5;
+        let vol_r = egui::Rect::from_min_max(
+            Pos2::new(x, vol_y),
+            Pos2::new(x + vol_w, vol_y + 5.0),
+        );
+        x += vol_w + gap + gap;
+        let time_r =
+            egui::Rect::from_min_max(Pos2::new(x, row_top), Pos2::new(x + time_w, row_bottom));
+        let ext_r = egui::Rect::from_min_max(
+            Pos2::new(bar_r.right() - pad - ext_w, row_top),
+            Pos2::new(bar_r.right() - pad, row_bottom),
+        );
+        let speed_r = egui::Rect::from_min_max(
+            Pos2::new(ext_r.left() - gap - 2.0 - speed_w, row_top),
+            Pos2::new(ext_r.left() - gap - 2.0, row_bottom),
+        );
+        let quality_r = egui::Rect::from_min_max(
+            Pos2::new(speed_r.left() - gap - quality_w, row_top),
+            Pos2::new(speed_r.left() - gap, row_bottom),
+        );
+        return VideoViewerControlRects {
+            play_r,
+            seek_r,
+            time_r,
+            mute_r,
+            vol_r,
+            ext_r,
+            back5_r,
+            fwd5_r,
+            speed_r,
+            quality_r,
+        };
+    }
+    let play_r = egui::Rect::from_min_max(
         Pos2::new(bar_r.left() + 6.0, bar_r.top()),
         Pos2::new(bar_r.left() + 40.0, bar_r.bottom()),
     );
-    let ext_r = Rect::from_min_max(
+    let ext_r = egui::Rect::from_min_max(
         Pos2::new(bar_r.right() - 8.0 - 96.0, bar_r.top() + 8.0),
         Pos2::new(bar_r.right() - 8.0, bar_r.top() + 36.0),
     );
     let vol_right = ext_r.left() - 10.0;
     let vol_w = if bar_r.width() < 420.0 { 44.0 } else { 60.0 };
-    let vol_r = Rect::from_min_max(
+    let vol_r = egui::Rect::from_min_max(
         Pos2::new(vol_right - vol_w, bar_r.center().y - 3.0),
         Pos2::new(vol_right, bar_r.center().y + 3.0),
     );
     let mute_right = vol_r.left() - 6.0;
-    let mute_r = Rect::from_min_max(
+    let mute_r = egui::Rect::from_min_max(
         Pos2::new(mute_right - 28.0, bar_r.top()),
         Pos2::new(mute_right, bar_r.bottom()),
     );
     let time_right = mute_r.left() - 6.0;
     let seek_left = play_r.right() + 8.0;
     let time_w = if bar_r.width() < 420.0 { 74.0 } else { 84.0 };
-    let time_r = Rect::from_min_max(
+    let time_r = egui::Rect::from_min_max(
         Pos2::new(time_right - time_w, bar_r.top()),
         Pos2::new(time_right, bar_r.bottom()),
     );
     let seek_right = (time_r.left() - 8.0).max(seek_left);
-    let seek_r = Rect::from_min_max(
+    let seek_r = egui::Rect::from_min_max(
         Pos2::new(seek_left, bar_r.center().y - 3.0),
         Pos2::new(seek_right, bar_r.center().y + 3.0),
     );
+    let blank = egui::Rect::from_min_size(bar_r.min, Vec2::ZERO);
     VideoViewerControlRects {
         play_r,
         seek_r,
@@ -15745,6 +15837,10 @@ pub fn layout_video_viewer_controls(bar_r: egui::Rect) -> VideoViewerControlRect
         mute_r,
         vol_r,
         ext_r,
+        back5_r: blank,
+        fwd5_r: blank,
+        speed_r: blank,
+        quality_r: blank,
     }
 }
 
@@ -15890,6 +15986,12 @@ impl ZaloGuiApp {
                     sess.toggle_play_pause();
                 }
             }
+            if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(Key::M)) {
+                if let Some(sess) = &mut self.viewer_video_session {
+                    let now_muted = !sess.snapshot().muted;
+                    sess.set_muted(now_muted);
+                }
+            }
         }
         let viewer_snap = self.viewer_video_session.as_ref().map(|s| s.snapshot());
         let viewer_missing_ffmpeg = viewer_snap
@@ -15904,8 +16006,11 @@ impl ZaloGuiApp {
         };
         let mut video_toggle = false;
         let mut video_seek_to: Option<f64> = None;
+        let mut video_seek_release = false;
         let mut video_mute_toggle = false;
         let mut video_volume_to: Option<f32> = None;
+        let mut video_rate_to: Option<f32> = None;
+        let mut video_quality_to: Option<crate::video_player::VideoQualityPreset> = None;
         let mut video_open_external = false;
 
         // Thumbnail strip: up to 11 photos centred on the current one.
@@ -15979,7 +16084,7 @@ impl ZaloGuiApp {
         };
 
         let bottom_reserve = if cur_is_video {
-            if gallery_len > 1 { 140.0 } else { 76.0 }
+            if gallery_len > 1 { 160.0 } else { 98.0 }
         } else if gallery_len > 1 {
             84.0
         } else {
@@ -16065,6 +16170,16 @@ impl ZaloGuiApp {
                         Stroke::new(1.0_f32, pal.border),
                         egui::StrokeKind::Middle,
                     );
+                    if cur_is_video && viewer_snap.as_ref().is_some_and(|s| !s.playing) {
+                        let c = img_rect.center();
+                        painter.circle_filled(c, 30.0, Color32::from_black_alpha(150));
+                        painter.circle_stroke(
+                            c,
+                            30.0,
+                            Stroke::new(1.0_f32, Color32::from_white_alpha(36)),
+                        );
+                        draw_icon_play(&painter, c, 26.0, Color32::WHITE);
+                    }
 
                     if !cur_is_video {
                         if bg_resp.dragged_by(egui::PointerButton::Primary) {
@@ -16098,10 +16213,18 @@ impl ZaloGuiApp {
                             .interact_pointer_pos()
                             .or_else(|| ctx.input(|i| i.pointer.latest_pos()));
                         if let Some(p) = ptr {
-                            if img_rect.contains(p) {
-                                video_toggle = true;
-                            } else {
-                                should_close = true;
+                            let on_bar = cur_is_video
+                                && viewer_snap.as_ref().is_some_and(|s| {
+                                    s.backend == crate::video_player::PlayerBackendStatus::Ready
+                                })
+                                && viewer_video_control_bar_rect(bg_rect, img_rect, gallery_len)
+                                    .contains(p);
+                            if !on_bar {
+                                if img_rect.contains(p) {
+                                    video_toggle = true;
+                                } else {
+                                    should_close = true;
+                                }
                             }
                         }
                     }
@@ -16443,49 +16566,35 @@ impl ZaloGuiApp {
                         .as_ref()
                         .filter(|s| s.backend == crate::video_player::PlayerBackendStatus::Ready)
                     {
-                        let bar_w = (img_rect.width() + 24.0)
-                            .min(bg_rect.width() - 32.0)
-                            .max(360.0);
-                        let bar_bottom = if gallery_len > 1 {
-                            bg_rect.bottom() - 84.0
-                        } else {
-                            bg_rect.bottom() - 16.0
-                        };
-                        let bar_r = Rect::from_center_size(
-                            Pos2::new(bg_rect.center().x, bar_bottom - 22.0),
-                            Vec2::new(bar_w, 44.0),
-                        );
+                        let bar_r =
+                            viewer_video_control_bar_rect(bg_rect, img_rect, gallery_len);
                         painter.rect_filled(
                             bar_r,
-                            CornerRadius::same(10),
-                            Color32::from_black_alpha(185),
+                            CornerRadius::same(12),
+                            Color32::from_black_alpha(195),
                         );
                         painter.rect_stroke(
                             bar_r,
-                            CornerRadius::same(10),
-                            Stroke::new(1.0_f32, Color32::from_white_alpha(28)),
+                            CornerRadius::same(12),
+                            Stroke::new(1.0_f32, Color32::from_white_alpha(32)),
                             egui::StrokeKind::Middle,
                         );
                         let ctrl = layout_video_viewer_controls(bar_r);
-                        let pp_r = ctrl.play_r;
-                        let pp_resp = ui
-                            .interact(pp_r, Id::unique("viewer_video_pp"), Sense::click())
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text(if snap.playing {
-                                "Tạm dừng (Space)"
-                            } else {
-                                "Phát (Space)"
-                            });
-                        if snap.playing {
-                            draw_icon_pause(&painter, pp_r.center(), 18.0, Color32::WHITE);
-                        } else {
-                            draw_icon_play(&painter, pp_r.center(), 18.0, Color32::WHITE);
-                        }
-                        if pp_resp.clicked() {
-                            video_toggle = true;
-                        }
-                        let seek_r = ctrl.seek_r;
                         let dur = snap.duration_secs;
+                        let compact = bar_r.width() < 620.0;
+                        let seek_resp = ui
+                            .interact(
+                                ctrl.seek_r.expand2(Vec2::new(0.0, 7.0)),
+                                Id::unique("viewer_video_seek"),
+                                Sense::click_and_drag(),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand);
+                        let seek_active = seek_resp.hovered() || seek_resp.dragged();
+                        let track_h = if seek_active { 6.0_f32 } else { 4.0_f32 };
+                        let track_r = Rect::from_center_size(
+                            ctrl.seek_r.center(),
+                            Vec2::new(ctrl.seek_r.width(), track_h),
+                        );
                         let drag_frac = self
                             .viewer_video_seek_drag
                             .filter(|_| dur > 0.0)
@@ -16496,38 +16605,87 @@ impl ZaloGuiApp {
                                     0.0
                                 }
                             });
-                        let seek_resp = ui
-                            .interact(
-                                seek_r.expand2(Vec2::new(0.0, 10.0)),
-                                Id::unique("viewer_video_seek"),
-                                Sense::click_and_drag(),
-                            )
-                            .on_hover_cursor(CursorIcon::PointingHand);
                         painter.rect_filled(
-                            seek_r,
+                            track_r,
                             CornerRadius::same(3),
                             Color32::from_white_alpha(75),
                         );
-                        let knob_x = seek_r.left() + seek_r.width() * drag_frac;
-                        let filled_r =
-                            Rect::from_min_max(seek_r.min, Pos2::new(knob_x, seek_r.bottom()));
+                        let knob_x = track_r.left() + track_r.width() * drag_frac;
+                        let filled_r = Rect::from_min_max(
+                            track_r.min,
+                            Pos2::new(knob_x, track_r.bottom()),
+                        );
                         painter.rect_filled(filled_r, CornerRadius::same(3), pal.primary);
                         painter.circle_filled(
-                            Pos2::new(knob_x, seek_r.center().y),
-                            if seek_resp.hovered() || seek_resp.dragged() {
-                                6.5
-                            } else {
-                                4.5
-                            },
+                            Pos2::new(knob_x, track_r.center().y),
+                            if seek_active { 7.0 } else { 5.0 },
                             Color32::WHITE,
                         );
+                        if seek_active {
+                            if let Some(p) = seek_resp
+                                .interact_pointer_pos()
+                                .or_else(|| seek_resp.hover_pos())
+                            {
+                                let f = ((p.x - track_r.left()) / track_r.width().max(1.0))
+                                    .clamp(0.0, 1.0);
+                                let tip = crate::gui::messages::format_player_mmss(
+                                    f as f64 * dur.max(0.0),
+                                );
+                                let pill_w = 44.0_f32;
+                                let pill_cx = p.x.clamp(
+                                    bar_r.left() + pill_w * 0.5 + 2.0,
+                                    bar_r.right() - pill_w * 0.5 - 2.0,
+                                );
+                                let pill_r = Rect::from_center_size(
+                                    Pos2::new(pill_cx, bar_r.top() - 12.0),
+                                    Vec2::new(pill_w, 20.0),
+                                );
+                                painter.rect_filled(
+                                    pill_r,
+                                    CornerRadius::same(10),
+                                    Color32::from_black_alpha(220),
+                                );
+                                painter.rect_stroke(
+                                    pill_r,
+                                    CornerRadius::same(10),
+                                    Stroke::new(1.0_f32, Color32::from_white_alpha(32)),
+                                    egui::StrokeKind::Middle,
+                                );
+                                painter.text(
+                                    pill_r.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    tip,
+                                    FontId::proportional(10.5),
+                                    Color32::WHITE,
+                                );
+                            }
+                        }
                         if seek_resp.drag_started() || seek_resp.dragged() || seek_resp.clicked() {
                             if let Some(p) = seek_resp.interact_pointer_pos() {
-                                let f = ((p.x - seek_r.left()) / seek_r.width().max(1.0))
+                                let f = ((p.x - track_r.left()) / track_r.width().max(1.0))
                                     .clamp(0.0, 1.0);
                                 self.viewer_video_seek_drag = Some(f);
                                 if seek_resp.drag_stopped() || seek_resp.clicked() {
                                     video_seek_to = Some(f as f64 * dur.max(0.0));
+                                    video_seek_release = true;
+                                } else {
+                                    let now = std::time::Instant::now();
+                                    let scrub_id = Id::unique("viewer_video_scrub_emit");
+                                    let due = seek_resp.drag_started()
+                                        || ui
+                                            .data(|d| {
+                                                d.get_temp::<std::time::Instant>(scrub_id)
+                                            })
+                                            .is_none_or(|last| {
+                                                now.saturating_duration_since(last)
+                                                    >= std::time::Duration::from_millis(120)
+                                            });
+                                    if due {
+                                        ui.data_mut(|d| {
+                                            d.insert_temp(scrub_id, now);
+                                        });
+                                        video_seek_to = Some(f as f64 * dur.max(0.0));
+                                    }
                                 }
                             }
                         } else if seek_resp.drag_stopped() {
@@ -16535,27 +16693,89 @@ impl ZaloGuiApp {
                                 video_seek_to = Some(f as f64 * dur.max(0.0));
                             }
                         }
-                        let pos_shown = self
-                            .viewer_video_seek_drag
-                            .map_or(snap.position_secs, |f| f as f64 * dur.max(0.0));
-                        let label_r = ctrl.time_r;
+                        let pp_r = ctrl.play_r;
+                        let pp_resp = ui
+                            .interact(pp_r, Id::unique("viewer_video_pp"), Sense::click())
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text(if snap.playing {
+                                "Tạm dừng (Space)"
+                            } else {
+                                "Phát (Space)"
+                            });
+                        if snap.playing {
+                            draw_icon_pause(&painter, pp_r.center(), 17.0, Color32::WHITE);
+                        } else {
+                            draw_icon_play(&painter, pp_r.center(), 17.0, Color32::WHITE);
+                        }
+                        if pp_resp.clicked() {
+                            video_toggle = true;
+                        }
+                        let back_resp = ui
+                            .interact(
+                                ctrl.back5_r,
+                                Id::unique("viewer_video_back5"),
+                                Sense::click(),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text("Tua lùi 5 giây");
+                        if back_resp.hovered() {
+                            painter.rect_filled(
+                                ctrl.back5_r,
+                                CornerRadius::same(6),
+                                Color32::from_white_alpha(36),
+                            );
+                        }
                         painter.text(
-                            label_r.center(),
+                            ctrl.back5_r.center(),
                             egui::Align2::CENTER_CENTER,
-                            format!(
-                                "{} / {}",
-                                crate::gui::messages::format_player_mmss(pos_shown),
-                                crate::gui::messages::format_player_mmss(dur)
-                            ),
-                            FontId::proportional(11.5),
-                            Color32::WHITE,
+                            "-5s",
+                            FontId::proportional(if compact { 9.5 } else { 10.5 }),
+                            Color32::from_white_alpha(if snap.position_secs > 0.5 { 235 } else { 120 }),
                         );
+                        if back_resp.clicked() {
+                            video_seek_to = Some((snap.position_secs - 5.0).max(0.0));
+                        }
+                        let fwd_resp = ui
+                            .interact(
+                                ctrl.fwd5_r,
+                                Id::unique("viewer_video_fwd5"),
+                                Sense::click(),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text("Tua tới 5 giây");
+                        if fwd_resp.hovered() {
+                            painter.rect_filled(
+                                ctrl.fwd5_r,
+                                CornerRadius::same(6),
+                                Color32::from_white_alpha(36),
+                            );
+                        }
+                        painter.text(
+                            ctrl.fwd5_r.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "+5s",
+                            FontId::proportional(if compact { 9.5 } else { 10.5 }),
+                            Color32::from_white_alpha(235),
+                        );
+                        if fwd_resp.clicked() {
+                            let next = snap.position_secs + 5.0;
+                            video_seek_to = Some(if dur > 0.0 { next.min(dur) } else { next });
+                        }
                         let mute_r = ctrl.mute_r;
                         let mute_resp = ui
                             .interact(mute_r, Id::unique("viewer_video_mute"), Sense::click())
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text(if snap.muted { "Bật tiếng" } else { "Tắt tiếng" });
-                        draw_viewer_speaker_icon(&painter, mute_r.center(), snap.muted, Color32::WHITE);
+                            .on_hover_text(if snap.muted {
+                                "Bật tiếng (M)"
+                            } else {
+                                "Tắt tiếng (M)"
+                            });
+                        draw_viewer_speaker_icon(
+                            &painter,
+                            mute_r.center(),
+                            snap.muted,
+                            Color32::WHITE,
+                        );
                         if mute_resp.clicked() {
                             video_mute_toggle = true;
                         }
@@ -16593,8 +16813,108 @@ impl ZaloGuiApp {
                         );
                         if vol_resp.clicked() || vol_resp.dragged() {
                             if let Some(p) = vol_resp.interact_pointer_pos() {
-                                let f = ((p.x - vol_r.left()) / vol_r.width().max(1.0)).clamp(0.0, 1.0);
+                                let f = ((p.x - vol_r.left()) / vol_r.width().max(1.0))
+                                    .clamp(0.0, 1.0);
                                 video_volume_to = Some(f);
+                            }
+                        }
+                        let pos_shown = self
+                            .viewer_video_seek_drag
+                            .map_or(snap.position_secs, |f| f as f64 * dur.max(0.0));
+                        painter.text(
+                            ctrl.time_r.center(),
+                            egui::Align2::CENTER_CENTER,
+                            format!(
+                                "{} / {}",
+                                crate::gui::messages::format_player_mmss(pos_shown),
+                                crate::gui::messages::format_player_mmss(dur)
+                            ),
+                            FontId::proportional(if compact { 10.5 } else { 11.5 }),
+                            Color32::WHITE,
+                        );
+                        let rates = [1.0_f32, 1.25_f32, 1.5_f32, 2.0_f32, 0.5_f32];
+                        let cur_rate = snap.playback_rate;
+                        let cur_idx = rates
+                            .iter()
+                            .position(|r| (r - cur_rate).abs() < 0.01)
+                            .unwrap_or(0);
+                        let next_rate = rates[(cur_idx + 1) % rates.len()];
+                        let rate_label = if (cur_rate.fract()).abs() < 0.001 {
+                            format!("{}x", cur_rate.round() as i32)
+                        } else {
+                            let s = format!("{cur_rate:.2}");
+                            format!("{}x", s.trim_end_matches('0'))
+                        };
+                        let speed_resp = ui
+                            .interact(
+                                ctrl.speed_r,
+                                Id::unique("viewer_video_speed"),
+                                Sense::click(),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text(format!(
+                                "Tốc độ phát: {rate_label} — bấm để đổi"
+                            ));
+                        painter.rect_filled(
+                            ctrl.speed_r,
+                            CornerRadius::same(6),
+                            if speed_resp.hovered() {
+                                Color32::from_white_alpha(60)
+                            } else {
+                                Color32::from_white_alpha(35)
+                            },
+                        );
+                        painter.text(
+                            ctrl.speed_r.center(),
+                            egui::Align2::CENTER_CENTER,
+                            rate_label,
+                            FontId::proportional(if compact { 9.5 } else { 11.0 }),
+                            Color32::WHITE,
+                        );
+                        if speed_resp.clicked() {
+                            video_rate_to = Some(next_rate);
+                        }
+                        if ctrl.quality_r.width() > 0.0 {
+                            let quality_label =
+                                if snap.quality_preset == crate::video_player::VideoQualityPreset::Auto {
+                                    format!("Auto ({})", snap.effective_quality_label)
+                                } else {
+                                    snap.quality_preset.height_label().to_string()
+                                };
+                            let quality_tip = if snap.network_mbps > 0.05 {
+                                format!(
+                                    "Chất lượng video (Mạng: {:.1} Mbps) · Bấm để đổi",
+                                    snap.network_mbps
+                                )
+                            } else {
+                                "Chất lượng video · Bấm để đổi".to_string()
+                            };
+                            let quality_resp = ui
+                                .interact(
+                                    ctrl.quality_r,
+                                    Id::unique("viewer_video_quality"),
+                                    Sense::click(),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text(quality_tip);
+                            painter.rect_filled(
+                                ctrl.quality_r,
+                                CornerRadius::same(6),
+                                if quality_resp.hovered() {
+                                    Color32::from_white_alpha(60)
+                                } else {
+                                    Color32::from_white_alpha(35)
+                                },
+                            );
+                            painter.text(
+                                ctrl.quality_r.center(),
+                                egui::Align2::CENTER_CENTER,
+                                quality_label,
+                                FontId::proportional(if compact { 8.8 } else { 10.5 }),
+                                Color32::WHITE,
+                            );
+                            if quality_resp.clicked() {
+                                video_quality_to = Some(snap.quality_preset.next());
                             }
                         }
                         let ext_r = ctrl.ext_r;
@@ -16611,17 +16931,24 @@ impl ZaloGuiApp {
                                 Color32::from_white_alpha(35)
                             },
                         );
+                        let ext_icon_x = ext_r.left() + if compact { 11.0 } else { 16.0 };
+                        draw_lucide_icon(
+                            &painter,
+                            Pos2::new(ext_icon_x, ext_r.center().y),
+                            lucide::EXTERNAL_LINK,
+                            12.0,
+                            Color32::WHITE,
+                        );
                         painter.text(
-                            ext_r.center(),
-                            egui::Align2::CENTER_CENTER,
-                            "Phát trên máy",
-                            FontId::proportional(11.5),
+                            Pos2::new(ext_icon_x + 10.0, ext_r.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            "Mở ngoài",
+                            FontId::proportional(if compact { 9.5 } else { 11.0 }),
                             Color32::WHITE,
                         );
                         if ext_resp.clicked() {
                             video_open_external = true;
                         }
-                        let _ = ui.interact(bar_r, Id::unique("viewer_video_bar_bg"), Sense::click());
                     }
                 }
             });
@@ -16928,7 +17255,9 @@ impl ZaloGuiApp {
             if let Some(sess) = &mut self.viewer_video_session {
                 sess.seek(secs);
             }
-            self.viewer_video_seek_drag = None;
+            if video_seek_release {
+                self.viewer_video_seek_drag = None;
+            }
         }
         if video_mute_toggle {
             if let Some(sess) = &mut self.viewer_video_session {
@@ -16939,6 +17268,16 @@ impl ZaloGuiApp {
         if let Some(vol) = video_volume_to {
             if let Some(sess) = &mut self.viewer_video_session {
                 sess.set_volume(vol);
+            }
+        }
+        if let Some(rate) = video_rate_to {
+            if let Some(sess) = &mut self.viewer_video_session {
+                sess.set_playback_rate(rate);
+            }
+        }
+        if let Some(preset) = video_quality_to {
+            if let Some(sess) = &mut self.viewer_video_session {
+                sess.set_quality_preset(preset);
             }
         }
         if video_open_external {
@@ -17432,8 +17771,12 @@ impl ZaloGuiApp {
             let start = self.viewer_video_start_secs;
             let muted = self.viewer_video_muted;
             self.viewer_video_start_secs = 0.0;
+            #[cfg(debug_assertions)]
+            let max_edge = 1080;
+            #[cfg(not(debug_assertions))]
+            let max_edge = 1440;
             self.viewer_video_session = Some(crate::video_player::VideoPlaybackSession::open(
-                path, start, 960, muted, 1.0, ctx.clone(),
+                path, start, max_edge, muted, 1.0, ctx.clone(),
             ));
         } else {
             self.request_video_download(url);
@@ -18424,6 +18767,167 @@ impl ZaloGuiApp {
         if dismiss_clicked {
             self.dismissed_link_preview_for = meta.url.clone();
         }
+    }
+
+    pub(super) fn render_dev_fps_debug_window(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+    ) {
+        let mut open = self.dev_fps_debug_open;
+        let (avg_ms, p95_ms, max_ms) = dev_perf_stats(&self.dev_perf_frame_ms);
+        let (cpu_avg_ms, cpu_p95_ms, cpu_max_ms) = dev_perf_stats(&self.dev_perf_cpu_ms);
+        let ui_fps = if avg_ms > 0.001 { 1000.0 / avg_ms } else { 0.0 };
+        let frame_now_ms = self.dev_perf_frame_ms.back().copied().unwrap_or(0.0);
+        let cpu_now_ms = self.dev_perf_cpu_ms.back().copied().unwrap_or(0.0);
+        let video_snap = self
+            .viewer_video_session
+            .as_ref()
+            .map(|s| (s.snapshot(), true))
+            .or_else(|| {
+                self.active_inline_video
+                    .as_ref()
+                    .map(|iv| (iv.session.snapshot(), false))
+            });
+        egui::Window::new("Dev Debug & FPS Log")
+            .open(&mut open)
+            .resizable(true)
+            .collapsible(true)
+            .default_size([560.0, 380.0])
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!("UI {:.1} FPS", ui_fps))
+                            .size(13.0)
+                            .strong()
+                            .color(pal.text_primary),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "dt {:.1} ms · avg {:.1} ms · p95 {:.1} ms · max {:.1} ms",
+                            frame_now_ms, avg_ms, p95_ms, max_ms
+                        ))
+                        .size(12.0)
+                        .color(pal.text_secondary),
+                    );
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "CPU frame {:.1} ms · avg {:.1} ms · p95 {:.1} ms · max {:.1} ms",
+                            cpu_now_ms, cpu_avg_ms, cpu_p95_ms, cpu_max_ms
+                        ))
+                        .size(12.0)
+                        .color(pal.text_secondary),
+                    );
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Textures: {} · Mode: {}",
+                            self.sticker_textures.len(),
+                            if self.dev_mode { "--dev" } else { "DEBUG" }
+                        ))
+                        .size(11.5)
+                        .color(pal.text_muted),
+                    );
+                });
+                ui.separator();
+                ui.strong("Video Telemetry");
+                if let Some((s, is_viewer)) = video_snap {
+                    let quality = if s.quality_preset
+                        == crate::video_player::VideoQualityPreset::Auto
+                    {
+                        format!("Auto ({})", s.effective_quality_label)
+                    } else {
+                        s.quality_preset.height_label().to_string()
+                    };
+                    let pos_s = s.position_secs.max(0.0);
+                    let dur_s = s.duration_secs.max(0.0);
+                    let pos_str = format!(
+                        "{:02}:{:02}",
+                        (pos_s / 60.0) as u64,
+                        (pos_s % 60.0) as u64
+                    );
+                    let dur_str = format!(
+                        "{:02}:{:02}",
+                        (dur_s / 60.0) as u64,
+                        (dur_s % 60.0) as u64
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "{} · {} · {:.1} FPS",
+                            if is_viewer { "Viewer" } else { "Inline" },
+                            if s.playing { "playing" } else { "paused" },
+                            s.rendered_fps
+                        ))
+                        .size(12.0)
+                        .color(pal.text_primary),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "Quality: {} · Network: {:.1} Mbps · Rate: {:.2}× · {}/{} · Decode: {:.1} ms · Format: {}",
+                            quality,
+                            s.network_mbps,
+                            s.playback_rate,
+                            pos_str,
+                            dur_str,
+                            s.decode_ms,
+                            s.pixel_format
+                        ))
+                        .size(12.0)
+                        .color(pal.text_secondary),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new("No active video session")
+                            .size(12.0)
+                            .color(pal.text_muted),
+                    );
+                }
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Xóa log").clicked() {
+                        self.dev_perf_logs.clear();
+                    }
+                    if ui.button("Sao chép log").clicked() {
+                        let mut text = String::new();
+                        for (ts, dt_ms, summary) in &self.dev_perf_logs {
+                            text.push_str(&format!("[{ts}] {dt_ms:.1}ms {summary}\n"));
+                        }
+                        ctx.copy_text(text);
+                        self.show_toast("Đã sao chép log chẩn đoán FPS");
+                    }
+                    ui.checkbox(&mut self.dev_perf_pause_log, "Tạm dừng log");
+                    ui.label(
+                        RichText::new(format!("{} dòng", self.dev_perf_logs.len()))
+                            .size(11.5)
+                            .color(pal.text_muted),
+                    );
+                });
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("dev_fps_log_scroll")
+                    .stick_to_bottom(!self.dev_perf_pause_log)
+                    .show(ui, |ui| {
+                        for (ts, dt_ms, summary) in &self.dev_perf_logs {
+                            let color = if *dt_ms <= 22.0 {
+                                Color32::from_rgb(80, 200, 120)
+                            } else if *dt_ms <= 40.0 {
+                                Color32::from_rgb(230, 190, 70)
+                            } else {
+                                Color32::from_rgb(235, 90, 90)
+                            };
+                            ui.label(
+                                RichText::new(format!("[{ts}] {dt_ms:.1}ms {summary}"))
+                                    .monospace()
+                                    .size(11.5)
+                                    .color(color),
+                            );
+                        }
+                    });
+            });
+        self.dev_fps_debug_open = open;
     }
 
     pub(super) fn render_dev_logs(&mut self, ui: &mut egui::Ui) {

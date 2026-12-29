@@ -636,6 +636,13 @@ fn phase5_windows_mf_real_playback_and_seek_never_crash() {
     // Seek MUST NOT crash (regression for 0xc0000005 STATUS_ACCESS_VIOLATION)
     sess.seek(0.1);
     std::thread::sleep(std::time::Duration::from_millis(80));
+    sess.set_playback_rate(1.5);
+    assert!((sess.snapshot().playback_rate - 1.5).abs() < 0.01);
+    sess.set_playback_rate(10.0);
+    assert!((sess.snapshot().playback_rate - 2.0).abs() < 0.01);
+    sess.set_playback_rate(0.1);
+    assert!((sess.snapshot().playback_rate - 0.5).abs() < 0.01);
+    assert!(sess.snapshot().rendered_fps >= 0.0);
     sess.pause();
     sess.play();
     sess.seek(0.0);
@@ -643,4 +650,392 @@ fn phase5_windows_mf_real_playback_and_seek_never_crash() {
     sess.stop();
 
     let _ = std::fs::remove_file(&tmp_path);
+}
+
+#[test]
+fn phase6_inline_expand_vertical_volume_and_two_tier_viewer_guards() {
+    let msg_src = std::fs::read_to_string("src/gui/messages.rs")
+        .expect("must read src/gui/messages.rs");
+    // Must not place a full-bar interact layer AFTER child buttons (steals Expand/Mute clicks).
+    assert!(
+        !msg_src.contains("video_inline_bar_bg"),
+        "inline video control bar must not draw a trailing interact layer over child buttons"
+    );
+    assert!(
+        msg_src.contains("SetInlineVolume"),
+        "inline video must emit BubbleAction::SetInlineVolume from vertical volume slider"
+    );
+    assert!(
+        msg_src.contains("video_inline_vol_v"),
+        "inline video must render a vertical volume slider popup"
+    );
+
+    let modal_src = std::fs::read_to_string("src/gui/modals.rs")
+        .expect("must read src/gui/modals.rs");
+    assert!(
+        !modal_src.contains("viewer_video_bar_bg"),
+        "MediaViewer control bar must not draw a trailing interact layer over child buttons"
+    );
+    assert!(
+        modal_src.contains("set_playback_rate"),
+        "MediaViewer must wire playback speed control to VideoPlaybackSession::set_playback_rate"
+    );
+    assert!(
+        modal_src.contains("-5s") && modal_src.contains("+5s"),
+        "MediaViewer must expose -5s / +5s quick seek controls"
+    );
+}
+
+#[test]
+fn phase7_bgra_stride_to_color_image_rotated_handles_0_90_180_270_and_bottom_up() {
+    use eframe::egui::Color32;
+    use zalo_rust::video_player::bgra_stride_to_color_image_rotated;
+
+    // 3x2 image (top-down, stride = 12):
+    // Row 0: (0,0)=R(10)  (1,0)=R(20)  (2,0)=R(30)
+    // Row 1: (0,1)=R(40)  (1,1)=R(50)  (2,1)=R(60)
+    // BGRA bytes: [B=0, G=0, R=val, A=255]
+    let src: Vec<u8> = vec![
+        0, 0, 10, 255, 0, 0, 20, 255, 0, 0, 30, 255,
+        0, 0, 40, 255, 0, 0, 50, 255, 0, 0, 60, 255,
+    ];
+
+    // 0 deg -> 3x2 unchanged
+    let img0 = bgra_stride_to_color_image_rotated(&src, 3, 2, 12, 3, 2, 0);
+    assert_eq!(img0.resolution(), [3, 2]);
+    assert_eq!(img0.pixels()[0], Color32::from_rgb(10, 0, 0));
+    assert_eq!(img0.pixels()[2], Color32::from_rgb(30, 0, 0));
+    assert_eq!(img0.pixels()[5], Color32::from_rgb(60, 0, 0));
+
+    // 90 deg CW -> 2x3:
+    // Row 0: (0,1)=40, (0,0)=10
+    // Row 1: (1,1)=50, (1,0)=20
+    // Row 2: (2,1)=60, (2,0)=30
+    let img90 = bgra_stride_to_color_image_rotated(&src, 3, 2, 12, 2, 3, 90);
+    assert_eq!(img90.resolution(), [2, 3]);
+    assert_eq!(img90.pixels()[0], Color32::from_rgb(40, 0, 0));
+    assert_eq!(img90.pixels()[1], Color32::from_rgb(10, 0, 0));
+    assert_eq!(img90.pixels()[4], Color32::from_rgb(60, 0, 0));
+    assert_eq!(img90.pixels()[5], Color32::from_rgb(30, 0, 0));
+
+    // 180 deg -> 3x2 flipped both axes:
+    // Row 0: 60, 50, 40
+    // Row 1: 30, 20, 10
+    let img180 = bgra_stride_to_color_image_rotated(&src, 3, 2, 12, 3, 2, 180);
+    assert_eq!(img180.resolution(), [3, 2]);
+    assert_eq!(img180.pixels()[0], Color32::from_rgb(60, 0, 0));
+    assert_eq!(img180.pixels()[5], Color32::from_rgb(10, 0, 0));
+
+    // 270 deg CW (90 CCW) -> 2x3:
+    // Row 0: (2,0)=30, (2,1)=60
+    // Row 1: (1,0)=20, (1,1)=50
+    // Row 2: (0,0)=10, (0,1)=40
+    let img270 = bgra_stride_to_color_image_rotated(&src, 3, 2, 12, 2, 3, 270);
+    assert_eq!(img270.resolution(), [2, 3]);
+    assert_eq!(img270.pixels()[0], Color32::from_rgb(30, 0, 0));
+    assert_eq!(img270.pixels()[1], Color32::from_rgb(60, 0, 0));
+    assert_eq!(img270.pixels()[4], Color32::from_rgb(10, 0, 0));
+    assert_eq!(img270.pixels()[5], Color32::from_rgb(40, 0, 0));
+
+    // Negative stride (bottom-up) with 90 deg CW produces identical pixels when rows are reversed in buffer
+    let src_bu: Vec<u8> = vec![
+        0, 0, 40, 255, 0, 0, 50, 255, 0, 0, 60, 255,
+        0, 0, 10, 255, 0, 0, 20, 255, 0, 0, 30, 255,
+    ];
+    let img90_bu = bgra_stride_to_color_image_rotated(&src_bu, 3, 2, -12, 2, 3, 90);
+    assert_eq!(img90_bu.pixels(), img90.pixels());
+}
+
+#[test]
+fn phase8_adaptive_video_quality_and_bandwidth_ema_match_youtube_tiers() {
+    use zalo_rust::video_player::{
+        estimated_network_bandwidth_kbps, recommended_max_edge_for_kbps,
+        recommended_quality_for_kbps, record_network_bandwidth_kbps, VideoQualityPreset,
+    };
+
+    assert_eq!(recommended_quality_for_kbps(0.0), VideoQualityPreset::P720);
+    assert_eq!(recommended_quality_for_kbps(800.0), VideoQualityPreset::P360);
+    assert_eq!(recommended_quality_for_kbps(2_000.0), VideoQualityPreset::P480);
+    assert_eq!(recommended_quality_for_kbps(5_000.0), VideoQualityPreset::P720);
+    assert_eq!(recommended_quality_for_kbps(12_000.0), VideoQualityPreset::P1080);
+    assert_eq!(recommended_max_edge_for_kbps(800.0), 640);
+    assert_eq!(recommended_max_edge_for_kbps(12_000.0), 1920);
+
+    // Preset cycling covers Auto -> 1080p -> 720p -> 480p -> 360p -> Auto
+    assert_eq!(VideoQualityPreset::Auto.next(), VideoQualityPreset::P1080);
+    assert_eq!(VideoQualityPreset::P1080.next(), VideoQualityPreset::P720);
+    assert_eq!(VideoQualityPreset::P720.next(), VideoQualityPreset::P480);
+    assert_eq!(VideoQualityPreset::P480.next(), VideoQualityPreset::P360);
+    assert_eq!(VideoQualityPreset::P360.next(), VideoQualityPreset::Auto);
+
+    // Invalid bandwidth samples are ignored; valid samples update EMA
+    record_network_bandwidth_kbps(f64::NAN);
+    record_network_bandwidth_kbps(-100.0);
+    record_network_bandwidth_kbps(8_000.0);
+    assert!(estimated_network_bandwidth_kbps() > 0.0);
+}
+
+#[test]
+fn phase8_link_preview_youtube_shorts_and_relative_og_image_parsing() {
+    use zalo_rust::chat::{extract_youtube_video_id, parse_html_link_metadata};
+
+    assert_eq!(
+        extract_youtube_video_id("https://www.youtube.com/shorts/AVrIIzrfVzc").as_deref(),
+        Some("AVrIIzrfVzc")
+    );
+    assert_eq!(
+        extract_youtube_video_id("https://m.youtube.com/shorts/A-5PN1wKXWo?feature=share")
+            .as_deref(),
+        Some("A-5PN1wKXWo")
+    );
+    assert_eq!(
+        extract_youtube_video_id("https://youtu.be/dQw4w9WgXcQ?t=42").as_deref(),
+        Some("dQw4w9WgXcQ")
+    );
+    assert_eq!(
+        extract_youtube_video_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=abc").as_deref(),
+        Some("dQw4w9WgXcQ")
+    );
+    assert_eq!(
+        extract_youtube_video_id("https://www.youtube.com/embed/dQw4w9WgXcQ").as_deref(),
+        Some("dQw4w9WgXcQ")
+    );
+    assert_eq!(extract_youtube_video_id("https://example.com/shorts/12345678901"), None);
+
+    let html = r#"
+    <!doctype html>
+    <html>
+      <head>
+        <title>
+          Fallback   Title &amp; Demo
+        </title>
+        <meta property="og:title" content="Zalo Lite &amp; Link Preview &#39;Test&#39;">
+        <meta name="description" content="Rich   preview   card">
+        <meta property="og:image:secure_url" content="/assets/og-cover.png">
+        <meta property="og:site_name" content="Zalo Lite Docs">
+      </head>
+      <body></body>
+    </html>
+    "#;
+    let meta = parse_html_link_metadata("https://www.example.com/blog/post-1", html);
+    assert_eq!(meta.title, "Zalo Lite & Link Preview 'Test'");
+    assert_eq!(meta.desc, "Rich preview card");
+    assert_eq!(meta.thumb, "https://www.example.com/assets/og-cover.png");
+    assert_eq!(meta.src, "Zalo Lite Docs");
+}
+
+#[test]
+fn phase9_native_codec_opt3_bgra_stride_to_rgba_rotated_all_angles_and_negative_stride() {
+    use ctdozlite_native_video_codec::bgra_stride_to_rgba_rotated;
+
+    // 2x2 BGRA image:
+    // (0,0)=Red   (B=0, G=0, R=255)
+    // (1,0)=Green (B=0, G=255, R=0)
+    // (0,1)=Blue  (B=255, G=0, R=0)
+    // (1,1)=White (B=255, G=255, R=255)
+    let src: [u8; 16] = [
+        0, 0, 255, 0, // (0,0) Red
+        0, 255, 0, 0, // (1,0) Green
+        255, 0, 0, 0, // (0,1) Blue
+        255, 255, 255, 0, // (1,1) White
+    ];
+
+    let (w0, h0, rgba0) = bgra_stride_to_rgba_rotated(&src, 2, 2, 8, 2, 2, 0);
+    assert_eq!((w0, h0), (2, 2));
+    assert_eq!(&rgba0[0..4], &[255, 0, 0, 255]);
+    assert_eq!(&rgba0[4..8], &[0, 255, 0, 255]);
+    assert_eq!(&rgba0[8..12], &[0, 0, 255, 255]);
+    assert_eq!(&rgba0[12..16], &[255, 255, 255, 255]);
+
+    // 90 deg CW: (0,0) <- old (0,1)=Blue, (1,0) <- old (0,0)=Red
+    let (w90, h90, rgba90) = bgra_stride_to_rgba_rotated(&src, 2, 2, 8, 2, 2, 90);
+    assert_eq!((w90, h90), (2, 2));
+    assert_eq!(&rgba90[0..4], &[0, 0, 255, 255]);
+    assert_eq!(&rgba90[4..8], &[255, 0, 0, 255]);
+
+    // 180 deg: (0,0) <- old (1,1)=White
+    let (_, _, rgba180) = bgra_stride_to_rgba_rotated(&src, 2, 2, 8, 2, 2, 180);
+    assert_eq!(&rgba180[0..4], &[255, 255, 255, 255]);
+    assert_eq!(&rgba180[12..16], &[255, 0, 0, 255]);
+
+    // 270 deg CW: (0,0) <- old (1,0)=Green
+    let (_, _, rgba270) = bgra_stride_to_rgba_rotated(&src, 2, 2, 8, 2, 2, 270);
+    assert_eq!(&rgba270[0..4], &[0, 255, 0, 255]);
+
+    // Negative stride (bottom-up): row 0 in output comes from row 1 in src (Blue, White)
+    let (_, _, rgba_neg) = bgra_stride_to_rgba_rotated(&src, 2, 2, -8, 2, 2, 0);
+    assert_eq!(&rgba_neg[0..4], &[0, 0, 255, 255]);
+    assert_eq!(&rgba_neg[4..8], &[255, 255, 255, 255]);
+
+    // Ensure Cargo.toml compiles native-video-codec at opt-level = 3 in dev builds
+    let cargo_toml = std::fs::read_to_string("Cargo.toml").expect("must read Cargo.toml");
+    assert!(
+        cargo_toml.contains("[profile.dev.package.ctdozlite-native-video-codec]")
+            && cargo_toml.contains("opt-level = 3"),
+        "Cargo.toml must compile ctdozlite-native-video-codec at opt-level = 3 in dev builds"
+    );
+}
+
+#[test]
+fn phase9_dev_debug_fps_shortcut_f12_and_ctrl_shift_i() {
+    use zalo_rust::gui::is_dev_debug_shortcut;
+
+    assert!(is_dev_debug_shortcut(true, false, false, false));
+    assert!(is_dev_debug_shortcut(false, true, true, true));
+    assert!(is_dev_debug_shortcut(true, true, true, true));
+    assert!(!is_dev_debug_shortcut(false, true, false, true));
+    assert!(!is_dev_debug_shortcut(false, false, true, true));
+    assert!(!is_dev_debug_shortcut(false, true, true, false));
+    assert!(!is_dev_debug_shortcut(false, false, false, false));
+}
+
+#[test]
+fn phase9_short_text_bubble_width_is_compact_and_footer_preserves_right_aligned_space() {
+    let src = std::fs::read_to_string("src/gui/messages.rs").expect("must read src/gui/messages.rs");
+    assert!(
+        src.contains("raw_total_bubble_w.max(44.0)"),
+        "Plain short text/emoji bubbles must use compact 44px min width instead of 140px"
+    );
+    assert!(
+        src.contains("let footer_w = total_bubble_w.max(150.0).min(avail_w);"),
+        "Outgoing footer must keep at least 150px width so timestamp + receipt label never clips"
+    );
+}
+
+#[test]
+fn phase10_nv12_stride_to_rgba_rotated_converts_colors_angles_and_bad_bounds() {
+    use ctdozlite_native_video_codec::nv12_stride_to_rgba_rotated;
+
+    // 4x4 NV12 with stride=8 (padded), uv_offset=32 (4 rows * 8 bytes):
+    // Top-left 2x2: bright white (Y=235, U=128, V=128)
+    // Top-right 2x2: black (Y=16, U=128, V=128)
+    // Bottom-left 2x2: blue-ish (Y=41, U=240, V=110)
+    // Bottom-right 2x2: red-ish (Y=81, U=90, V=240)
+    let stride = 8usize;
+    let uv_offset = 4 * stride;
+    let mut buf = vec![0u8; uv_offset + 2 * stride];
+    for y in 0..4 {
+        for x in 0..4 {
+            buf[y * stride + x] = match (y < 2, x < 2) {
+                (true, true) => 235,
+                (true, false) => 16,
+                (false, true) => 41,
+                (false, false) => 81,
+            };
+        }
+    }
+    // UV plane: 2 chroma rows (cy=0 for y=0..2, cy=1 for y=2..4), 2 chroma pairs per row
+    let set_uv = |b: &mut [u8], cy: usize, cx: usize, u: u8, v: u8| {
+        let i = uv_offset + cy * stride + cx * 2;
+        b[i] = u;
+        b[i + 1] = v;
+    };
+    set_uv(&mut buf, 0, 0, 128, 128);
+    set_uv(&mut buf, 0, 1, 128, 128);
+    set_uv(&mut buf, 1, 0, 240, 110);
+    set_uv(&mut buf, 1, 1, 90, 240);
+
+    let (w0, h0, rgba0) = nv12_stride_to_rgba_rotated(&buf, 4, 4, stride, uv_offset, 4, 4, 0);
+    assert_eq!((w0, h0), (4, 4));
+    // (0,0) white
+    assert!(rgba0[0] >= 250 && rgba0[1] >= 250 && rgba0[2] >= 250 && rgba0[3] == 255);
+    // (2,0) black
+    let blk = (0 * 4 + 2) * 4;
+    assert!(rgba0[blk] <= 5 && rgba0[blk + 1] <= 5 && rgba0[blk + 2] <= 5);
+    // (0,2) blue-dominant
+    let blu = (2 * 4 + 0) * 4;
+    assert!(rgba0[blu + 2] > 200 && rgba0[blu] < 40);
+    // (2,2) red-dominant
+    let red = (2 * 4 + 2) * 4;
+    assert!(rgba0[red] > 200 && rgba0[red + 2] < 40);
+
+    // 90 deg CW: (0,0) comes from old bottom-left (0,3) -> blue-dominant
+    let (w90, h90, rgba90) = nv12_stride_to_rgba_rotated(&buf, 4, 4, stride, uv_offset, 4, 4, 90);
+    assert_eq!((w90, h90), (4, 4));
+    assert!(rgba90[2] > 200 && rgba90[0] < 40);
+
+    // 180 deg: (0,0) comes from old bottom-right (3,3) -> red-dominant
+    let (_, _, rgba180) = nv12_stride_to_rgba_rotated(&buf, 4, 4, stride, uv_offset, 4, 4, 180);
+    assert!(rgba180[0] > 200 && rgba180[2] < 40);
+
+    // 270 deg CW: (0,0) comes from old top-right (3,0) -> black
+    let (_, _, rgba270) = nv12_stride_to_rgba_rotated(&buf, 4, 4, stride, uv_offset, 4, 4, 270);
+    assert!(rgba270[0] <= 5 && rgba270[1] <= 5 && rgba270[2] <= 5);
+
+    // Bad/short bounds never panic
+    let (ew, eh, _) = nv12_stride_to_rgba_rotated(&[], 0, 0, 0, 0, 0, 0, 0);
+    assert_eq!((ew, eh), (1, 1));
+    let (sw, sh, _) = nv12_stride_to_rgba_rotated(&[128u8; 4], 4, 4, 8, 999, 2, 2, 90);
+    assert_eq!((sw, sh), (2, 2));
+}
+
+#[test]
+fn phase10_auto_abr_hysteresis_prevents_ping_pong_oscillation() {
+    use zalo_rust::video_player::update_auto_abr_hysteresis;
+
+    // Not downgraded yet: brief dip (< 2s) must NOT downgrade
+    assert!(!update_auto_abr_hysteresis(false, 12.0, 1.5, 0.0));
+    // Sustained low FPS (>= 2s at < 14 FPS) downgrades
+    assert!(update_auto_abr_hysteresis(false, 12.5, 2.0, 0.0));
+    // Zero FPS (startup/paused) never downgrades
+    assert!(!update_auto_abr_hysteresis(false, 0.0, 5.0, 0.0));
+
+    // Already downgraded: brief recovery (< 5s) must stay downgraded (no ping-pong!)
+    assert!(update_auto_abr_hysteresis(true, 26.0, 0.0, 3.0));
+    // Mediocre FPS (20 FPS) even for 10s stays downgraded
+    assert!(update_auto_abr_hysteresis(true, 20.0, 0.0, 10.0));
+    // Sustained smooth FPS (>= 24 FPS for >= 5s) upgrades back
+    assert!(!update_auto_abr_hysteresis(true, 25.0, 0.0, 5.0));
+}
+
+#[test]
+fn phase10_mf_hardware_nv12_and_nonblocking_stop_guards() {
+    let src = std::fs::read_to_string("src/video_player.rs").expect("must read src/video_player.rs");
+    assert!(
+        src.contains("MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS")
+            && src.contains("MF_LOW_LATENCY")
+            && src.contains("MFVideoFormat_NV12"),
+        "open_mf_reader must enable hardware transforms, low latency, and prefer NV12"
+    );
+    assert!(
+        src.contains("nv12_stride_to_rgba_rotated"),
+        "src/video_player.rs must convert NV12 samples via opt-level=3 native codec helper"
+    );
+    // stop_threads must NOT block UI thread with synchronous mf_thread.join()
+    let stop_fn = src
+        .split("fn stop_threads(&mut self)")
+        .nth(1)
+        .and_then(|s| s.split("pub fn poll_frame").next())
+        .expect("must locate stop_threads");
+    let mf_part = stop_fn.split("mf_thread").nth(1).unwrap_or("");
+    assert!(
+        !mf_part.contains(".join()"),
+        "stop_threads must not synchronously join mf_thread on UI thread"
+    );
+}
+
+#[test]
+fn phase11_short_emoji_bubble_is_44px_without_legacy_ts_min_w_bloat() {
+    use zalo_rust::gui::compute_compact_text_bubble_width;
+
+    // Single emoji like 🥕 (~18px) with h_margin=10 must stay compact at 44px, never 120px/140px
+    let w_emoji = compute_compact_text_bubble_width(18.0, 0.0, 0.0, 10.0, 420.0);
+    assert!(
+        (w_emoji - 44.0).abs() < 0.01,
+        "Single emoji bubble must be 44px wide, got {w_emoji}"
+    );
+
+    // Medium text expands naturally to text_w + 4 + 2*h_margin
+    let w_med = compute_compact_text_bubble_width(200.0, 0.0, 0.0, 10.0, 420.0);
+    assert!(
+        (w_med - 224.0).abs() < 0.01,
+        "Medium text bubble should be 224px, got {w_med}"
+    );
+
+    // Legacy ts_min_w must be completely removed from messages.rs
+    let src = std::fs::read_to_string("src/gui/messages.rs").expect("must read src/gui/messages.rs");
+    assert!(
+        !src.contains("ts_min_w"),
+        "Legacy ts_min_w must not inflate short text bubbles now that time pills render outside"
+    );
 }

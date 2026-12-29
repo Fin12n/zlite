@@ -75,12 +75,13 @@ pub use stickers::{
 use messages::*;
 pub use messages::{
     clamp_context_menu_pos, classify_oa_banner_state, classify_video_click,
-    compute_oa_banner_size, compute_oa_card_width, compute_video_thumb_size, cover_uv_for,
-    extract_oa_card_view, image_file_preview_size, is_displayable_sender_name, media_source_size,
-    normalize_oa_card_copy, oa_card_has_banner, parse_inline_md_runs,
-    parse_inline_md_runs_for_message, photo_display_size, render_oa_card_for_test,
-    resolve_excel_paste_action, resolve_oa_card_header, resolve_oa_card_primary_url,
-    voice_duration_secs, ExcelPasteAction, InlineMdRun, OaBannerState, VideoClickZone,
+    compute_compact_text_bubble_width, compute_oa_banner_size, compute_oa_card_width,
+    compute_video_thumb_size, cover_uv_for, extract_oa_card_view, image_file_preview_size,
+    is_displayable_sender_name, media_source_size, normalize_oa_card_copy, oa_card_has_banner,
+    parse_inline_md_runs, parse_inline_md_runs_for_message, photo_display_size,
+    render_oa_card_for_test, resolve_excel_paste_action, resolve_oa_card_header,
+    resolve_oa_card_primary_url, voice_duration_secs, ExcelPasteAction, InlineMdRun, OaBannerState,
+    VideoClickZone,
 };
 pub use modals::{
     call_bottom_panel_height, clamp_progress_fraction, compute_call_incoming_columns,
@@ -468,7 +469,7 @@ mod win32_frameless {
     #[link(name = "dwmapi")]
     extern "system" {
         fn DwmSetWindowAttribute(
-            hwnd: usize,
+            hwnd: *mut std::ffi::c_void,
             dw_attribute: u32,
             pv_attribute: *const u32,
             cb_attribute: u32,
@@ -623,7 +624,7 @@ mod win32_frameless {
         // SAFETY: `hwnd` is a valid top-level window handle and pointers reference stack values.
         unsafe {
             let _ = DwmSetWindowAttribute(
-                hwnd,
+                hwnd as *mut std::ffi::c_void,
                 DWMWA_WINDOW_CORNER_PREFERENCE,
                 &pref,
                 std::mem::size_of::<u32>() as u32,
@@ -637,7 +638,7 @@ mod win32_frameless {
         // SAFETY: `hwnd` is a valid top-level window handle and `val` is a 4-byte DWORD.
         let _ = unsafe {
             DwmSetWindowAttribute(
-                hwnd,
+                hwnd as *mut std::ffi::c_void,
                 DWMWA_USE_IMMERSIVE_DARK_MODE,
                 &val,
                 std::mem::size_of::<u32>() as u32,
@@ -1133,7 +1134,7 @@ mod win32_frameless {
             // SAFETY: `matched` is a valid HWND and `pref` is a stack 4-byte DWORD.
             let _ = unsafe {
                 DwmSetWindowAttribute(
-                    matched,
+                    matched as *mut std::ffi::c_void,
                     DWMWA_WINDOW_CORNER_PREFERENCE,
                     &pref,
                     std::mem::size_of::<u32>() as u32,
@@ -3739,7 +3740,7 @@ fn is_live_active_call(call: Option<&ActiveCallOverlay>) -> bool {
 /// Build OS reaction notification `(title, body, icon)` payloads, collapsing into one masked
 /// banner when lock-screen notification hiding is active. Icon is a cached avatar path when
 /// present and unmasked.
-#[cfg(any(not(target_os = "windows"), test))]
+#[cfg(not(target_os = "windows"))]
 fn reaction_os_notify_payloads(
     mask_notifications: bool,
     masked_reactions: &[(String, String, Option<String>, bool, String)],
@@ -4204,6 +4205,13 @@ pub struct ZaloGuiApp {
 
     dev_mode: bool,
     dev_panel_open: bool,
+    pub(super) dev_fps_debug_open: bool,
+    pub(super) dev_perf_last_frame: Option<std::time::Instant>,
+    pub(super) dev_perf_frame_ms: std::collections::VecDeque<f32>,
+    pub(super) dev_perf_cpu_ms: std::collections::VecDeque<f32>,
+    pub(super) dev_perf_logs: std::collections::VecDeque<(String, f32, String)>,
+    pub(super) dev_perf_last_log_at: Option<std::time::Instant>,
+    pub(super) dev_perf_pause_log: bool,
     dev_tab: DevTab,
     selected_log: Option<LogEntry>,
     scanner_findings: Vec<ScanFinding>,
@@ -5177,6 +5185,13 @@ impl ZaloGuiApp {
 
             dev_mode,
             dev_panel_open: false,
+            dev_fps_debug_open: false,
+            dev_perf_last_frame: None,
+            dev_perf_frame_ms: std::collections::VecDeque::new(),
+            dev_perf_cpu_ms: std::collections::VecDeque::new(),
+            dev_perf_logs: std::collections::VecDeque::new(),
+            dev_perf_last_log_at: None,
+            dev_perf_pause_log: false,
             dev_tab: DevTab::Logs,
             selected_log: None,
             scanner_findings: Vec::new(),
@@ -11723,7 +11738,7 @@ impl ZaloGuiApp {
                             let session = crate::video_player::VideoPlaybackSession::open(
                                 local_path.clone(),
                                 0.0,
-                                480,
+                                640,
                                 false,
                                 1.0,
                                 ctx.clone(),
@@ -14555,6 +14570,32 @@ impl ZaloGuiApp {
 
     fn update_frame(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
+        let dev_frame_now = std::time::Instant::now();
+        let mut dev_dt_ms = 0.0_f32;
+        if let Some(prev) = self.dev_perf_last_frame {
+            let dt = dev_frame_now.saturating_duration_since(prev).as_secs_f32() * 1000.0;
+            if dt.is_finite() && dt > 0.0 {
+                dev_dt_ms = dt;
+                self.dev_perf_frame_ms.push_back(dt);
+                while self.dev_perf_frame_ms.len() > 120 {
+                    self.dev_perf_frame_ms.pop_front();
+                }
+            }
+        }
+        self.dev_perf_last_frame = Some(dev_frame_now);
+        if cfg!(debug_assertions) || self.dev_mode {
+            let toggle_debug = ctx.input(|i| {
+                is_dev_debug_shortcut(
+                    i.key_pressed(Key::F12),
+                    i.modifiers.command,
+                    i.modifiers.shift,
+                    i.key_pressed(Key::I),
+                )
+            });
+            if toggle_debug {
+                self.dev_fps_debug_open = !self.dev_fps_debug_open;
+            }
+        }
         // Release QR textures retired in the previous frame only now: the
         // previous frame has been submitted by egui before this update runs,
         // so no live mesh can still reference the retired textures.
@@ -14963,6 +15004,57 @@ impl ZaloGuiApp {
                 Stroke::new(1.0_f32, pal.border),
                 egui::StrokeKind::Middle,
             );
+        }
+        let dev_cpu_ms = dev_frame_now.elapsed().as_secs_f32() * 1000.0;
+        if dev_cpu_ms.is_finite() && dev_cpu_ms > 0.0 {
+            self.dev_perf_cpu_ms.push_back(dev_cpu_ms);
+            while self.dev_perf_cpu_ms.len() > 120 {
+                self.dev_perf_cpu_ms.pop_front();
+            }
+        }
+        if self.dev_fps_debug_open && (cfg!(debug_assertions) || self.dev_mode) {
+            let now = std::time::Instant::now();
+            let periodic = self.dev_perf_last_log_at.map_or(true, |last| {
+                now.saturating_duration_since(last) >= std::time::Duration::from_secs(1)
+            });
+            let spike = dev_cpu_ms > 25.0 || dev_dt_ms > 55.0;
+            if !self.dev_perf_pause_log && (periodic || spike) {
+                let ts = chrono::Local::now().format("%H:%M:%S%.3f").to_string();
+                let (avg_ms, p95_ms, _) = dev_perf_stats(&self.dev_perf_frame_ms);
+                let (cpu_avg_ms, cpu_p95_ms, _) = dev_perf_stats(&self.dev_perf_cpu_ms);
+                let ui_fps = if avg_ms > 0.001 { 1000.0 / avg_ms } else { 0.0 };
+                let mut summary = format!(
+                    "CPU {:.1}ms (avg {:.1} p95 {:.1}) | UI {:.1} FPS dt {:.1}ms (avg {:.1} p95 {:.1})",
+                    dev_cpu_ms, cpu_avg_ms, cpu_p95_ms, ui_fps, dev_dt_ms, avg_ms, p95_ms
+                );
+                let video_snap = self
+                    .viewer_video_session
+                    .as_ref()
+                    .map(|s| s.snapshot())
+                    .or_else(|| {
+                        self.active_inline_video
+                            .as_ref()
+                            .map(|iv| iv.session.snapshot())
+                    });
+                if let Some(s) = video_snap {
+                    let quality =
+                        if s.quality_preset == crate::video_player::VideoQualityPreset::Auto {
+                            format!("Auto ({})", s.effective_quality_label)
+                        } else {
+                            s.quality_preset.height_label().to_string()
+                        };
+                    summary.push_str(&format!(
+                        " | video {:.1} FPS · {} · {:.1} Mbps · decode {:.1}ms · {}",
+                        s.rendered_fps, quality, s.network_mbps, s.decode_ms, s.pixel_format
+                    ));
+                }
+                self.dev_perf_logs.push_back((ts, dev_cpu_ms, summary));
+                while self.dev_perf_logs.len() > 150 {
+                    self.dev_perf_logs.pop_front();
+                }
+                self.dev_perf_last_log_at = Some(now);
+            }
+            self.render_dev_fps_debug_window(ctx, &pal);
         }
         let touched = drain_frame_touched_textures();
         for k in &touched {
@@ -17702,6 +17794,37 @@ impl ZaloGuiApp {
 /// Run the private on-demand screenshot helper when requested by the executable arguments.
 pub fn run_screenshot_helper_if_requested(args: &[String]) -> anyhow::Result<bool> {
     screenshot_helper::run_if_requested(args)
+}
+
+pub fn is_dev_debug_shortcut(
+    f12: bool,
+    ctrl_or_cmd: bool,
+    shift: bool,
+    key_i: bool,
+) -> bool {
+    f12 || (ctrl_or_cmd && shift && key_i)
+}
+
+pub fn dev_perf_stats(samples: &std::collections::VecDeque<f32>) -> (f32, f32, f32) {
+    let count = samples.len();
+    if count == 0 {
+        return (0.0, 0.0, 0.0);
+    }
+    let mut sum = 0.0_f32;
+    let mut max_v = 0.0_f32;
+    for v in samples {
+        sum += *v;
+        if *v > max_v {
+            max_v = *v;
+        }
+    }
+    let avg = sum / count as f32;
+    let mut sorted: Vec<f32> = samples.iter().copied().collect();
+    sorted.sort_by(f32::total_cmp);
+    let idx = ((count as f32 * 0.95).ceil() as usize)
+        .saturating_sub(1)
+        .min(count - 1);
+    (avg, sorted[idx], max_v)
 }
 
 fn settings_default_animation_speed() -> f32 {

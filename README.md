@@ -129,7 +129,32 @@ Trên Windows PowerShell: `$env:CMAKE_POLICY_VERSION_MINIMUM="3.5"; cargo build 
 
 ---
 
-## 🏆 Đóng góp tiêu biểu (Key Contributors)
+## 🏆 Đóng góp (Contributors)
+
+### 💻 Người đóng góp PR & Mã nguồn
+
+Cảm ơn **35 thành viên** đã đóng góp **147 Pull Requests đã merge** xây dựng `ctdozlite`:
+
+<a href="https://ctdozlite.ctdo.net/contributors.html#prs">
+  <img src="docs/assets/pr-contributors.png" width="860" alt="Danh sách avatar người đóng góp PR & mã nguồn cho ctdozlite">
+</a>
+
+### 🐛 Đóng góp Issue & Báo lỗi
+
+Cảm ơn **94 thành viên** đã báo lỗi và đề xuất **205 Issues** giúp `ctdozlite` ngày càng ổn định:
+
+<a href="https://ctdozlite.ctdo.net/contributors.html#issues">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/issue-leaderboard-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/issue-leaderboard-light.png">
+    <img src="docs/assets/issue-leaderboard-light.png" width="860" alt="Bảng xếp hạng đóng góp Issue & báo lỗi cho ctdozlite">
+  </picture>
+</a>
+
+👉 Xem danh sách đầy đủ, tìm kiếm và theo dõi đóng góp tại **[Bảng vàng Contributors](https://ctdozlite.ctdo.net/contributors.html)**.
+
+<details>
+<summary><b>Chi tiết đóng góp tiêu biểu (Key Contributors)</b></summary>
 
 | Thành viên | GitHub | Đóng góp chính |
 | :--- | :--- | :--- |
@@ -141,7 +166,7 @@ Trên Windows PowerShell: `$env:CMAKE_POLICY_VERSION_MINIMUM="3.5"; cargo build 
 | **hoanglong149** | [@hoanglong149](https://github.com/hoanglong149) | Wasmtime Sync V2, chống thu hồi, tối ưu CPU/RAM, TUI + LLM Agent & cầu nối Telegram ↔ Zalo |
 | **ngxccc · TraiNguyenVan · ducseul · gr219 · GrootTheDeveloper · minhngoc2512 · Leoaxo098 · ziq3 · NamGTitm · Keinamvy · NguyenThoaizippro · thanhtrieunguyen · teexiii · Trinity030-dev · bangpham9706 · khonloi** | Cộng đồng GitHub | Pure-Rust Sync V2 ([`#274`](https://github.com/ctdoteam1110/ctdozlite/pull/274)), macOS `Cmd+V`/`NSImage` ([`#273`](https://github.com/ctdoteam1110/ctdozlite/pull/273)), đồng bộ tắt thông báo & `download_dir` ([`#269`](https://github.com/ctdoteam1110/ctdozlite/pull/269), [`#275`](https://github.com/ctdoteam1110/ctdozlite/pull/275)), zoom xem ảnh 25%/notch ([`#282`](https://github.com/ctdoteam1110/ctdozlite/pull/282)), bộ gõ Linux IME, đa tài khoản, album đa tệp, Tray, Twemoji & Polls |
 
-👉 Danh sách vinh danh đầy đủ **124+ thành viên** đóng góp mã nguồn, kiểm thử và báo lỗi: **[Bảng vàng Contributors](https://ctdozlite.ctdo.net/contributors.html)**.
+</details>
 
 ---
 

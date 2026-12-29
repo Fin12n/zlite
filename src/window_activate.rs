@@ -125,7 +125,7 @@ pub fn try_activate_pending_on_cached_surface() -> bool {
     if !has_pending_xdg_token() {
         return false;
     }
-    let Some((display, surface)) = (WAYLAND_PTRS.lock().ok().and_then(|g| *g)) else {
+    let Some((display, surface)) = WAYLAND_PTRS.lock().ok().and_then(|g| *g) else {
         return false;
     };
     let Some(token) = take_xdg_activation_token() else {

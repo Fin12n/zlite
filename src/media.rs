@@ -304,16 +304,21 @@ pub fn resolve_ffmpeg_exe() -> Option<std::path::PathBuf> {
 
 /// Build a `Command` targeting the resolved `ffmpeg` binary (suppressing console flash on Windows).
 pub fn ffmpeg_command() -> std::process::Command {
-    let mut cmd = match resolve_ffmpeg_exe() {
+    let cmd = match resolve_ffmpeg_exe() {
         Some(path) => std::process::Command::new(path),
         None => std::process::Command::new("ffmpeg"),
     };
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
+        let mut cmd = cmd;
         cmd.creation_flags(0x0800_0000);
+        cmd
     }
-    cmd
+    #[cfg(not(target_os = "windows"))]
+    {
+        cmd
+    }
 }
 
 /// Execute a subprocess with concurrent bounded `stdin` writer, bounded `stdout` reader, and hard timeout kill.

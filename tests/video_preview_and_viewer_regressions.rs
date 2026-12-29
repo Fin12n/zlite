@@ -1047,10 +1047,25 @@ fn phase12_linux_update_frame_param_and_pages_enablement_guards() {
         gui_src.contains("fn update_frame(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame)"),
         "update_frame must name parameter `frame` so #[cfg(target_os = \"linux\")] on_ui_frame(ctx, frame) compiles"
     );
+    assert!(
+        !gui_src.contains("if cfg!(windows) {"),
+        "Windows-only notification dispatch must use #[cfg(target_os = \"windows\")], never runtime if cfg!(windows)"
+    );
+    let worker_src =
+        std::fs::read_to_string("src/gui/worker.rs").expect("must read src/gui/worker.rs");
+    let linux_pkg_fn = worker_src
+        .split("async fn update_linux_package(")
+        .nth(1)
+        .and_then(|s| s.split(") -> Result<bool, String>").next())
+        .expect("must locate update_linux_package signature");
+    assert!(
+        linux_pkg_fn.contains("ctx: &RepaintWakeup"),
+        "update_linux_package must accept ctx: &RepaintWakeup to match apply_github_release_update"
+    );
     let pages_yml = std::fs::read_to_string(".github/workflows/pages.yml")
         .expect("must read .github/workflows/pages.yml");
     assert!(
-        pages_yml.contains("enablement: true"),
-        "pages.yml configure-pages step must set enablement: true"
+        pages_yml.contains("enablement: true") && pages_yml.contains("workflow_dispatch:"),
+        "pages.yml must keep workflow_dispatch and configure-pages enablement: true"
     );
 }

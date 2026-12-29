@@ -10984,7 +10984,8 @@ impl ZaloGuiApp {
                                     (tid, m_title, m_avt, is_grp, m_body)
                                 })
                                 .collect();
-                        if cfg!(windows) {
+                        #[cfg(target_os = "windows")]
+                        {
                             if reactions_sound_on {
                                 crate::media::play_notification_chime();
                             }
@@ -11059,7 +11060,9 @@ impl ZaloGuiApp {
                                 );
                             }
                             continue;
-                        } else {
+                        }
+                        #[cfg(not(target_os = "windows"))]
+                        {
                         match self.settings.tray_bubble_mode {
                             TrayBubbleMode::Off => {}
                             TrayBubbleMode::Simple => {

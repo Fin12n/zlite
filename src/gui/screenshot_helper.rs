@@ -5,7 +5,9 @@
 //! set therefore stays at the main process baseline.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout};
+#[cfg(target_os = "windows")]
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 
 use eframe::egui::{self, Pos2, Vec2, ViewportBuilder, ViewportCommand};

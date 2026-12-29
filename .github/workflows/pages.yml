@@ -1,16 +1,6 @@
 name: Deploy GitHub Pages
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "ctdozlite_landing/**"
-      - "docs/**"
-      - "book.toml"
-      - "scripts/gen-known-issues.sh"
-      - ".github/workflows/pages.yml"
-  release:
-    types: [published, edited]
   workflow_dispatch:
 
 permissions:

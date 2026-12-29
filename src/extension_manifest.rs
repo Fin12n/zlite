@@ -273,14 +273,24 @@ pub fn validate_runtime_command(
         ));
     }
 
-    let mut candidate = ext_dir.join(rel_str);
-    #[cfg(windows)]
-    if !candidate.is_file() && candidate.extension().is_none() {
-        let with_exe = candidate.with_extension("exe");
-        if with_exe.is_file() {
-            candidate = with_exe;
+    let candidate = {
+        let base = ext_dir.join(rel_str);
+        #[cfg(windows)]
+        {
+            let mut base = base;
+            if !base.is_file() && base.extension().is_none() {
+                let with_exe = base.with_extension("exe");
+                if with_exe.is_file() {
+                    base = with_exe;
+                }
+            }
+            base
         }
-    }
+        #[cfg(not(windows))]
+        {
+            base
+        }
+    };
     let canon_dir = std::fs::canonicalize(ext_dir)
         .map_err(|e| format!("Không xác thực được thư mục extension: {e}"))?;
     let canon_bin = std::fs::canonicalize(&candidate)

@@ -14209,7 +14209,7 @@ async fn update_linux_package(
     asset_name: &str,
     bytes: Vec<u8>,
     gui_tx: &GuiTx,
-    ctx: &egui::Context,
+    ctx: &RepaintWakeup,
 ) -> Result<bool, String> {
     if !format.matches(asset_name) {
         return Err(format!("{asset_name} không dùng được cho bản đang cài"));

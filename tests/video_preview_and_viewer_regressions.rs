@@ -1039,3 +1039,18 @@ fn phase11_short_emoji_bubble_is_44px_without_legacy_ts_min_w_bloat() {
         "Legacy ts_min_w must not inflate short text bubbles now that time pills render outside"
     );
 }
+
+#[test]
+fn phase12_linux_update_frame_param_and_pages_enablement_guards() {
+    let gui_src = std::fs::read_to_string("src/gui.rs").expect("must read src/gui.rs");
+    assert!(
+        gui_src.contains("fn update_frame(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame)"),
+        "update_frame must name parameter `frame` so #[cfg(target_os = \"linux\")] on_ui_frame(ctx, frame) compiles"
+    );
+    let pages_yml = std::fs::read_to_string(".github/workflows/pages.yml")
+        .expect("must read .github/workflows/pages.yml");
+    assert!(
+        pages_yml.contains("enablement: true"),
+        "pages.yml configure-pages step must set enablement: true"
+    );
+}

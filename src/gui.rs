@@ -14568,7 +14568,9 @@ impl ZaloGuiApp {
         ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
     }
 
-    fn update_frame(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn update_frame(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        #[cfg(not(target_os = "linux"))]
+        let _ = frame;
         let ctx = &ui.ctx().clone();
         let dev_frame_now = std::time::Instant::now();
         let mut dev_dt_ms = 0.0_f32;

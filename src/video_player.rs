@@ -167,6 +167,7 @@ fn update_auto_abr_state(
     }
 }
 
+#[cfg(target_os = "windows")]
 fn effective_decode_dims(
     src_w: u32,
     src_h: u32,
@@ -518,9 +519,9 @@ fn kill_child(holder: &Arc<Mutex<Option<std::process::Child>>>) {
     }
 }
 
+#[cfg(target_os = "windows")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BackendKind {
-    #[cfg(target_os = "windows")]
     MediaFoundation,
     Ffmpeg,
 }
@@ -952,6 +953,7 @@ pub struct VideoPlaybackSession {
     fps: f64,
     decode_w: u32,
     decode_h: u32,
+    #[cfg(target_os = "windows")]
     max_edge: u32,
     frame_slot: Arc<Mutex<Option<eframe::egui::ColorImage>>>,
     state: Arc<Mutex<SharedState>>,
@@ -964,6 +966,7 @@ pub struct VideoPlaybackSession {
     audio_child: Arc<Mutex<Option<std::process::Child>>>,
     decode_thread: Option<std::thread::JoinHandle<()>>,
     audio_thread: Option<std::thread::JoinHandle<()>>,
+    #[cfg(target_os = "windows")]
     backend: BackendKind,
     #[cfg(target_os = "windows")]
     mf_seek_req: Arc<Mutex<Option<f64>>>,
@@ -988,6 +991,7 @@ impl VideoPlaybackSession {
             fps: 30.0,
             decode_w: 2,
             decode_h: 2,
+            #[cfg(target_os = "windows")]
             max_edge,
             frame_slot: Arc::new(Mutex::new(None)),
             state: Arc::new(Mutex::new(SharedState {
@@ -1011,6 +1015,7 @@ impl VideoPlaybackSession {
             audio_child: Arc::new(Mutex::new(None)),
             decode_thread: None,
             audio_thread: None,
+            #[cfg(target_os = "windows")]
             backend: BackendKind::Ffmpeg,
             #[cfg(target_os = "windows")]
             mf_seek_req: Arc::new(Mutex::new(None)),
@@ -1055,7 +1060,7 @@ impl VideoPlaybackSession {
         };
         session.duration_secs = probe.duration_secs;
         session.fps = probe.fps;
-        let (dw, dh) = target_decode_dimensions(probe.width, probe.height, session.max_edge);
+        let (dw, dh) = target_decode_dimensions(probe.width, probe.height, max_edge);
         session.decode_w = dw;
         session.decode_h = dh;
         let start = clamp_seek_secs(start_secs, probe.duration_secs);

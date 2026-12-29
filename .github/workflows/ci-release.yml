@@ -532,7 +532,7 @@ jobs:
 
           ver = os.environ["VERSION"]
           tag = os.environ["TAG_NAME"]
-          repo = "https://github.com/ctdoteam1110/ctdozlite"
+          repo = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}"
           assets = []
           for line in Path("SHA256SUMS.txt").read_text().splitlines():
               parts = line.strip().split(None, 1)
@@ -566,7 +566,7 @@ jobs:
         run: |
           set -euo pipefail
           {
-            printf '%s\n\n' 'Xem [hướng dẫn cài đặt](https://github.com/ctdoteam1110/ctdozlite/blob/main/docs/CAI_DAT.md) và [tính năng & giới hạn](https://github.com/ctdoteam1110/ctdozlite/blob/main/docs/TINH_NANG.md).'
+            printf 'Xem [hướng dẫn cài đặt](https://github.com/%s/blob/main/docs/CAI_DAT.md) và [tính năng & giới hạn](https://github.com/%s/blob/main/docs/TINH_NANG.md).\n\n' "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY"
             awk -v version="$VERSION" '
               index($0, "## [" version "] - ") == 1 { found = 1; next }
               found && /^## / { exit }
@@ -578,7 +578,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag_name }}
-          name: ctdozlite ${{ needs.prepare.outputs.tag_name }}
+          name: Zalo Lite ${{ needs.prepare.outputs.tag_name }}
           prerelease: ${{ needs.prepare.outputs.is_prerelease == 'true' }}
           make_latest: ${{ needs.prepare.outputs.is_prerelease == 'true' && 'false' || 'true' }}
           files: release_assets/*

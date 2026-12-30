@@ -681,6 +681,32 @@ pub fn image_viewer_fetch_exhausted(
     has_any && thumb_done && hd_done
 }
 
+/// Returns `true` when the image viewer should request its HD texture.
+///
+/// Independent of thumbnail texture availability or loading state so restoring from the tray
+/// (or evicting the HD texture while the thumbnail remains) always reloads full resolution
+/// without looping while already loading or blocked.
+pub fn image_viewer_should_request_hd(
+    hd_tex_key: Option<&str>,
+    full_url: &str,
+    sticker_textures: &HashMap<String, TextureHandle>,
+    loading_stickers: &HashSet<String>,
+    failed_stickers: &HashMap<String, (u8, std::time::Instant)>,
+    now: std::time::Instant,
+) -> bool {
+    if full_url.is_empty() {
+        return false;
+    }
+    match hd_tex_key {
+        Some(hk) => {
+            !sticker_textures.contains_key(hk)
+                && !loading_stickers.contains(hk)
+                && crate::gui::can_attempt_sticker_fetch(failed_stickers, hk, now)
+        }
+        None => true,
+    }
+}
+
 /// Zoom change per wheel notch in the image viewer, the same step as the toolbar buttons.
 pub const IMAGE_VIEWER_WHEEL_ZOOM_STEP: f32 = 0.25;
 
@@ -14851,6 +14877,27 @@ impl ZaloGuiApp {
         );
         let mut should_close = false;
 
+        if image_viewer_should_request_hd(
+            viewer.hd_tex_key.as_deref(),
+            &viewer.full_url,
+            &self.sticker_textures,
+            &self.loading_stickers,
+            &self.failed_stickers,
+            crate::clock::monotonic_now(),
+        ) {
+            viewer.hd_tex_key = self.request_hd_texture(&viewer.full_url);
+        }
+        if !self.sticker_textures.contains_key(&viewer.tex_key) {
+            if let Some(thumb_url) = viewer
+                .gallery
+                .get(viewer.gallery_index)
+                .filter(|g| g.tex_key == viewer.tex_key && !g.thumb_url.is_empty())
+                .map(|g| g.thumb_url.as_str())
+            {
+                self.request_sticker_image(viewer.tex_key.clone(), thumb_url.to_string());
+            }
+        }
+
         // Without an HD file (expired link, unsupported host) show the saved preview at full
         // size: the chat texture is only as large as the bubble.
         let preview_key = crate::gui::viewer_preview_key(&viewer.tex_key);
@@ -15021,32 +15068,39 @@ impl ZaloGuiApp {
                         );
                         if retry_resp.clicked() {
                             self.failed_stickers.remove(&viewer.tex_key);
+                            self.failed_sticker_deadlines.remove(&viewer.tex_key);
                             self.loading_stickers.remove(&viewer.tex_key);
                             self.failed_stickers.remove(&preview_key);
+                            self.failed_sticker_deadlines.remove(&preview_key);
                             self.loading_stickers.remove(&preview_key);
                             if let Some(hk) = viewer.hd_tex_key.take() {
                                 self.failed_stickers.remove(&hk);
+                                self.failed_sticker_deadlines.remove(&hk);
                                 self.loading_stickers.remove(&hk);
                             }
-                            if let Some(g) = viewer
+                            let matching_thumb_url = viewer
                                 .gallery
                                 .get(viewer.gallery_index)
-                                .filter(|g| !g.thumb_url.is_empty())
-                            {
-                                self.request_sticker_image(
+                                .filter(|g| g.tex_key == viewer.tex_key && !g.thumb_url.is_empty())
+                                .map(|g| g.thumb_url.clone());
+                            if let Some(ref thumb_url) = matching_thumb_url {
+                                self.request_sticker_image_retry(
                                     viewer.tex_key.clone(),
-                                    g.thumb_url.clone(),
+                                    thumb_url.clone(),
                                 );
                             }
-                            viewer.hd_tex_key = self.request_hd_texture(&viewer.full_url);
+                            viewer.hd_tex_key =
+                                self.request_hd_texture_with_retry(&viewer.full_url, true);
+                            if viewer.hd_tex_key.is_none() {
+                                let preview_url = matching_thumb_url
+                                    .unwrap_or_else(|| crate::gui::SAVED_PREVIEW_URL.to_string());
+                                self.request_sticker_image_retry(
+                                    preview_key.clone(),
+                                    preview_url,
+                                );
+                            }
                         }
                     } else {
-                        if viewer.hd_tex_key.is_none()
-                            && !viewer.full_url.is_empty()
-                            && !self.loading_stickers.contains(&viewer.tex_key)
-                        {
-                            viewer.hd_tex_key = self.request_hd_texture(&viewer.full_url);
-                        }
                         painter.text(
                             img_rect.center(),
                             egui::Align2::CENTER_CENTER,
@@ -18046,6 +18100,7 @@ impl ZaloGuiApp {
                                 let _ = tx.send(WorkerCmd::FetchStickerImage {
                                     key: ckey.clone(),
                                     url: prof.cover_url.clone(),
+                                    force_retry: false,
                                     account_epoch: crate::account_manager::account_epoch(),
                                 });
                             }
@@ -18353,6 +18408,7 @@ impl ZaloGuiApp {
                                     let _ = tx.send(WorkerCmd::FetchStickerImage {
                                         key: mkey.clone(),
                                         url: m.thumbnail.clone(),
+                                        force_retry: false,
                                         account_epoch: crate::account_manager::account_epoch(),
                                     });
                                 }
@@ -18463,6 +18519,7 @@ impl ZaloGuiApp {
                                                     let _ = tx.send(WorkerCmd::FetchStickerImage {
                                                         key: mkey.clone(),
                                                         url: m.thumbnail.clone(),
+                                                        force_retry: false,
                                                         account_epoch: crate::account_manager::account_epoch(),
                                                     });
                                                 }
@@ -18723,6 +18780,7 @@ impl ZaloGuiApp {
                                 let _ = tx.send(WorkerCmd::FetchStickerImage {
                                     key: tkey.clone(),
                                     url: item.thumbnail.clone(),
+                                    force_retry: false,
                                     account_epoch: crate::account_manager::account_epoch(),
                                 });
                             }

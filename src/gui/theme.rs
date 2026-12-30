@@ -1357,6 +1357,7 @@ pub(super) fn paint_single_circle_avatar(
                     let _ = tx.send(WorkerCmd::FetchStickerImage {
                         key,
                         url: fetch_url,
+                        force_retry: false,
                         account_epoch: crate::account_manager::account_epoch(),
                     });
                 }

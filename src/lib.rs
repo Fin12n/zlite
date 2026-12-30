@@ -37,6 +37,10 @@ pub mod reactions;
 pub mod session;
 /// Machine- and OS-user-bound encrypted envelope storage for session credentials.
 pub mod session_vault;
+/// AES-256-GCM `.ctdo` vault storage for sensitive account JSON, sync keys, and app secrets.
+pub mod ctdo_vault;
+/// Pure-Rust `SQLCIPHER_CRYPTO_CUSTOM` provider backed by RustCrypto.
+pub mod sqlcipher_provider;
 /// One GUI process per data folder: instance lock and "show window" requests.
 pub mod single_instance;
 /// Deferred raise/focus after tray or second-instance show (X11 YesWait + Wayland).

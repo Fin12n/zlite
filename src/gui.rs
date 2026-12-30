@@ -211,8 +211,8 @@ pub use modals::{
 };
 pub use i18n::UiLang;
 pub use theme::{
-    clickable_row_with_bg, emoji_to_tex_key, load_app_icon, load_app_icon_with_badge, lucide,
-    render_tray_icon_with_badge, rounded_rect_perimeter_points, REACTION_LIST,
+    clickable_row_with_bg, emoji_to_tex_key, load_app_icon, load_app_icon_with_badge, load_system_font,
+    lucide, render_tray_icon_with_badge, rounded_rect_perimeter_points, REACTION_LIST,
 };
 
 /// Resolve `(bg_fill, border_color, icon_fg, label_fg)` for active Contacts/Feed sidebar rows (#473).

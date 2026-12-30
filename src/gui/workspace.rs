@@ -2681,6 +2681,8 @@ impl ZaloGuiApp {
                     self.archived_state.archived_threads.len().hash(&mut h);
                     self.archived_state.version.hash(&mut h);
                     self.archived_ui_rev.hash(&mut h);
+                    self.is_board_games_plugin_enabled().hash(&mut h);
+                    self.board_games_sidebar_state_revision().hash(&mut h);
                     h.finish()
                 };
                 let pin_query_matched = self.check_search_query_matches_hidden_pin(&query);
@@ -2754,10 +2756,12 @@ impl ZaloGuiApp {
                             // Chat Folders (WaveA3): folder active lọc thêm theo rule.
                             let pass_folder = self.thread_passes_active_folder(t);
                             let not_hidden = !thread_hidden || !query.is_empty();
+                            let has_game_thread_state = self.has_board_game_thread_state(&t.id);
                             // Like official Zalo: hide contacts that have never had any messages unless
                             // actively searching, explicitly enabled in settings, or currently selected.
                             let has_messages = !t.messages.is_empty()
                                 || !t.preview.trim().is_empty()
+                                || has_game_thread_state
                                 || t.name.contains("Cloud của tôi")
                                 || self.settings.show_all_contacts
                                 || !query.is_empty()
@@ -3533,46 +3537,64 @@ impl ZaloGuiApp {
                                 } else if is_typing_in_t {
                                     let who = self.typing_map.get(&t.id).map(|(w, _)| w.as_str());
                                     (None, lang.typing_indicator(who))
-                                } else if t.preview.is_empty() {
-                                    (
-                                        None,
-                                        if t.is_group {
-                                            lang.preview_group_chat().to_string()
-                                        } else {
-                                            lang.preview_no_messages().to_string()
-                                        },
-                                    )
                                 } else {
-                                    let resolved_prev = crate::chat::resolve_thread_preview_source(
-                                        &t.preview,
-                                        t.messages.last(),
-                                    );
-                                    let base_prev = if last_outgoing
-                                        && (resolved_prev.trim() == "[Tin nhắn đã thu hồi]"
-                                            || resolved_prev.trim().starts_with("[Đã thu hồi]"))
-                                    {
-                                        lang.preview_recalled().to_string()
-                                    } else if resolved_prev.starts_with("[Hình ảnh] ")
-                                        && [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]
-                                            .iter()
-                                            .any(|ext| {
-                                                resolved_prev.to_ascii_lowercase().ends_with(ext)
-                                            }) {
-                                        "[Hình ảnh]".to_string()
+                                    let latest_visible_msg = t.messages.iter().rev().find(|m| {
+                                        !Self::is_hidden_board_game_text(&m.text)
+                                            && !crate::chat::is_hidden_deleted_or_empty_message(m)
+                                    });
+                                    let fallback_preview =
+                                        if Self::is_hidden_board_game_text(&t.preview) {
+                                            latest_visible_msg
+                                                .map(|m| m.text.as_str())
+                                                .unwrap_or("")
+                                        } else {
+                                            t.preview.as_str()
+                                        };
+                                    if fallback_preview.is_empty() {
+                                        (
+                                            None,
+                                            if t.is_group {
+                                                lang.preview_group_chat().to_string()
+                                            } else {
+                                                lang.preview_no_messages().to_string()
+                                            },
+                                        )
                                     } else {
-                                        resolved_prev
-                                    };
-                                    let (call_ic, clean_prev) =
-                                        sanitize_sidebar_preview_for_lang(&base_prev, lang);
-                                    let formatted = if last_outgoing
-                                        && !clean_prev.starts_with(lang.preview_you_prefix())
-                                        && !clean_prev.starts_with("Bạn:")
-                                    {
-                                        lang.preview_you(&clean_prev)
-                                    } else {
-                                        clean_prev
-                                    };
-                                    (call_ic, formatted)
+                                        let resolved_prev =
+                                            crate::chat::resolve_thread_preview_source(
+                                                fallback_preview,
+                                                latest_visible_msg,
+                                            );
+                                        let base_prev = if last_outgoing
+                                            && (resolved_prev.trim() == "[Tin nhắn đã thu hồi]"
+                                                || resolved_prev.trim().starts_with("[Đã thu hồi]"))
+                                        {
+                                            lang.preview_recalled().to_string()
+                                        } else if resolved_prev.starts_with("[Hình ảnh] ")
+                                            && [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]
+                                                .iter()
+                                                .any(|ext| {
+                                                    resolved_prev
+                                                        .to_ascii_lowercase()
+                                                        .ends_with(ext)
+                                                })
+                                        {
+                                            "[Hình ảnh]".to_string()
+                                        } else {
+                                            resolved_prev
+                                        };
+                                        let (call_ic, clean_prev) =
+                                            sanitize_sidebar_preview_for_lang(&base_prev, lang);
+                                        let formatted = if last_outgoing
+                                            && !clean_prev.starts_with(lang.preview_you_prefix())
+                                            && !clean_prev.starts_with("Bạn:")
+                                        {
+                                            lang.preview_you(&clean_prev)
+                                        } else {
+                                            clean_prev
+                                        };
+                                        (call_ic, formatted)
+                                    }
                                 };
                                 let unread_n = self.unread_counts.get(&t.id).copied().unwrap_or(0);
                                 let has_unread_mention =
@@ -9890,6 +9912,8 @@ impl ZaloGuiApp {
                         .scheduled_items
                         .iter()
                         .any(|s| s.thread_id == thread_id);
+                    let has_game_invite_banner =
+                        !is_group && self.has_pending_board_game_invite(&thread_id);
                     let picker_reserve = if composer_locked {
                         0.0
                     } else {
@@ -9899,6 +9923,7 @@ impl ZaloGuiApp {
                             + (if has_typing_banner { 36.0 } else { 0.0 })
                             + compute_pending_attachments_reserve(self.pending_attachments.len())
                             + (if has_sched_banner { 36.0 } else { 0.0 })
+                            + (if has_game_invite_banner { 60.0 } else { 0.0 })
                     };
                     let mut pending_action: Option<(usize, BubbleAction)> = None;
                     let mut poll_actions: Vec<(String, PollCardAction)> = Vec::new();
@@ -9994,7 +10019,7 @@ impl ZaloGuiApp {
                             compute_composer_layout(central_rect.width(), false).comp_inner_w,
                             self.settings.suggest_mentions,
                             is_quick_messages_composer_enabled(self.settings.quick_messages_enabled),
-                            is_group,
+                            is_group || self.is_board_games_plugin_enabled(),
                         )
                     };
                     let textfx_bar_reserve = if ui
@@ -10182,6 +10207,7 @@ impl ZaloGuiApp {
                                                 .enumerate()
                                                 .filter(|(_, m)| {
                                                     !crate::chat::is_hidden_deleted_or_empty_message(m)
+                                                        && !Self::is_hidden_board_game_text(&m.text)
                                                         && (!only_starred || m.is_starred)
                                                         && in_chat_parsed.as_ref().is_none_or(|pq| {
                                                             message_matches_search_query(
@@ -11818,6 +11844,21 @@ impl ZaloGuiApp {
                                 });
                             });
                     } else {
+                    #[cfg(feature = "board-games")]
+                    if !is_group && self.is_board_games_plugin_enabled() {
+                        let game_ctx = board_games_ui::GameChatContext {
+                            thread_id: &thread_id,
+                            peer_name: &thread_name,
+                            is_group,
+                            pal,
+                        };
+                        board_games_ui::render_incoming_invite_banner(
+                            ui,
+                            &mut self.board_games,
+                            &game_ctx,
+                        );
+                        self.flush_board_game_effects();
+                    }
                     // 3b. Reply banner (quoted message preview above the composer)
                     if self.replying_to.is_some() {
                         let mut cancel = false;
@@ -13506,6 +13547,24 @@ impl ZaloGuiApp {
                                     .clicked()
                                 {
                                     self.schedule_modal_open = !self.schedule_modal_open;
+                                }
+                                #[cfg(feature = "board-games")]
+                                if !is_group
+                                    && !posting_restricted
+                                    && self.is_board_games_plugin_enabled()
+                                {
+                                    let game_ctx = board_games_ui::GameChatContext {
+                                        thread_id: &thread_id,
+                                        peer_name: &thread_name,
+                                        is_group,
+                                        pal,
+                                    };
+                                    board_games_ui::render_chat_game_button(
+                                        ui,
+                                        &mut self.board_games,
+                                        &game_ctx,
+                                    );
+                                    self.flush_board_game_effects();
                                 }
                                 if self.settings.suggest_mentions {
                                     let mention_active = !mention_candidates.is_empty();

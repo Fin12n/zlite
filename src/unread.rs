@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnreadState {
     /// None means that no authoritative read point has been received.
+    #[serde(default, deserialize_with = "numeric_read_point")]
     pub last_seen_id: Option<String>,
     #[serde(default)]
     pub unread_ids: BTreeSet<String>,
@@ -25,6 +26,11 @@ pub struct UnreadState {
     pub settings_fresh: bool,
 }
 
+/// Older caches stored local ids here; they cannot be ordered and would mute the thread.
+fn numeric_read_point<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.filter(|id| is_positive_numeric_id(id)))
+}
+
 fn numeric_id(id: &str) -> Option<&str> {
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -33,9 +39,22 @@ fn numeric_id(id: &str) -> Option<&str> {
     Some(if id.is_empty() { "0" } else { id })
 }
 
+/// Return `true` when `id` is a positive base-10 numeric server message ID (rejects `""` and `"0"`/`"00..."`).
+pub fn is_positive_numeric_id(id: &str) -> bool {
+    numeric_id(id).is_some_and(|n| n != "0")
+}
+
 pub fn compare_ids(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     let (a, b) = (numeric_id(a)?, numeric_id(b)?);
     Some(a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+}
+
+/// Return `true` when `message` is eligible to count toward unread badges/alerts.
+pub fn counts_as_unread_message(message: &ChatMessage) -> bool {
+    !message.is_outgoing
+        && message.kind != crate::message_model::MessageKind::System
+        && message.kind != crate::message_model::MessageKind::Delete
+        && message.unread_policy.counts_unread()
 }
 
 impl UnreadState {
@@ -87,7 +106,6 @@ impl UnreadState {
             if incoming.settings_fresh {
                 self.muted = incoming.muted;
                 self.muted_until = incoming.muted_until;
-                self.marked_unread = incoming.marked_unread;
             }
             self.fresh = true;
         } else if self.last_seen_id.is_none() && incoming.last_seen_id.is_some() {
@@ -105,14 +123,13 @@ impl UnreadState {
         *self != before
     }
     pub fn advance_seen(&mut self, point: &str) {
-        if numeric_id(point).is_none() {
+        if !is_positive_numeric_id(point) {
             return;
         }
-        if self
-            .last_seen_id
-            .as_ref()
-            .is_none_or(|old| compare_ids(point, old).is_some_and(|v| !v.is_lt()))
-        {
+        if self.last_seen_id.as_ref().is_none_or(|old| {
+            !is_positive_numeric_id(old)
+                || compare_ids(point, old).is_some_and(|v| !v.is_lt())
+        }) {
             self.last_seen_id = Some(point.into());
             self.unread_ids
                 .retain(|id| compare_ids(id, point).is_some_and(|v| v.is_gt()));
@@ -126,9 +143,7 @@ impl UnreadState {
             return;
         };
         for message in messages {
-            if !message.is_outgoing
-                && message.kind != crate::message_model::MessageKind::System
-                && message.unread_policy.counts_unread()
+            if counts_as_unread_message(message)
                 && compare_ids(&message.id, point).is_some_and(|v| v.is_gt())
             {
                 self.unread_ids.insert(message.id.clone());
@@ -142,10 +157,7 @@ impl UnreadState {
     /// Missing mention metadata never erases a previously verified off-screen mention.
     pub fn observe_mentions(&mut self, messages: &[ChatMessage], account: &str) {
         for message in messages {
-            if message.is_outgoing
-                || message.kind == crate::message_model::MessageKind::System
-                || !message.unread_policy.counts_unread()
-            {
+            if !counts_as_unread_message(message) {
                 self.mention_ids.remove(&message.id);
                 continue;
             }
@@ -167,7 +179,7 @@ impl UnreadState {
     pub fn read_visible(&mut self, messages: &[ChatMessage]) {
         if let Some(last) = messages
             .iter()
-            .filter(|m| numeric_id(&m.id).is_some())
+            .filter(|m| is_positive_numeric_id(&m.id))
             .max_by(|a, b| compare_ids(&a.id, &b.id).unwrap())
         {
             self.advance_seen(&last.id);

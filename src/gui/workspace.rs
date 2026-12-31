@@ -4369,27 +4369,7 @@ impl ZaloGuiApp {
                                     self.search_query.clear();
                                 }
                             }
-                            self.reaction_unread_counts.remove(&tid);
-                            if self.unread_counts.remove(&tid).is_some() {
-                                self.sync_window_title_unread(ctx);
-                            }
-                            // Lưu read-point để mở app lại không đếm lại (#119, #146).
-                            if let Some(t) = self.threads.get_mut(resolved_idx) {
-                                for m in &t.messages {
-                                    if !m.id.is_empty() {
-                                        self.notified_msg_ids.insert(m.id.clone());
-                                    }
-                                }
-                                if let Some(mid) = crate::gui::advance_thread_read_point(t) {
-                                    self.persist_gui_db_write_async(
-                                        super::worker::GuiDbWrite::SetThreadRead {
-                                            thread_id: tid.clone(),
-                                            last_msg_id: mid,
-                                        },
-                                    );
-                                }
-                            }
-                            self.maybe_send_seen_receipt(resolved_idx);
+                            self.mark_thread_read_and_persist(resolved_idx, ctx, true);
                             let current_len = self
                                 .threads
                                 .get(resolved_idx)
@@ -4504,20 +4484,44 @@ impl ZaloGuiApp {
                             self.folder_modal_open = true;
                         }
                         ThreadCtxAction::ToggleUnread(tid, is_group, unread) => {
+                            let mut sync_server = true;
                             if unread {
                                 self.unread_counts.insert(tid.clone(), 1);
+                                if let Some(t) = self.threads.iter_mut().find(|t| t.id == tid) {
+                                    t.unread.marked_unread = true;
+                                }
+                                if self
+                                    .threads
+                                    .get(self.selected_thread_index)
+                                    .is_some_and(|t| t.id == tid)
+                                {
+                                    self.user_engaged_active_thread = false;
+                                }
                                 self.show_toast("Đã đánh dấu chưa đọc");
+                                self.sync_window_title_unread(ctx);
+                            } else if let Some(idx) = self.threads.iter().position(|t| t.id == tid) {
+                                let locked = self.app_locked
+                                    || self.threads.get(idx).is_some_and(|t| {
+                                        self.is_thread_hidden_locked(&t.id, t.presentation.hidden)
+                                    });
+                                if locked {
+                                    sync_server = false;
+                                } else {
+                                    self.mark_thread_read_and_persist(idx, ctx, false);
+                                }
                             } else {
                                 self.unread_counts.remove(&tid);
                                 self.reaction_unread_counts.remove(&tid);
+                                self.sync_window_title_unread(ctx);
                             }
-                            self.sync_window_title_unread(ctx);
-                            if let Some(tx) = WORKER_TX.get() {
-                                let _ = tx.send(WorkerCmd::MarkThreadUnread {
-                                    thread_id: tid,
-                                    is_group,
-                                    unread,
-                                });
+                            if sync_server {
+                                if let Some(tx) = WORKER_TX.get() {
+                                    let _ = tx.send(WorkerCmd::MarkThreadUnread {
+                                        thread_id: tid,
+                                        is_group,
+                                        unread,
+                                    });
+                                }
                             }
                         }
                         ThreadCtxAction::SetMute(tid, is_group, dur_opt, toast_txt) => {

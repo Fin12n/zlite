@@ -513,3 +513,210 @@ fn gui_worker_and_workspace_source_wiring_for_433_and_422() {
     assert!(workspace_src.contains("GroupExitReason::Blocked"));
     assert!(workspace_src.contains("GroupExitReason::Left"));
 }
+
+#[test]
+fn summary_read_point_persists_across_sqlite_reload_without_recounting_unread() {
+    use zalo_rust::chat::ChatMessage;
+    use zalo_rust::gui::{
+        advance_thread_read_point, thread_has_unseen_read_point, unread_counts_from_read_points,
+    };
+    use zalo_rust::message_model::MessageKind;
+    use zalo_rust::store::StoredMessage;
+
+    let msg = |id: &str, kind: MessageKind, text: &str, ts: i64| ChatMessage {
+        id: id.into(),
+        kind,
+        text: text.into(),
+        ts,
+        ..Default::default()
+    };
+    let mut store = MessageStore::open(":memory:").expect("open store");
+    store
+        .upsert_thread(&StoredThread {
+            thread_id: "2001".into(),
+            name: "Peer".into(),
+            is_group: false,
+            last_ts: 1_700_000_002_000,
+            vanish_duration_sec: 0,
+            vanish_started_at_sec: 0,
+            last_read_msg_id: "100".into(),
+        })
+        .expect("upsert thread");
+    store
+        .upsert_message(&StoredMessage {
+            msg_id: "200".into(),
+            thread_id: "2001".into(),
+            sender_id: "2001".into(),
+            sender_name: "Peer".into(),
+            text: "Xin chào".into(),
+            msg_type: "chat.text".into(),
+            ts: 1_700_000_002_000,
+            is_outgoing: false,
+            raw_json: "{}".into(),
+        })
+        .expect("upsert msg");
+
+    let mut startup = vec![Thread { id: "2001".into(), ..Default::default() }];
+    store.hydrate_thread_summaries(&mut startup).expect("summaries");
+    assert!(startup[0].messages.is_empty() && thread_has_unseen_read_point(&startup[0]));
+    let read_id = advance_thread_read_point(&mut startup[0]).expect("advance summary");
+    assert_eq!(read_id, "200");
+    assert!(!thread_has_unseen_read_point(&startup[0]));
+    store.set_thread_read("2001", &read_id).expect("persist");
+
+    let mut reopened = vec![Thread { id: "2001".into(), ..Default::default() }];
+    store.hydrate_threads(&mut reopened, 20).expect("reopen");
+    reopened[0].messages.push(msg("201", MessageKind::System, "Hệ thống", 1_700_000_003_000));
+    reopened[0].messages.push(msg("202", MessageKind::Delete, "", 1_700_000_004_000));
+    assert!(unread_counts_from_read_points(&reopened).is_empty());
+
+    // Control: a real incoming message newer than `last_read_msg_id` counts as 1; `"0"` cursor is ignored.
+    reopened[0].messages.push(msg("203", MessageKind::Text, "Tin mới", 1_700_000_005_000));
+    assert_eq!(unread_counts_from_read_points(&reopened).get("2001"), Some(&1));
+    reopened[0].unread.last_seen_id = Some("0".into());
+    assert!(unread_counts_from_read_points(&reopened).is_empty());
+}
+
+#[test]
+fn read_point_converges_on_late_history_orphaned_unread_and_non_numeric_upgrade() {
+    use zalo_rust::chat::ChatMessage;
+    use zalo_rust::gui::{advance_thread_read_point, thread_has_unseen_read_point};
+
+    let mut t = Thread { id: "3001".into(), ..Default::default() };
+    t.unread.last_seen_id = Some("100".into());
+    t.unread.marked_unread = true;
+    t.unread.unread_ids.extend(["260".into(), "local_orphan".into()]);
+    t.messages.push(ChatMessage { id: "250".into(), text: "Muộn".into(), ..Default::default() });
+    assert!(thread_has_unseen_read_point(&t));
+    assert_eq!(advance_thread_read_point(&mut t).as_deref(), Some("260"));
+    assert!(!t.unread.marked_unread && t.unread.unread_ids.is_empty() && !thread_has_unseen_read_point(&t));
+
+    // A local ID never becomes a read-point: nothing could be compared against it, so new
+    // messages would stay silent. Old caches holding one load as "no read-point".
+    let mut local_only = Thread {
+        id: "3002".into(),
+        messages: vec![ChatMessage { id: "local_1700".into(), text: "Quick".into(), ..Default::default() }],
+        ..Default::default()
+    };
+    local_only.presentation.last_message_id = "backup:abc".into();
+    assert_eq!(advance_thread_read_point(&mut local_only), None);
+    let cached: zalo_rust::unread::UnreadState =
+        serde_json::from_str(r#"{"last_seen_id":"backup:abc"}"#).expect("cached unread");
+    assert_eq!(cached.last_seen_id, None);
+    local_only.presentation.last_message_id = "0".into();
+    assert!(!thread_has_unseen_read_point(&local_only));
+    zalo_rust::store::merge_stored_read_point(&mut local_only.unread, "0");
+    assert_eq!(local_only.unread.last_seen_id, None);
+    zalo_rust::store::merge_stored_read_point(&mut local_only.unread, "300");
+    assert_eq!(local_only.unread.last_seen_id.as_deref(), Some("300"));
+
+    // A mute refresh built from a stale cache must not drop the user's manual unread mark.
+    local_only.unread.marked_unread = true;
+    let mut refreshed = local_only.unread.clone();
+    (refreshed.marked_unread, refreshed.fresh, refreshed.settings_fresh) = (false, true, true);
+    local_only.unread.merge_metadata(&refreshed);
+    assert!(local_only.unread.marked_unread);
+    let mut mem = MessageStore::open(":memory:").expect("open store");
+    mem.set_thread_read("3002", "0").expect("ignore zero");
+    assert!(mem.all_threads().expect("list").is_empty());
+}
+
+#[test]
+fn alias_unread_migration_and_canonical_read_points_stay_monotonic() {
+    use std::collections::HashMap;
+    use zalo_rust::gui::migrate_thread_count_key;
+
+    let mut counts = HashMap::from([("g777001".into(), 4usize), ("777001".into(), 2usize)]);
+    migrate_thread_count_key(&mut counts, "g777001", "777001");
+    assert!(!counts.contains_key("g777001"));
+    assert_eq!(counts.get("777001"), Some(&4));
+}
+
+#[test]
+fn store_canonical_group_read_points_and_v9_migration_keep_max() {
+    use zalo_rust::store::StoredMessage;
+
+    let mut store = MessageStore::open(":memory:").expect("open store");
+    store
+        .upsert_thread(&StoredThread {
+            thread_id: "888123".into(),
+            name: "Nhóm A".into(),
+            is_group: true,
+            last_ts: 2000,
+            vanish_duration_sec: 0,
+            vanish_started_at_sec: 0,
+            last_read_msg_id: "500".into(),
+        })
+        .expect("upsert group");
+    store
+        .upsert_message(&StoredMessage {
+            msg_id: "500".into(),
+            thread_id: "888123".into(),
+            sender_id: "2001".into(),
+            sender_name: "An".into(),
+            text: "Đã đọc".into(),
+            msg_type: "chat.text".into(),
+            ts: 2000,
+            is_outgoing: false,
+            raw_json: "{}".into(),
+        })
+        .expect("upsert msg");
+
+    let mut single = Thread {
+        id: "g888123".into(),
+        is_group: true,
+        ..Default::default()
+    };
+    single.unread.unread_ids.extend(["400".into(), "500".into(), "505".into()]);
+    single.unread.mention_ids.extend(["500".into(), "505".into()]);
+    assert_eq!(store.hydrate_single_thread(&mut single, 20).expect("hydrate single"), 1);
+    assert_eq!(single.unread.last_seen_id.as_deref(), Some("500"));
+    assert_eq!(single.unread.unread_ids.len(), 1);
+    assert!(single.unread.unread_ids.contains("505") && single.unread.mention_ids.contains("505"));
+
+    let mut summaries = vec![Thread {
+        id: "group_888123".into(),
+        is_group: true,
+        ..Default::default()
+    }];
+    store.hydrate_thread_summaries(&mut summaries).expect("hydrate summaries");
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].id, "888123");
+    assert_eq!(summaries[0].unread.last_seen_id.as_deref(), Some("500"));
+
+    // v8 -> v9 migration must keep max positive numeric `last_read_msg_id`, not blindly keep `base_row`.
+    struct TempDbCleanup(std::path::PathBuf);
+    impl Drop for TempDbCleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(format!("{}-wal", self.0.display()));
+            let _ = std::fs::remove_file(format!("{}-shm", self.0.display()));
+        }
+    }
+    let tmp = TempDbCleanup(std::env::temp_dir().join(format!(
+        "ctdozlite_v9_read_max_{}.db",
+        std::process::id()
+    )));
+    let _ = std::fs::remove_file(&tmp.0);
+    {
+        let conn = rusqlite::Connection::open(&tmp.0).expect("create v8 db");
+        conn.execute_batch(
+            "CREATE TABLE threads (thread_id TEXT PRIMARY KEY, name TEXT, is_group INTEGER, last_ts INTEGER, vanish_duration_sec INTEGER DEFAULT 0, vanish_started_at_sec INTEGER DEFAULT 0, last_read_msg_id TEXT DEFAULT '', contact_name INTEGER DEFAULT 0);
+             CREATE TABLE messages (msg_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT, sender_name TEXT, text TEXT, msg_type TEXT, ts INTEGER, is_outgoing INTEGER, raw_json TEXT);
+             INSERT INTO threads (thread_id, name, is_group, last_ts, last_read_msg_id) VALUES ('888900', 'Nhóm V9', 1, 1000, '100');
+             INSERT INTO threads (thread_id, name, is_group, last_ts, last_read_msg_id) VALUES ('g888900', 'Nhóm V9', 1, 2000, '900');
+             PRAGMA user_version = 8;",
+        )
+        .expect("seed v8");
+    }
+    let migrated = MessageStore::open(tmp.0.to_str().expect("utf8")).expect("migrate v9");
+    let read_id: String = migrated
+        .conn
+        .query_row(
+            "SELECT last_read_msg_id FROM threads WHERE thread_id = '888900'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("query migrated read_id");
+    assert_eq!(read_id, "900");
+}

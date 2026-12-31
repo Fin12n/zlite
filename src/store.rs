@@ -176,6 +176,7 @@ macro_rules! unread_threads_sql {
              FROM threads t
              JOIN messages m ON m.thread_id = t.thread_id
              WHERE t.last_read_msg_id != '' AND t.last_read_msg_id NOT GLOB '*[^0-9]*'
+               AND ltrim(t.last_read_msg_id, '0') != ''
                AND COALESCE(m.is_outgoing, 0) = 0
                AND m.msg_id != '' AND m.msg_id NOT GLOB '*[^0-9]*'
                AND (length(ltrim(m.msg_id, '0')) > length(ltrim(t.last_read_msg_id, '0'))
@@ -1595,6 +1596,22 @@ impl MessageStore {
         }
     }
 
+    fn canonical_thread_id_and_group(thread_id: &str, is_group: bool) -> (String, bool) {
+        if is_group {
+            let cid = crate::chat::canonical_group_id(thread_id);
+            let id = if cid.is_empty() {
+                thread_id.to_string()
+            } else {
+                cid
+            };
+            (id, true)
+        } else if let Some(cid) = Self::prefixed_numeric_group_id(thread_id) {
+            (cid, true)
+        } else {
+            (thread_id.to_string(), false)
+        }
+    }
+
     fn table_exists(conn: &Connection, table: &str) -> Result<bool> {
         conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
@@ -1709,10 +1726,24 @@ impl MessageStore {
                     } else {
                         (old_row.vanish_duration_sec, old_row.vanish_started_at_sec)
                     };
-                    let best_read = if !base_row.last_read_msg_id.trim().is_empty() {
-                        base_row.last_read_msg_id
-                    } else {
-                        old_row.last_read_msg_id
+                    let best_read = match (
+                        crate::unread::is_positive_numeric_id(&base_row.last_read_msg_id),
+                        crate::unread::is_positive_numeric_id(&old_row.last_read_msg_id),
+                    ) {
+                        (true, true) => {
+                            if crate::unread::compare_ids(
+                                &old_row.last_read_msg_id,
+                                &base_row.last_read_msg_id,
+                            ) == Some(std::cmp::Ordering::Greater)
+                            {
+                                old_row.last_read_msg_id
+                            } else {
+                                base_row.last_read_msg_id
+                            }
+                        }
+                        (true, false) => base_row.last_read_msg_id,
+                        (false, true) => old_row.last_read_msg_id,
+                        (false, false) => String::new(),
                     };
                     conn.execute(
                         "UPDATE threads
@@ -3969,17 +4000,8 @@ impl MessageStore {
         vanish_from_user: bool,
         contact_name: bool,
     ) -> Result<()> {
-        let canonical_tid = if t.is_group {
-            let cid = crate::chat::canonical_group_id(&t.thread_id);
-            if cid.is_empty() {
-                t.thread_id.clone()
-            } else {
-                cid
-            }
-        } else {
-            Self::prefixed_numeric_group_id(&t.thread_id).unwrap_or_else(|| t.thread_id.clone())
-        };
-        let is_group_flag = t.is_group || Self::prefixed_numeric_group_id(&t.thread_id).is_some();
+        let (canonical_tid, is_group_flag) =
+            Self::canonical_thread_id_and_group(&t.thread_id, t.is_group);
         // History-only upsert: keep stored vanish columns (CASE mirrors the
         // read-point CASE). User-intent upsert: overwrite (incl. explicit 0/0 disable).
         let (vanish_dur, vanish_start) = if vanish_from_user {
@@ -3988,9 +4010,7 @@ impl MessageStore {
             // Sentinel: negative keeps the CASE on the stored value.
             (-1, -1)
         };
-        let incoming_read = if !t.last_read_msg_id.is_empty()
-            && t.last_read_msg_id.bytes().all(|b| b.is_ascii_digit())
-        {
+        let incoming_read = if crate::unread::is_positive_numeric_id(&t.last_read_msg_id) {
             t.last_read_msg_id.as_str()
         } else {
             ""
@@ -4090,6 +4110,7 @@ impl MessageStore {
         if trimmed_tid.is_empty()
             || trimmed_msg.is_empty()
             || !trimmed_msg.bytes().all(|b| b.is_ascii_digit())
+            || trimmed_msg.bytes().all(|b| b == b'0')
         {
             return Ok(());
         }
@@ -4454,6 +4475,8 @@ impl MessageStore {
         if thread_id.is_empty() || thread_id == "0" {
             return Ok(None);
         }
+        let lookup_id = Self::prefixed_numeric_group_id(thread_id);
+        let query_tid = lookup_id.as_deref().unwrap_or(thread_id);
         let (v_select, r_select, c_select) = self.thread_select_columns();
         let sql = format!(
             "SELECT thread_id, name, is_group, last_ts, {v_select}, {r_select}, {c_select}
@@ -4463,9 +4486,19 @@ impl MessageStore {
         );
         match self
             .conn
-            .query_row(&sql, params![thread_id], Self::row_to_stored_thread)
+            .query_row(&sql, params![query_tid], Self::row_to_stored_thread)
         {
             Ok(row) => Ok(Some(row)),
+            Err(rusqlite::Error::QueryReturnedNoRows) if query_tid != thread_id => {
+                match self
+                    .conn
+                    .query_row(&sql, params![thread_id], Self::row_to_stored_thread)
+                {
+                    Ok(row) => Ok(Some(row)),
+                    Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+                    Err(e) => Err(e.into()),
+                }
+            }
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.into()),
         }
@@ -4534,18 +4567,20 @@ impl MessageStore {
     }
 
     fn persist_snapshot_thread(&mut self, thread: &Thread) -> Result<()> {
+        let (canonical_tid, is_group) =
+            Self::canonical_thread_id_and_group(&thread.id, thread.is_group);
         self.conn.execute_batch("BEGIN")?;
         let result = (|| -> Result<()> {
             let exists: bool = self.conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM threads WHERE thread_id = ?1)",
-                [&thread.id],
+                [&canonical_tid],
                 |row| row.get(0),
             )?;
             if !exists {
                 let stored = StoredThread {
-                    thread_id: thread.id.clone(),
+                    thread_id: canonical_tid.clone(),
                     name: thread.name.clone(),
-                    is_group: thread.is_group,
+                    is_group,
                     last_ts: thread.presentation.last_message_ts,
                     vanish_duration_sec: thread.vanish.as_ref().map_or(0, |v| v.duration_sec),
                     vanish_started_at_sec: thread.vanish.as_ref().map_or(0, |v| v.started_at_sec),
@@ -4555,11 +4590,11 @@ impl MessageStore {
             }
             for message in thread.messages.iter().filter(|m| m.text != "sendBubbleMessage") {
                 let id = if message.id.is_empty() {
-                    format!("{}_{}", thread.id, message.ts)
+                    format!("{}_{}", canonical_tid, message.ts)
                 } else {
                     message.id.clone()
                 };
-                self.persist_snapshot_message(thread, message, &id)?;
+                self.persist_snapshot_message(&canonical_tid, is_group, &thread.name, message, &id)?;
             }
             self.conn.execute_batch("COMMIT")?;
             Ok(())
@@ -4572,7 +4607,9 @@ impl MessageStore {
 
     fn persist_snapshot_message(
         &mut self,
-        thread: &Thread,
+        canonical_tid: &str,
+        is_group: bool,
+        thread_name: &str,
         message: &ChatMessage,
         id: &str,
     ) -> Result<()> {
@@ -4599,14 +4636,13 @@ impl MessageStore {
             }
             let original_owner = serde_json::from_str::<ImportedSnapshotMessage>(&saved)
                 .is_ok_and(|snapshot| snapshot.original_owner);
-            if owner != thread.id {
-                if !original_owner || thread.is_group || !thread.name.contains("Cloud của tôi")
-                {
+            if owner != canonical_tid {
+                if !original_owner || is_group || !thread_name.contains("Cloud của tôi") {
                     return Ok(());
                 }
                 self.conn.execute(
                     "UPDATE messages SET thread_id = ?1 WHERE msg_id = ?2",
-                    params![thread.id, id],
+                    params![canonical_tid, id],
                 )?;
             } else if !saved.is_empty() {
                 return Ok(());
@@ -4615,7 +4651,7 @@ impl MessageStore {
         } else {
             let mut stored = StoredMessage::from(message);
             stored.msg_id = id.to_owned();
-            stored.thread_id.clone_from(&thread.id);
+            stored.thread_id = canonical_tid.to_owned();
             self.upsert_message(&stored)?;
             if crate::chat::is_vanished_message(message) {
                 return Ok(());
@@ -4763,11 +4799,19 @@ impl MessageStore {
     }
 
     fn merge_stored_thread_metadata(&self, threads: &mut Vec<Thread>) -> Result<()> {
+        for t in threads.iter_mut() {
+            let (cid, is_group) = Self::canonical_thread_id_and_group(&t.id, t.is_group);
+            t.id = cid;
+            t.is_group = is_group;
+        }
         crate::chat::deduplicate_threads(threads, None);
         let _ = self.prune_invalid_empty_threads();
 
         let stored_threads = self.all_threads_with_contact_flag().unwrap_or_default();
-        for (st, st_contact_name) in stored_threads {
+        for (mut st, st_contact_name) in stored_threads {
+            let (cid, is_group) = Self::canonical_thread_id_and_group(&st.thread_id, st.is_group);
+            st.thread_id = cid;
+            st.is_group = is_group;
             if st.thread_id.is_empty() || st.thread_id == "0" {
                 continue;
             }
@@ -4814,7 +4858,7 @@ impl MessageStore {
                 }
             } else {
                 let mut unread = crate::unread::UnreadState::default();
-                if !st.last_read_msg_id.is_empty() {
+                if crate::unread::is_positive_numeric_id(&st.last_read_msg_id) {
                     unread.last_seen_id = Some(st.last_read_msg_id.clone());
                 }
                 let is_placeholder =
@@ -4952,7 +4996,10 @@ impl MessageStore {
     /// # Errors
     /// Returns an error if SQLite queries or the read transaction fail.
     pub fn hydrate_single_thread(&self, thread: &mut Thread, limit: usize) -> Result<usize> {
-        if let Some((st, st_contact_name)) = self.thread_with_contact_flag(&thread.id)? {
+        let (canonical_tid, is_group) =
+            Self::canonical_thread_id_and_group(&thread.id, thread.is_group);
+        thread.is_group = thread.is_group || is_group;
+        if let Some((st, st_contact_name)) = self.thread_with_contact_flag(&canonical_tid)? {
             if !st.name.trim().is_empty() {
                 if st_contact_name {
                     crate::chat::adopt_thread_name(thread, st.name.clone(), true);
@@ -5005,21 +5052,25 @@ impl MessageStore {
     ) -> Result<(usize, usize)> {
         let mut loaded_count = 0;
         let before = t.messages.len();
-        let tid = t.id.clone();
+        let (canonical_tid, _) = Self::canonical_thread_id_and_group(&t.id, t.is_group);
+        let raw_tid = t.id.clone();
         t.messages.retain(|m| {
             owner_of
                 .query_row(params![m.storage_message_id()], |r| r.get::<_, String>(0))
-                .map_or(true, |owner| owner == tid)
+                .map_or(true, |owner| owner == canonical_tid || owner == raw_tid)
         });
         if t.messages.len() != before && t.messages.is_empty() {
             t.preview.clear();
             t.time.clear();
             let _ = self.conn.execute(
-                "UPDATE threads SET last_ts = 0 WHERE thread_id = ?1",
-                params![t.id],
+                "UPDATE threads SET last_ts = 0 WHERE thread_id = ?1 OR thread_id = ?2",
+                params![canonical_tid, raw_tid],
             );
         }
-        let saved_msgs = self.messages_for(&t.id, limit_per_thread)?;
+        let mut saved_msgs = self.messages_for(&canonical_tid, limit_per_thread)?;
+        if saved_msgs.is_empty() && canonical_tid != raw_tid {
+            saved_msgs = self.messages_for(&raw_tid, limit_per_thread)?;
+        }
         let raw_rows = saved_msgs.len();
         let mut match_index = crate::hydrate_match::HydrateMatchIndex::new(&t.messages);
         for sm in saved_msgs {
@@ -5985,27 +6036,7 @@ fn apply_stored_vanish(thread: &mut Thread, st: &StoredThread, store: &MessageSt
 /// (#565): keep the max of stored vs existing, comparing numerically; either
 /// side absent or non-comparable leaves the other side intact.
 pub fn merge_stored_read_point(unread: &mut crate::unread::UnreadState, stored: &str) {
-    if stored.is_empty() {
-        return;
-    }
-    match unread.last_seen_id.clone() {
-        None => {
-            unread.last_seen_id = Some(stored.to_string());
-        }
-        Some(cur) if cur == stored => {}
-        Some(cur) => {
-            match crate::unread::compare_ids(stored, &cur) {
-                Some(std::cmp::Ordering::Greater) => {
-                    unread.last_seen_id = Some(stored.to_string());
-                }
-                None => {
-                    // Không so được (non-numeric): giữ read-point đã có trong RAM,
-                    // vốn mới hơn vì được advance sau hydrate.
-                }
-                _ => {}
-            }
-        }
-    }
+    unread.advance_seen(stored);
 }
 
 /// Persist threads and their messages to SQLite store, returning the count of newly inserted messages.

@@ -2706,7 +2706,12 @@ impl ZaloGuiApp {
                         ..Default::default()
                     });
                 }
-                self.unread_counts.remove(&tid);
+                if let Some(idx) = self.threads.iter().position(|t| t.id == tid) {
+                    self.mark_thread_read_and_persist(idx, ctx, true);
+                } else {
+                    self.unread_counts.remove(&tid);
+                    self.reaction_unread_counts.remove(&tid);
+                }
                 if let Some(tx) = WORKER_TX.get() {
                     let _ = tx.send(WorkerCmd::SendMessage {
                         to_id: tid,
@@ -2720,7 +2725,8 @@ impl ZaloGuiApp {
             if let Some(tid) = jump_to_tid {
                 if let Some(idx) = self.threads.iter().position(|t| t.id == tid) {
                     if self.switch_thread_with_draft(idx) {
-                        self.unread_counts.remove(&tid);
+                        self.user_engaged_active_thread = true;
+                        self.mark_thread_read_and_persist(idx, ctx, true);
                     }
                 }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
@@ -8552,8 +8558,8 @@ impl ZaloGuiApp {
                                 let opened = self.selected_thread_index == resolved_idx
                                     || self.switch_thread_with_draft(resolved_idx);
                                 if opened {
-                                    self.unread_counts.remove(&thread_id);
-                                    self.reaction_unread_counts.remove(&thread_id);
+                                    self.user_engaged_active_thread = true;
+                                    self.mark_thread_read_and_persist(resolved_idx, ctx, true);
                                     if let Some(t) = self.threads.get_mut(resolved_idx) {
                                         if (is_group || t.name.contains("Cloud của tôi"))
                                             && t.messages.is_empty()

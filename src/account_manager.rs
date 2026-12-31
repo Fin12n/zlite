@@ -185,6 +185,95 @@ pub fn active_uin() -> String {
     ACTIVE_UIN.read().map(|g| g.clone()).unwrap_or_default()
 }
 
+/// Identifies a specific active account activation `(uin, epoch)`.
+///
+/// Carrying a non-empty `AccountScope` prevents stale async tasks or queued commands
+/// from mutating or logging out a newly switched account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountScope {
+    pub uin: String,
+    pub epoch: u64,
+}
+
+impl AccountScope {
+    /// Construct a scope for a non-empty `uin` at `epoch`.
+    pub fn new(uin: impl Into<String>, epoch: u64) -> Option<Self> {
+        let uin = uin.into();
+        (!uin.is_empty()).then_some(Self { uin, epoch })
+    }
+
+    /// Atomically capture the currently active account scope, or `None` when signed out.
+    pub fn current() -> Option<Self> {
+        let guard = ACTIVE_UIN.read().ok()?;
+        let uin = guard.clone();
+        let epoch = account_epoch();
+        (!uin.is_empty()).then_some(Self { uin, epoch })
+    }
+
+    /// Returns `true` iff this scope still matches the live active `(uin, epoch)`.
+    pub fn is_current(&self) -> bool {
+        if self.uin.is_empty() {
+            return false;
+        }
+        ACTIVE_UIN
+            .read()
+            .map(|guard| guard.as_str() == self.uin && account_epoch() == self.epoch)
+            .unwrap_or(false)
+    }
+
+    /// Returns `true` iff `epoch` still matches and the active account is either `self.uin`
+    /// or signed out (`""`), allowing authorized offline saved-history reads while still
+    /// blocking cross-account reads and post-switch stale requests.
+    pub fn is_current_or_signed_out(&self) -> bool {
+        if self.uin.is_empty() {
+            return false;
+        }
+        ACTIVE_UIN
+            .read()
+            .map(|guard| {
+                (guard.as_str() == self.uin || guard.is_empty()) && account_epoch() == self.epoch
+            })
+            .unwrap_or(false)
+    }
+
+    /// Returns `true` iff this scope matches `(uin, epoch)`.
+    pub fn matches(&self, uin: &str, epoch: u64) -> bool {
+        !self.uin.is_empty() && self.uin == uin && self.epoch == epoch
+    }
+
+    /// Returns `true` iff a session-expiry event for this scope applies to a logged-in UI state.
+    pub fn applies_to_logged_in_session(
+        &self,
+        is_logged_in: bool,
+        active_uin: &str,
+        active_epoch: u64,
+    ) -> bool {
+        is_logged_in && self.matches(active_uin, active_epoch)
+    }
+
+    /// Returns `true` iff a committed worker expiry for `self` should transition the GUI back
+    /// to QR recovery: either the GUI directly displays `self`, or this expiry is still the
+    /// latest worker transition (`ACTIVE_UIN == ""` at `self.epoch + 1`) while the GUI is
+    /// waiting on an account switch or displaying a workspace for `self.uin`.
+    pub fn applies_to_gui_expiry(
+        &self,
+        is_logged_in: bool,
+        gui_uin: &str,
+        gui_epoch: u64,
+        account_switch_in_flight: bool,
+    ) -> bool {
+        if self.applies_to_logged_in_session(is_logged_in, gui_uin, gui_epoch) {
+            return true;
+        }
+        let is_latest_worker_expiry = ACTIVE_UIN
+            .read()
+            .map(|guard| guard.is_empty() && account_epoch() == self.epoch.saturating_add(1))
+            .unwrap_or(false);
+        is_latest_worker_expiry
+            && (account_switch_in_flight || (is_logged_in && gui_uin == self.uin))
+    }
+}
+
 /// Per-account Sync V2 Curve25519 identity key path (`accounts/<uin>/sync_identity.json`).
 pub fn sync_identity_path_for(uin: &str) -> PathBuf {
     if is_safe_uin(uin) {

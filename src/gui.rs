@@ -1598,6 +1598,7 @@ pub enum GuiEvent {
         name: String,
         uin: String,
         avatar: Option<String>,
+        epoch: u64,
     },
     LoginFailed(crate::login_error::LoginFailure),
     FriendsLoaded {
@@ -1880,7 +1881,10 @@ pub enum GuiEvent {
         error: String,
         mentions: Vec<crate::chat::ComposerMention>,
     },
-    SessionExpired(String),
+    SessionExpired {
+        scope: crate::account_manager::AccountScope,
+        reason: String,
+    },
     /// The server could not be reached: the session is intact, show it and retry (#21).
     SessionUnreachable(String),
     /// `zalo_history.db` + `threads_cache.json` were removed on request (#21).
@@ -5373,7 +5377,7 @@ impl ZaloGuiApp {
             if is_logged_in {
                 let _ = wtx.send(WorkerCmd::RefreshThreads);
             } else {
-                let _ = wtx.send(WorkerCmd::RequestQr);
+                let _ = wtx.send(WorkerCmd::RequestQr(worker::QrRequestTrigger::Manual));
             }
             let _ = wtx.send(WorkerCmd::CheckForUpdates { silent: true });
         }
@@ -9654,7 +9658,17 @@ impl ZaloGuiApp {
                     self.qr_expires_at_ui_time = None;
                     self.qr_status = err;
                 }
-                GuiEvent::LoginSuccess { name, uin, avatar } => {
+                GuiEvent::LoginSuccess {
+                    name,
+                    uin,
+                    avatar,
+                    epoch,
+                } => {
+                    if epoch < self.active_account_epoch
+                        || crate::account_manager::account_epoch() != epoch
+                    {
+                        continue;
+                    }
                     // Đổi acc: flush note pending của acc cũ TRƯỚC khi đổi identity,
                     // rồi clear cache workspace để acc mới không thấy/đè state cũ.
                     let is_refresh = self.is_logged_in && self.user_uin == uin;
@@ -9714,8 +9728,7 @@ impl ZaloGuiApp {
                     self.account_switch_in_flight = false;
                     self.user_name = name;
                     self.user_uin = uin;
-                    crate::account_manager::set_active_uin(&self.user_uin);
-                    self.active_account_epoch = crate::account_manager::account_epoch();
+                    self.active_account_epoch = epoch;
                     self.local_wipe_gen = worker::storage_wipe_gen();
                     self.background_unread.remove(&self.user_uin);
                     if !is_refresh {
@@ -10753,22 +10766,28 @@ impl ZaloGuiApp {
                     }
                     self.status_msg = format!("Trực tuyến · Cập nhật {}", crate::ui::clock());
                 }
-                GuiEvent::SessionExpired(reason) => {
+                GuiEvent::SessionExpired { scope, reason } => {
+                    if !scope.applies_to_gui_expiry(
+                        self.is_logged_in,
+                        &self.user_uin,
+                        self.active_account_epoch,
+                        self.account_switch_in_flight,
+                    ) {
+                        continue;
+                    }
+                    self.account_switch_in_flight = false;
                     self.reset_board_games_state();
                     self.reset_backup_ui();
                     self.phone_sync_progress = 0.0;
                     self.phone_sync_status.clear();
                     self.phone_sync_last_report = None;
-                    let was_logged_in = self.is_logged_in;
                     self.is_logged_in = false;
                     self.invalidate_screenshot_capture();
                     self.clear_pending_attachments();
                     self.map_viewer = None;
-                    if was_logged_in || self.qr_texture.is_none() {
-                        self.reset_qr_loading(format!(
-                            "{reason} — Quét mã QR bên dưới để khôi phục phiên trực tuyến."
-                        ));
-                    }
+                    self.reset_qr_loading(format!(
+                        "{reason} — Quét mã QR bên dưới để khôi phục phiên trực tuyến."
+                    ));
                     self.status_msg = format!("{reason} (Lịch sử tin nhắn vẫn được bảo toàn)");
                 }
                 GuiEvent::SessionUnreachable(reason) => {
@@ -10885,7 +10904,6 @@ impl ZaloGuiApp {
                     self.pending_add_account_uin = None;
                     self.account_switch_in_flight = false;
                     self.user_uin = uin;
-                    crate::account_manager::set_active_uin(&self.user_uin);
                     self.active_account_epoch = epoch;
                     self.local_wipe_gen = worker::storage_wipe_gen();
                     self.send2me_id = send2me_id;
@@ -14097,7 +14115,7 @@ impl ZaloGuiApp {
                     };
                     worker::set_idle_lock_timeout_secs(0);
                     if let Some(tx) = WORKER_TX.get() {
-                        let _ = tx.send(WorkerCmd::RequestQr);
+                        let _ = tx.send(WorkerCmd::RequestQr(worker::QrRequestTrigger::Manual));
                     }
                 }
             }
@@ -17142,7 +17160,7 @@ impl ZaloGuiApp {
                         self.login_in_progress = true;
                         self.reset_qr_loading("Đang xin mã QR mới…");
                         if let Some(tx) = WORKER_TX.get() {
-                            let _ = tx.send(WorkerCmd::RequestQr);
+                            let _ = tx.send(WorkerCmd::RequestQr(worker::QrRequestTrigger::Manual));
                         }
                     }
                 });

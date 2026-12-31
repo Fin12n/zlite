@@ -13793,7 +13793,7 @@ impl ZaloGuiApp {
             self.status_msg = "Đã đăng xuất".into();
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::Logout);
-                let _ = tx.send(WorkerCmd::RequestQr);
+                let _ = tx.send(WorkerCmd::RequestQr(worker::QrRequestTrigger::Manual));
             }
         } else if cancel || !open {
             self.logout_confirm_open = false;

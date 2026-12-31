@@ -5,9 +5,36 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
-### Tính năng mới
+## [0.2.2-beta2] - 2027-01-01
 
-- **Thêm nhà cung cấp AI `aiapi-network` (AI API, aiapi.network) vào `VENDOR_REGISTRY`.**
+> **Bản thử nghiệm `v0.2.2-beta2`:** Tổng hợp 26 PR cải tiến độ ổn định, giao diện, hiệu năng và bảo vệ dữ liệu sau `v0.2.2-beta`, bao gồm sửa toàn bộ race condition chuyển tài khoản/hết hạn phiên/wipe DB, giữ trạng thái đã đọc qua restart, avatar người đã xem, typing indicator thời gian thực, icon Windows sắc nét & toast thay thế tại chỗ, sửa triệt để Danh bạ/Thư mục chat/Tìm kiếm tin cũ và tách module giao diện.
+
+### Tính năng mới & Cải tiến UI/UX
+
+- **Avatar người đã xem & danh sách người xem trên tin nhắn gửi đi (`#460`, [PR #491](https://github.com/ctdoteam1110/ctdozlite/pull/491)):** Hiển thị avatar nhỏ dưới tin đã xem và popup danh sách người đã xem khi di chuột/bấm vào.
+- **Hiển thị trạng thái đối phương đang soạn tin theo thời gian thực ([PR #497](https://github.com/ctdoteam1110/ctdozlite/pull/497)):** Giải mã đúng khung `cmd=602 enc=0` braceless JSON từ Zalo và hiển thị pill 3 chấm động phía trên ô soạn tin, tự ẩn nhanh khi có tin mới hoặc quá thời gian chờ.
+- **Lưu độ rộng & trạng thái thu gọn thanh bên trái (`#471`, [PR #501](https://github.com/ctdoteam1110/ctdozlite/pull/501)):** Ghi nhớ kích thước sidebar vào `AppSettings` qua các lần mở lại app.
+- **Icon taskbar/toast sắc nét trên Windows DPI cao & thay thế toast tại chỗ (`#464`, [PR #505](https://github.com/ctdoteam1110/ctdozlite/pull/505)):** Nạp icon native qua `LoadImageW(..., LR_SHARED)`, vẽ badge chưa đọc vector `tiny-skia`, và thay thế toast Windows cùng hội thoại tại chỗ thay vì xếp chồng hoặc mất thông báo.
+- **Hộp thoại & thanh thông báo cập nhật gọn gàng trên cửa sổ hẹp (`#482`/[PR #512](https://github.com/ctdoteam1110/ctdozlite/pull/512), `#500`/[PR #513](https://github.com/ctdoteam1110/ctdozlite/pull/513)):** Bố trí lưới nút cập nhật cân đối không chồng đè ở cửa sổ nhỏ, bỏ banner cập nhật trùng trong khung chat và thu gọn pill cập nhật trên thanh tiêu đề thành icon `✨` khi cửa sổ hẹp.
+- **Thêm nhà cung cấp AI `aiapi-network` vào `VENDOR_REGISTRY` ([PR #504](https://github.com/ctdoteam1110/ctdozlite/pull/504)).**
+
+### Sửa lỗi & Độ ổn định
+
+- **Bảo vệ vòng đời phiên theo từng tài khoản & đóng race lưu trữ ([PR #506](https://github.com/ctdoteam1110/ctdozlite/pull/506)):** Thêm `AccountScope`, `Session::try_commit_scoped_expiry`, xả hàng đợi `storage-writer` trước khi mở QR/đổi tài khoản và thêm `GuardedDbRead`/`with_existing_scoped_store` chống tái tạo file SQLite rỗng sau khi xóa dữ liệu cục bộ.
+- **Thống nhất lưu mốc đã đọc qua lần tắt/mở lại app (`#472`, [PR #488](https://github.com/ctdoteam1110/ctdozlite/pull/488)):** Không còn hồi quy trạng thái chưa đọc sau khi tắt ứng dụng hoặc End Task.
+- **Sửa loạt lỗi Danh bạ & Thư mục chat (`#473`/[PR #490](https://github.com/ctdoteam1110/ctdozlite/pull/490), `#479`/[PR #508](https://github.com/ctdoteam1110/ctdozlite/pull/508), `#480`/[PR #509](https://github.com/ctdoteam1110/ctdozlite/pull/509), `#486`/[PR #510](https://github.com/ctdoteam1110/ctdozlite/pull/510), `#477` & `#498`/[PR #514](https://github.com/ctdoteam1110/ctdozlite/pull/514)):** Màu mục đang chọn theo theme đạt WCAG AA ≥ 4.5:1; làm mới cache Thư mục chat tức thì; loại người lạ/OA/Cloud/bản thân khỏi Danh sách bạn bè; kích hoạt popup sắp xếp `A-Z`/`Z-A`, lọc nhãn và menu `•••` từng dòng; cắt dòng ngoài viewport tránh tải tràn avatar; toast nổi tự tắt đúng hạn kể cả khi đang hover.
+- **Nhảy tới tin nhắn cũ ngoài 20 tin mới nhất từ tìm kiếm thanh bên (`#478`, [PR #511](https://github.com/ctdoteam1110/ctdozlite/pull/511)):** Nạp đúng trang lịch sử chứa `target_msg_id` từ SQLite khi bấm kết quả tìm kiếm cũ.
+- **Sửa lỗi soạn tin, chỉnh sửa, trích dẫn, tìm kiếm trong chat & hoàn tác xóa (`#485`/[PR #493](https://github.com/ctdoteam1110/ctdozlite/pull/493), `#483`/[PR #494](https://github.com/ctdoteam1110/ctdozlite/pull/494), [PR #495](https://github.com/ctdoteam1110/ctdozlite/pull/495), `#484`/[PR #496](https://github.com/ctdoteam1110/ctdozlite/pull/496), `#475`/[PR #502](https://github.com/ctdoteam1110/ctdozlite/pull/502), `#476`/[PR #503](https://github.com/ctdoteam1110/ctdozlite/pull/503), [PR #487](https://github.com/ctdoteam1110/ctdozlite/pull/487)):** Cô lập tìm kiếm trong chat/hiệu ứng chữ/con trỏ theo từng hội thoại, cất tạm tệp đính kèm khi sửa tin, sửa `clientId` khi sửa tin khớp Zalo gốc, xóa quote sau khi gửi ảnh/tệp và chống trùng bong bóng khi hoàn tác xóa ở phía tôi.
+
+### Hiệu năng & Kiến trúc
+
+- **Dừng repaint OpenGL khi ẩn khay hệ thống Windows, thu gọn heap & chặn vòng lặp decode ảnh lỗi ([PR #413](https://github.com/ctdoteam1110/ctdozlite/pull/413)).**
+- **Ánh xạ font hệ thống (`mmap`) trên Linux/macOS giảm cấp phát heap ([PR #474](https://github.com/ctdoteam1110/ctdozlite/pull/474)).**
+- **Tách 4 module giao diện độc lập (`call_overlay`, `contacts_feed`, `image_print_modal`, `video_player_modal`) khỏi `modals.rs` ([PR #507](https://github.com/ctdoteam1110/ctdozlite/pull/507)).**
+
+### Cảm ơn đóng góp
+
+Cảm ơn [@ziq3](https://github.com/ziq3), [@khanh-clumsy](https://github.com/khanh-clumsy), [@cuongdm75](https://github.com/cuongdm75), [@trungdev05](https://github.com/trungdev05), [@deepa-wagent](https://github.com/deepa-wagent) và [@Trinity030-dev](https://github.com/Trinity030-dev) đã đóng góp PR và báo lỗi chi tiết cho `v0.2.2-beta2`.
 
 ## [0.2.2-beta] - 2026-12-30
 

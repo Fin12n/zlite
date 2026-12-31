@@ -4338,6 +4338,7 @@ pub struct ZaloGuiApp {
     pub(super) composer_mentions: Vec<crate::chat::ComposerMention>,
     /// Pending `@mention` entries saved per thread draft when switching conversations.
     draft_mentions_map: HashMap<String, Vec<crate::chat::ComposerMention>>,
+    draft_text_effect_map: HashMap<String, crate::chat::TextEffect>,
     /// Thread đang có nháp (cache từ `list_draft_threads`, để vẽ badge "nháp") (WaveA1).
     draft_threads: HashSet<String>,
     /// Modal quản lý reminder + cache list (WaveA1).
@@ -5270,6 +5271,7 @@ impl ZaloGuiApp {
             draft_reply_msgs: HashMap::new(),
             composer_mentions: Vec::new(),
             draft_mentions_map: HashMap::new(),
+            draft_text_effect_map: HashMap::new(),
             draft_threads: HashSet::new(),
             reminder_modal_open: false,
             reminder_items: Vec::new(),
@@ -7058,6 +7060,7 @@ impl ZaloGuiApp {
         if text.is_empty() {
             self.draft_map.remove(thread_id);
             self.draft_mentions_map.remove(thread_id);
+            self.draft_text_effect_map.remove(thread_id);
         } else {
             self.draft_map
                 .insert(thread_id.to_string(), text.to_string());
@@ -7322,6 +7325,7 @@ impl ZaloGuiApp {
             self.draft_reply_map.remove(&old_tid);
             self.draft_reply_msgs.remove(&old_tid);
             self.draft_mentions_map.remove(&old_tid);
+            self.draft_text_effect_map.remove(&old_tid);
             self.draft_threads.remove(&old_tid);
         } else {
             if !text.trim().is_empty() {
@@ -7332,9 +7336,16 @@ impl ZaloGuiApp {
                 } else {
                     self.draft_mentions_map.remove(&old_tid);
                 }
+                if self.composer_text_effect.has_visual_style() {
+                    self.draft_text_effect_map
+                        .insert(old_tid.clone(), self.composer_text_effect.clone());
+                } else {
+                    self.draft_text_effect_map.remove(&old_tid);
+                }
             } else {
                 self.draft_map.remove(&old_tid);
                 self.draft_mentions_map.remove(&old_tid);
+                self.draft_text_effect_map.remove(&old_tid);
             }
             if !reply_ref.trim().is_empty() {
                 self.draft_reply_map.insert(old_tid.clone(), reply_ref.clone());
@@ -7371,10 +7382,17 @@ impl ZaloGuiApp {
                 .get(thread_id)
                 .cloned()
                 .unwrap_or_default();
+            self.composer_text_effect = self
+                .draft_text_effect_map
+                .get(thread_id)
+                .cloned()
+                .unwrap_or_default();
         } else {
             self.input_message.clear();
             self.composer_mentions.clear();
+            self.composer_text_effect = crate::chat::TextEffect::default();
         }
+        self.composer_last_selection = None;
         self.composer_prev_text = self.input_message.clone();
         if let Some(ref_id) = self.draft_reply_map.get(thread_id).cloned() {
             let found = {
@@ -9682,6 +9700,7 @@ impl ZaloGuiApp {
                         self.draft_reply_msgs.clear();
                         self.composer_mentions.clear();
                         self.draft_mentions_map.clear();
+                        self.draft_text_effect_map.clear();
                         self.draft_threads.clear();
                         self.reminder_items.clear();
                         self.reminder_due_pending.clear();
@@ -10673,6 +10692,7 @@ impl ZaloGuiApp {
                     self.draft_reply_msgs.clear();
                     self.composer_mentions.clear();
                     self.draft_mentions_map.clear();
+                        self.draft_text_effect_map.clear();
                     self.replying_to = None;
                 }
                 GuiEvent::BackgroundAccountActivity(activity) => {
@@ -10795,6 +10815,7 @@ impl ZaloGuiApp {
                     self.draft_reply_msgs.clear();
                     self.composer_mentions.clear();
                     self.draft_mentions_map.clear();
+                        self.draft_text_effect_map.clear();
                     self.draft_threads.clear();
                     self.reminder_items.clear();
                     self.reminder_due_pending.clear();

@@ -7,7 +7,7 @@
 
 #[test]
 fn contacts_rows_cull_offscreen_before_painting_avatars_477() {
-    let modals = include_str!("../src/gui/modals.rs");
+    let modals = include_str!("../src/gui/contacts_feed.rs");
     let start = modals
         .find("ContactsSubTab::Friends | ContactsSubTab::Groups => {")
         .expect("ContactsSubTab::Friends | ContactsSubTab::Groups arm must exist");

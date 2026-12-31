@@ -6,7 +6,7 @@
 
 #[test]
 fn contacts_toolbar_sort_filter_and_row_more_menus_are_wired() {
-    let modals = include_str!("../src/gui/modals.rs");
+    let modals = include_str!("../src/gui/contacts_feed.rs");
     let start = modals
         .find("ContactsSubTab::Friends | ContactsSubTab::Groups => {")
         .expect("ContactsSubTab::Friends | ContactsSubTab::Groups arm must exist");

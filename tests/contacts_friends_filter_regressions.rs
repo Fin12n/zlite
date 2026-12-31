@@ -60,7 +60,7 @@ fn contacts_friends_tab_respects_friend_ids_when_is_friend_is_unknown() {
 
 #[test]
 fn contacts_friends_ui_uses_is_contacts_friend_thread() {
-    let modals = include_str!("../src/gui/modals.rs");
+    let modals = include_str!("../src/gui/contacts_feed.rs");
     let start = modals
         .find("ContactsSubTab::Friends | ContactsSubTab::Groups => {")
         .expect("ContactsSubTab::Friends arm must exist");

@@ -8,6 +8,82 @@ use serde::{Deserialize, Serialize};
 
 use crate::chat::{ChatMessage, Thread};
 
+/// Outcome of reading an existing SQLite store under a wipe and account-scope barrier.
+#[derive(Debug, PartialEq, Eq)]
+pub enum GuardedDbRead<T> {
+    /// The store existed and was read while wipe generation and account scope both matched.
+    Loaded(T),
+    /// The store file does not exist yet (fresh or cleanly wiped); no file was created.
+    MissingDb,
+    /// Wipe generation or account scope changed before entering the barrier; read skipped.
+    Stale,
+}
+
+/// Scope policy for reading an existing SQLite store under the wipe barrier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DbReadAccess {
+    /// Require the requested account to currently be the active online account.
+    ActiveOnly,
+    /// Allow reading while signed out (`ACTIVE_UIN == ""`) at the same epoch (offline saved history).
+    ActiveOrSignedOut,
+}
+
+/// Acquire `wipe_gate`, verify `wipe_gen == expected_wipe_gen` and `scope` according to `access`,
+/// and open `db_path` only when it already exists on disk so read-only queries never recreate
+/// a wiped SQLite database.
+pub fn read_existing_store_under_wipe_barrier<T, F>(
+    wipe_gate: &std::sync::Mutex<()>,
+    wipe_gen: &std::sync::atomic::AtomicU64,
+    expected_wipe_gen: u64,
+    scope: &crate::account_manager::AccountScope,
+    access: DbReadAccess,
+    db_path: &str,
+    read_fn: F,
+) -> Result<GuardedDbRead<T>>
+where
+    F: FnOnce(&MessageStore) -> Result<T>,
+{
+    let _wipe_guard = wipe_gate.lock().unwrap_or_else(|e| e.into_inner());
+    let scope_ok = match access {
+        DbReadAccess::ActiveOnly => scope.is_current(),
+        DbReadAccess::ActiveOrSignedOut => scope.is_current_or_signed_out(),
+    };
+    if wipe_gen.load(std::sync::atomic::Ordering::SeqCst) != expected_wipe_gen || !scope_ok {
+        return Ok(GuardedDbRead::Stale);
+    }
+    if db_path != ":memory:" && !std::path::Path::new(db_path).try_exists()? {
+        return Ok(GuardedDbRead::MissingDb);
+    }
+    let store = MessageStore::open(db_path)?;
+    read_fn(&store).map(GuardedDbRead::Loaded)
+}
+
+/// Acquire `wipe_gate`, verify `wipe_gen == expected_wipe_gen` and `scope.is_current()`,
+/// open `db_path`, confirm storage ownership for `scope.uin`, and invoke `write_fn`.
+/// Returns `Ok(false)` without creating or opening the DB file when stale.
+pub fn write_store_under_wipe_barrier<F>(
+    wipe_gate: &std::sync::Mutex<()>,
+    wipe_gen: &std::sync::atomic::AtomicU64,
+    expected_wipe_gen: u64,
+    scope: &crate::account_manager::AccountScope,
+    db_path: &str,
+    write_fn: F,
+) -> Result<bool>
+where
+    F: FnOnce(&mut MessageStore) -> Result<()>,
+{
+    let _wipe_guard = wipe_gate.lock().unwrap_or_else(|e| e.into_inner());
+    if wipe_gen.load(std::sync::atomic::Ordering::SeqCst) != expected_wipe_gen
+        || !scope.is_current()
+    {
+        return Ok(false);
+    }
+    let mut store = MessageStore::open(db_path)?;
+    store.ensure_storage_owner(&scope.uin)?;
+    write_fn(&mut store)?;
+    Ok(true)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StoredMessage {
     pub msg_id: String,
@@ -176,6 +252,7 @@ macro_rules! unread_threads_sql {
              FROM threads t
              JOIN messages m ON m.thread_id = t.thread_id
              WHERE t.last_read_msg_id != '' AND t.last_read_msg_id NOT GLOB '*[^0-9]*'
+               AND ltrim(t.last_read_msg_id, '0') != ''
                AND COALESCE(m.is_outgoing, 0) = 0
                AND m.msg_id != '' AND m.msg_id NOT GLOB '*[^0-9]*'
                AND (length(ltrim(m.msg_id, '0')) > length(ltrim(t.last_read_msg_id, '0'))
@@ -312,16 +389,321 @@ pub struct MessageStore {
     pub conn: Connection,
     pub(crate) backup_account: Option<String>,
 }
-/// Returns the database path scoped to the active account UIN.
-/// If `uin` is a safe UIN: `accounts/<uin>_history.db`.
-/// Otherwise falls back to `zalo_history.db`.
-pub fn db_path_for_account(uin: &str) -> String {
+/// Returns the plaintext SQLite database path scoped to `uin` (`accounts/<uin>_history.db`).
+pub fn plain_db_path_for_account(uin: &str) -> String {
     if !crate::account_manager::is_safe_uin(uin) {
         "zalo_history.db".to_string()
     } else {
         let _ = std::fs::create_dir_all("accounts");
         format!("accounts/{uin}_history.db")
     }
+}
+
+/// Returns the encrypted SQLCipher database path scoped to `uin` (`accounts/<uin>_history.ctdo`).
+pub fn encrypted_db_path_for_account(uin: &str) -> String {
+    if !crate::account_manager::is_safe_uin(uin) {
+        "zalo_history.ctdo".to_string()
+    } else {
+        let _ = std::fs::create_dir_all("accounts");
+        format!("accounts/{uin}_history.ctdo")
+    }
+}
+
+/// Returns the active database path scoped to `uin`.
+/// Selects `accounts/<uin>_history.ctdo` when encrypted mode is active; otherwise `accounts/<uin>_history.db`.
+pub fn db_path_for_account(uin: &str) -> String {
+    if !crate::account_manager::is_safe_uin(uin) {
+        "zalo_history.db".to_string()
+    } else {
+        let _ = std::fs::create_dir_all("accounts");
+        let enc = format!("accounts/{uin}_history.ctdo");
+        if std::path::Path::new(&enc).exists() || crate::ctdo_vault::is_account_db_encrypted(uin) {
+            enc
+        } else {
+            format!("accounts/{uin}_history.db")
+        }
+    }
+}
+
+/// Row counts across core tables captured during encrypted/plaintext DB migration checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DbCryptoReport {
+    pub messages: i64,
+    pub threads: i64,
+    pub drafts: i64,
+    pub saved_items: i64,
+    pub reminders: i64,
+    pub edits: i64,
+    pub group_notes: i64,
+}
+
+fn extract_encrypted_db_uin(path: &str) -> Option<String> {
+    let fname = std::path::Path::new(path).file_name()?.to_str()?;
+    let uin = fname.strip_suffix("_history.ctdo")?;
+    crate::account_manager::is_safe_uin(uin).then(|| uin.to_string())
+}
+
+fn apply_sqlcipher_key(conn: &Connection, key_hex: &str) -> Result<()> {
+    if !crate::ctdo_vault::is_valid_hex_key_256(key_hex) {
+        anyhow::bail!("khóa SQLCipher không hợp lệ (cần đúng 64 ký tự hex)");
+    }
+    let normalized = key_hex.to_ascii_lowercase();
+    conn.execute_batch(&format!(
+        "PRAGMA key = \"x'{normalized}'\"; PRAGMA secure_delete = ON;"
+    ))?;
+    Ok(())
+}
+
+fn count_table_rows(conn: &Connection, table: &str) -> Result<i64> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        params![table],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(0);
+    }
+    let count: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM \"{table}\""), [], |row| {
+        row.get(0)
+    })?;
+    Ok(count)
+}
+
+fn snapshot_table_counts(conn: &Connection) -> Result<DbCryptoReport> {
+    Ok(DbCryptoReport {
+        messages: count_table_rows(conn, "messages")?,
+        threads: count_table_rows(conn, "threads")?,
+        drafts: count_table_rows(conn, "drafts")?,
+        saved_items: count_table_rows(conn, "saved_items")?,
+        reminders: count_table_rows(conn, "message_reminders")?,
+        edits: count_table_rows(conn, "message_edits")?,
+        group_notes: count_table_rows(conn, "group_notes")?,
+    })
+}
+
+fn remove_sqlite_with_sidecars(base_path: &str) {
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{base_path}{suffix}"));
+    }
+}
+
+fn bytes_contain_subslice(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+fn verify_integrity_ok(conn: &Connection) -> Result<()> {
+    let status: String = conn.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    if !status.eq_ignore_ascii_case("ok") {
+        anyhow::bail!("kiểm tra toàn vẹn SQLite thất bại: {status}");
+    }
+    Ok(())
+}
+
+/// Migrate `accounts/<uin>_history.db` into an encrypted SQLCipher `accounts/<uin>_history.ctdo`
+/// file, verifying header, ciphertext leak resistance, wrong-key rejection, `integrity_check`,
+/// and exact table row counts before atomically committing and removing the plaintext file.
+pub fn encrypt_account_history_db(uin: &str) -> Result<DbCryptoReport> {
+    if !crate::account_manager::is_safe_uin(uin) {
+        anyhow::bail!("UIN không hợp lệ khi mã hóa lịch sử");
+    }
+    crate::sqlcipher_provider::ensure_linked();
+    crate::chat::with_account_storage_lock(|| {
+        let plain_path = plain_db_path_for_account(uin);
+        let target_path = encrypted_db_path_for_account(uin);
+        let staging_path = format!("{target_path}.migrating");
+        let plain_exists = std::path::Path::new(&plain_path).exists();
+        let target_exists = std::path::Path::new(&target_path).exists();
+
+        if target_exists && !plain_exists {
+            let store = MessageStore::open(&target_path)?;
+            verify_integrity_ok(&store.conn)?;
+            return snapshot_table_counts(&store.conn);
+        }
+        if !plain_exists {
+            anyhow::bail!("không tìm thấy cơ sở dữ liệu lịch sử để mã hóa");
+        }
+
+        let key_hex = crate::ctdo_vault::get_or_create_db_key_hex(uin)?;
+        remove_sqlite_with_sidecars(&staging_path);
+
+        let src = Connection::open(&plain_path)?;
+        src.busy_timeout(std::time::Duration::from_millis(5000))?;
+        let _ = src.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        let src_ver: i64 = src.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let src_counts = snapshot_table_counts(&src)?;
+        let sample_text: Option<String> = src
+            .query_row(
+                "SELECT text FROM messages WHERE length(text) >= 16 LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .ok();
+
+        let export_res = (|| -> Result<()> {
+            src.execute(
+                "ATTACH DATABASE ?1 AS encrypted KEY ?2",
+                params![&staging_path, format!("x'{}'", key_hex.as_str())],
+            )?;
+            src.execute_batch("SELECT sqlcipher_export('encrypted');")?;
+            src.execute_batch(&format!("PRAGMA encrypted.user_version = {src_ver};"))?;
+            src.execute_batch("DETACH DATABASE encrypted;")?;
+            Ok(())
+        })();
+        drop(src);
+        if let Err(err) = export_res {
+            remove_sqlite_with_sidecars(&staging_path);
+            return Err(err);
+        }
+
+        let verify_res = (|| -> Result<()> {
+            let raw_bytes = std::fs::read(&staging_path)?;
+            if raw_bytes.starts_with(b"SQLite format 3\0") {
+                anyhow::bail!("tệp mã hóa vẫn lộ tiêu đề SQLite plaintext");
+            }
+            if let Some(ref sample) = sample_text {
+                if bytes_contain_subslice(&raw_bytes, sample.as_bytes()) {
+                    anyhow::bail!("tệp mã hóa vẫn chứa nội dung tin nhắn plaintext");
+                }
+            }
+            drop(raw_bytes);
+
+            let wrong_key = "0".repeat(64);
+            let wrong_conn = Connection::open(&staging_path)?;
+            let _ = apply_sqlcipher_key(&wrong_conn, &wrong_key);
+            let wrong_ok = wrong_conn
+                .query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
+                .is_ok();
+            drop(wrong_conn);
+            if wrong_ok {
+                anyhow::bail!("tệp mã hóa chấp nhận khóa sai");
+            }
+
+            let verify_store = MessageStore::open_with_raw_key(&staging_path, key_hex.as_str())?;
+            verify_integrity_ok(&verify_store.conn)?;
+            let dst_ver: i64 = verify_store
+                .conn
+                .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            if dst_ver != src_ver {
+                anyhow::bail!("sai lệch user_version sau khi mã hóa ({dst_ver} != {src_ver})");
+            }
+            MessageStore::ensure_fts_schema(&verify_store.conn);
+            let dst_counts = snapshot_table_counts(&verify_store.conn)?;
+            if dst_counts != src_counts {
+                anyhow::bail!("số lượng bản ghi sau khi mã hóa không khớp bản gốc");
+            }
+            let _ = verify_store
+                .conn
+                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            Ok(())
+        })();
+        if let Err(err) = verify_res {
+            remove_sqlite_with_sidecars(&staging_path);
+            return Err(err);
+        }
+
+        std::fs::rename(&staging_path, &target_path)?;
+        crate::ctdo_vault::set_account_db_encrypted(uin, true)?;
+        let final_store = MessageStore::open(&target_path)?;
+        let final_counts = snapshot_table_counts(&final_store.conn)?;
+        drop(final_store);
+        if final_counts != src_counts {
+            anyhow::bail!("kiểm chứng lần cuối trên tệp .ctdo không khớp bản gốc");
+        }
+        remove_sqlite_with_sidecars(&plain_path);
+        Ok(final_counts)
+    })
+}
+
+/// Decrypt `accounts/<uin>_history.ctdo` back into a `v0.2.1`-compatible plaintext SQLite
+/// `accounts/<uin>_history.db`, verifying header, `integrity_check`, and exact row counts
+/// before atomically committing and removing the encrypted file.
+pub fn decrypt_account_history_db(uin: &str) -> Result<DbCryptoReport> {
+    if !crate::account_manager::is_safe_uin(uin) {
+        anyhow::bail!("UIN không hợp lệ khi giải mã lịch sử");
+    }
+    crate::sqlcipher_provider::ensure_linked();
+    crate::chat::with_account_storage_lock(|| {
+        let plain_path = plain_db_path_for_account(uin);
+        let enc_path = encrypted_db_path_for_account(uin);
+        let staging_path = format!("{plain_path}.migrating");
+        let plain_exists = std::path::Path::new(&plain_path).exists();
+        let enc_exists = std::path::Path::new(&enc_path).exists();
+
+        if plain_exists && !enc_exists {
+            let store = MessageStore::open(&plain_path)?;
+            verify_integrity_ok(&store.conn)?;
+            return snapshot_table_counts(&store.conn);
+        }
+        if !enc_exists {
+            anyhow::bail!("không tìm thấy cơ sở dữ liệu mã hóa để giải mã");
+        }
+
+        let key_hex = crate::ctdo_vault::load_db_key_hex(uin)?;
+        remove_sqlite_with_sidecars(&staging_path);
+
+        let src = Connection::open(&enc_path)?;
+        apply_sqlcipher_key(&src, key_hex.as_str())?;
+        src.busy_timeout(std::time::Duration::from_millis(5000))?;
+        let _ = src.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        let src_ver: i64 = src.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let src_counts = snapshot_table_counts(&src)?;
+
+        let export_res = (|| -> Result<()> {
+            src.execute(
+                "ATTACH DATABASE ?1 AS plaintext KEY ''",
+                params![&staging_path],
+            )?;
+            src.execute_batch("SELECT sqlcipher_export('plaintext');")?;
+            src.execute_batch(&format!("PRAGMA plaintext.user_version = {src_ver};"))?;
+            src.execute_batch("DETACH DATABASE plaintext;")?;
+            Ok(())
+        })();
+        drop(src);
+        if let Err(err) = export_res {
+            remove_sqlite_with_sidecars(&staging_path);
+            return Err(err);
+        }
+
+        let verify_res = (|| -> Result<()> {
+            let mut hdr = [0u8; 16];
+            use std::io::Read;
+            let mut f = std::fs::File::open(&staging_path)?;
+            f.read_exact(&mut hdr)?;
+            drop(f);
+            if &hdr != b"SQLite format 3\0" {
+                anyhow::bail!("tệp giải mã không có tiêu đề SQLite hợp lệ");
+            }
+
+            let verify_conn = Connection::open(&staging_path)?;
+            verify_integrity_ok(&verify_conn)?;
+            let dst_ver: i64 = verify_conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            if dst_ver != src_ver {
+                anyhow::bail!("sai lệch user_version sau khi giải mã ({dst_ver} != {src_ver})");
+            }
+            MessageStore::ensure_fts_schema(&verify_conn);
+            let dst_counts = snapshot_table_counts(&verify_conn)?;
+            if dst_counts != src_counts {
+                anyhow::bail!("số lượng bản ghi sau khi giải mã không khớp bản mã hóa");
+            }
+            let _ = verify_conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            Ok(())
+        })();
+        if let Err(err) = verify_res {
+            remove_sqlite_with_sidecars(&staging_path);
+            return Err(err);
+        }
+
+        std::fs::rename(&staging_path, &plain_path)?;
+        crate::ctdo_vault::set_account_db_encrypted(uin, false)?;
+        let final_store = MessageStore::open(&plain_path)?;
+        let final_counts = snapshot_table_counts(&final_store.conn)?;
+        drop(final_store);
+        if final_counts != src_counts {
+            anyhow::bail!("kiểm chứng lần cuối trên tệp .db không khớp bản mã hóa");
+        }
+        remove_sqlite_with_sidecars(&enc_path);
+        Ok(final_counts)
+    })
 }
 
 pub(crate) fn restored_message_id(thread_id: &str, original_id: &str) -> String {
@@ -652,10 +1034,16 @@ impl MessageStore {
         path: &str,
         check: impl FnOnce(&Connection) -> Result<()>,
     ) -> Result<Self> {
+        crate::sqlcipher_provider::ensure_linked();
         let conn = if path == ":memory:" {
             Connection::open_in_memory()?
         } else {
-            Connection::open(path)?
+            let conn = Connection::open(path)?;
+            if let Some(uin) = extract_encrypted_db_uin(path) {
+                let key_hex = crate::ctdo_vault::load_db_key_hex(&uin)?;
+                apply_sqlcipher_key(&conn, key_hex.as_str())?;
+            }
+            conn
         };
         conn.busy_timeout(std::time::Duration::from_millis(5000))?;
         check(&conn)?;
@@ -665,6 +1053,25 @@ impl MessageStore {
             conn,
             backup_account: None,
         })
+    }
+
+    /// Open a SQLCipher-encrypted database at `path` using an explicit 64-hex raw key.
+    ///
+    /// # Errors
+    /// Returns an error when the key is invalid, wrong, or schema initialization fails.
+    pub fn open_with_raw_key(path: &str, key_hex: &str) -> Result<Self> {
+        crate::sqlcipher_provider::ensure_linked();
+        let conn = Connection::open(path)?;
+        apply_sqlcipher_key(&conn, key_hex)?;
+        conn.busy_timeout(std::time::Duration::from_millis(5000))?;
+        Self::supported_schema_version(&conn)?;
+        Self::configure_connection(&conn);
+        let store = Self {
+            conn,
+            backup_account: None,
+        };
+        store.ensure_schema()?;
+        Ok(store)
     }
 
     /// Apply per-connection SQLite PRAGMAs (`WAL`, `NORMAL`, `foreign_keys`, bounded cache).
@@ -1267,6 +1674,22 @@ impl MessageStore {
         }
     }
 
+    fn canonical_thread_id_and_group(thread_id: &str, is_group: bool) -> (String, bool) {
+        if is_group {
+            let cid = crate::chat::canonical_group_id(thread_id);
+            let id = if cid.is_empty() {
+                thread_id.to_string()
+            } else {
+                cid
+            };
+            (id, true)
+        } else if let Some(cid) = Self::prefixed_numeric_group_id(thread_id) {
+            (cid, true)
+        } else {
+            (thread_id.to_string(), false)
+        }
+    }
+
     fn table_exists(conn: &Connection, table: &str) -> Result<bool> {
         conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
@@ -1381,10 +1804,24 @@ impl MessageStore {
                     } else {
                         (old_row.vanish_duration_sec, old_row.vanish_started_at_sec)
                     };
-                    let best_read = if !base_row.last_read_msg_id.trim().is_empty() {
-                        base_row.last_read_msg_id
-                    } else {
-                        old_row.last_read_msg_id
+                    let best_read = match (
+                        crate::unread::is_positive_numeric_id(&base_row.last_read_msg_id),
+                        crate::unread::is_positive_numeric_id(&old_row.last_read_msg_id),
+                    ) {
+                        (true, true) => {
+                            if crate::unread::compare_ids(
+                                &old_row.last_read_msg_id,
+                                &base_row.last_read_msg_id,
+                            ) == Some(std::cmp::Ordering::Greater)
+                            {
+                                old_row.last_read_msg_id
+                            } else {
+                                base_row.last_read_msg_id
+                            }
+                        }
+                        (true, false) => base_row.last_read_msg_id,
+                        (false, true) => old_row.last_read_msg_id,
+                        (false, false) => String::new(),
                     };
                     conn.execute(
                         "UPDATE threads
@@ -3641,17 +4078,8 @@ impl MessageStore {
         vanish_from_user: bool,
         contact_name: bool,
     ) -> Result<()> {
-        let canonical_tid = if t.is_group {
-            let cid = crate::chat::canonical_group_id(&t.thread_id);
-            if cid.is_empty() {
-                t.thread_id.clone()
-            } else {
-                cid
-            }
-        } else {
-            Self::prefixed_numeric_group_id(&t.thread_id).unwrap_or_else(|| t.thread_id.clone())
-        };
-        let is_group_flag = t.is_group || Self::prefixed_numeric_group_id(&t.thread_id).is_some();
+        let (canonical_tid, is_group_flag) =
+            Self::canonical_thread_id_and_group(&t.thread_id, t.is_group);
         // History-only upsert: keep stored vanish columns (CASE mirrors the
         // read-point CASE). User-intent upsert: overwrite (incl. explicit 0/0 disable).
         let (vanish_dur, vanish_start) = if vanish_from_user {
@@ -3660,9 +4088,7 @@ impl MessageStore {
             // Sentinel: negative keeps the CASE on the stored value.
             (-1, -1)
         };
-        let incoming_read = if !t.last_read_msg_id.is_empty()
-            && t.last_read_msg_id.bytes().all(|b| b.is_ascii_digit())
-        {
+        let incoming_read = if crate::unread::is_positive_numeric_id(&t.last_read_msg_id) {
             t.last_read_msg_id.as_str()
         } else {
             ""
@@ -3762,6 +4188,7 @@ impl MessageStore {
         if trimmed_tid.is_empty()
             || trimmed_msg.is_empty()
             || !trimmed_msg.bytes().all(|b| b.is_ascii_digit())
+            || trimmed_msg.bytes().all(|b| b == b'0')
         {
             return Ok(());
         }
@@ -4126,6 +4553,8 @@ impl MessageStore {
         if thread_id.is_empty() || thread_id == "0" {
             return Ok(None);
         }
+        let lookup_id = Self::prefixed_numeric_group_id(thread_id);
+        let query_tid = lookup_id.as_deref().unwrap_or(thread_id);
         let (v_select, r_select, c_select) = self.thread_select_columns();
         let sql = format!(
             "SELECT thread_id, name, is_group, last_ts, {v_select}, {r_select}, {c_select}
@@ -4135,9 +4564,19 @@ impl MessageStore {
         );
         match self
             .conn
-            .query_row(&sql, params![thread_id], Self::row_to_stored_thread)
+            .query_row(&sql, params![query_tid], Self::row_to_stored_thread)
         {
             Ok(row) => Ok(Some(row)),
+            Err(rusqlite::Error::QueryReturnedNoRows) if query_tid != thread_id => {
+                match self
+                    .conn
+                    .query_row(&sql, params![thread_id], Self::row_to_stored_thread)
+                {
+                    Ok(row) => Ok(Some(row)),
+                    Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+                    Err(e) => Err(e.into()),
+                }
+            }
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.into()),
         }
@@ -4206,18 +4645,20 @@ impl MessageStore {
     }
 
     fn persist_snapshot_thread(&mut self, thread: &Thread) -> Result<()> {
+        let (canonical_tid, is_group) =
+            Self::canonical_thread_id_and_group(&thread.id, thread.is_group);
         self.conn.execute_batch("BEGIN")?;
         let result = (|| -> Result<()> {
             let exists: bool = self.conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM threads WHERE thread_id = ?1)",
-                [&thread.id],
+                [&canonical_tid],
                 |row| row.get(0),
             )?;
             if !exists {
                 let stored = StoredThread {
-                    thread_id: thread.id.clone(),
+                    thread_id: canonical_tid.clone(),
                     name: thread.name.clone(),
-                    is_group: thread.is_group,
+                    is_group,
                     last_ts: thread.presentation.last_message_ts,
                     vanish_duration_sec: thread.vanish.as_ref().map_or(0, |v| v.duration_sec),
                     vanish_started_at_sec: thread.vanish.as_ref().map_or(0, |v| v.started_at_sec),
@@ -4227,11 +4668,11 @@ impl MessageStore {
             }
             for message in thread.messages.iter().filter(|m| m.text != "sendBubbleMessage") {
                 let id = if message.id.is_empty() {
-                    format!("{}_{}", thread.id, message.ts)
+                    format!("{}_{}", canonical_tid, message.ts)
                 } else {
                     message.id.clone()
                 };
-                self.persist_snapshot_message(thread, message, &id)?;
+                self.persist_snapshot_message(&canonical_tid, is_group, &thread.name, message, &id)?;
             }
             self.conn.execute_batch("COMMIT")?;
             Ok(())
@@ -4244,7 +4685,9 @@ impl MessageStore {
 
     fn persist_snapshot_message(
         &mut self,
-        thread: &Thread,
+        canonical_tid: &str,
+        is_group: bool,
+        thread_name: &str,
         message: &ChatMessage,
         id: &str,
     ) -> Result<()> {
@@ -4271,14 +4714,13 @@ impl MessageStore {
             }
             let original_owner = serde_json::from_str::<ImportedSnapshotMessage>(&saved)
                 .is_ok_and(|snapshot| snapshot.original_owner);
-            if owner != thread.id {
-                if !original_owner || thread.is_group || !thread.name.contains("Cloud của tôi")
-                {
+            if owner != canonical_tid {
+                if !original_owner || is_group || !thread_name.contains("Cloud của tôi") {
                     return Ok(());
                 }
                 self.conn.execute(
                     "UPDATE messages SET thread_id = ?1 WHERE msg_id = ?2",
-                    params![thread.id, id],
+                    params![canonical_tid, id],
                 )?;
             } else if !saved.is_empty() {
                 return Ok(());
@@ -4287,7 +4729,7 @@ impl MessageStore {
         } else {
             let mut stored = StoredMessage::from(message);
             stored.msg_id = id.to_owned();
-            stored.thread_id.clone_from(&thread.id);
+            stored.thread_id = canonical_tid.to_owned();
             self.upsert_message(&stored)?;
             if crate::chat::is_vanished_message(message) {
                 return Ok(());
@@ -4340,16 +4782,43 @@ impl MessageStore {
     pub fn hydrate_thread_summaries(&self, threads: &mut Vec<Thread>) -> Result<()> {
         use rusqlite::OptionalExtension;
 
-        self.merge_stored_thread_metadata(threads)?;
-        let mut latest = self.conn.prepare(
+        #[cfg(not(feature = "board-games"))]
+        const LATEST_SUMMARY_SQL: &str =
             "SELECT msg_id, COALESCE(sender_id, ''), COALESCE(sender_name, ''),
                     COALESCE(substr(text, 1, 512), ''), ts, COALESCE(is_outgoing, 0)
              FROM messages WHERE thread_id = ?1 AND TRIM(COALESCE(text, '')) != ''
-             ORDER BY ts DESC LIMIT 1",
-        )?;
-        let mut is_blank_row = self.conn.prepare(
-            "SELECT 1 FROM messages WHERE msg_id = ?1 AND TRIM(COALESCE(text, '')) = ''",
-        )?;
+             ORDER BY ts DESC LIMIT 1";
+        #[cfg(feature = "board-games")]
+        const LATEST_SUMMARY_SQL: &str =
+            "SELECT msg_id, COALESCE(sender_id, ''), COALESCE(sender_name, ''),
+                    COALESCE(substr(text, 1, 512), ''), ts, COALESCE(is_outgoing, 0)
+             FROM messages
+             WHERE thread_id = ?1
+               AND TRIM(COALESCE(text, '')) != ''
+               AND NOT (
+                   substr(TRIM(COALESCE(text, ''), char(9, 10, 11, 12, 13, 32)), 1, 16) = '[[CTDOZ_GAME_V1:'
+                   AND substr(TRIM(COALESCE(text, ''), char(9, 10, 11, 12, 13, 32)), -2) = ']]'
+               )
+             ORDER BY ts DESC LIMIT 1";
+
+        #[cfg(not(feature = "board-games"))]
+        const SKIPPABLE_SNAPSHOT_ROW_SQL: &str =
+            "SELECT 1 FROM messages WHERE msg_id = ?1 AND TRIM(COALESCE(text, '')) = ''";
+        #[cfg(feature = "board-games")]
+        const SKIPPABLE_SNAPSHOT_ROW_SQL: &str =
+            "SELECT 1 FROM messages
+             WHERE msg_id = ?1
+               AND (
+                   TRIM(COALESCE(text, '')) = ''
+                   OR (
+                       substr(TRIM(COALESCE(text, ''), char(9, 10, 11, 12, 13, 32)), 1, 16) = '[[CTDOZ_GAME_V1:'
+                       AND substr(TRIM(COALESCE(text, ''), char(9, 10, 11, 12, 13, 32)), -2) = ']]'
+                   )
+               )";
+
+        self.merge_stored_thread_metadata(threads)?;
+        let mut latest = self.conn.prepare(LATEST_SUMMARY_SQL)?;
+        let mut is_skippable_row = self.conn.prepare(SKIPPABLE_SNAPSHOT_ROW_SQL)?;
         for thread in threads {
             let row = latest
                 .query_row([&thread.id], |row| {
@@ -4367,7 +4836,7 @@ impl MessageStore {
                 let meta = &mut thread.presentation;
                 if thread.preview.is_empty()
                     || ts > meta.last_message_ts
-                    || is_blank_row.exists([&meta.last_message_id])?
+                    || is_skippable_row.exists([&meta.last_message_id])?
                 {
                     thread.preview = text.replace('\n', " ");
                     thread.time = crate::clock::message_time(ts);
@@ -4408,11 +4877,19 @@ impl MessageStore {
     }
 
     fn merge_stored_thread_metadata(&self, threads: &mut Vec<Thread>) -> Result<()> {
+        for t in threads.iter_mut() {
+            let (cid, is_group) = Self::canonical_thread_id_and_group(&t.id, t.is_group);
+            t.id = cid;
+            t.is_group = is_group;
+        }
         crate::chat::deduplicate_threads(threads, None);
         let _ = self.prune_invalid_empty_threads();
 
         let stored_threads = self.all_threads_with_contact_flag().unwrap_or_default();
-        for (st, st_contact_name) in stored_threads {
+        for (mut st, st_contact_name) in stored_threads {
+            let (cid, is_group) = Self::canonical_thread_id_and_group(&st.thread_id, st.is_group);
+            st.thread_id = cid;
+            st.is_group = is_group;
             if st.thread_id.is_empty() || st.thread_id == "0" {
                 continue;
             }
@@ -4459,7 +4936,7 @@ impl MessageStore {
                 }
             } else {
                 let mut unread = crate::unread::UnreadState::default();
-                if !st.last_read_msg_id.is_empty() {
+                if crate::unread::is_positive_numeric_id(&st.last_read_msg_id) {
                     unread.last_seen_id = Some(st.last_read_msg_id.clone());
                 }
                 let is_placeholder =
@@ -4543,6 +5020,24 @@ impl MessageStore {
         self.hydrate_single_thread(thread, limit)
     }
 
+    /// Hydrate `thread` for a local-history load request: when `target_msg_id` is present and
+    /// exists in SQLite, loads down to `context_before` messages before that target (so clicking a
+    /// sidebar search hit outside the newest 20 messages lands on it immediately); otherwise falls
+    /// back to `hydrate_thread_page(thread, Self::PRELOAD_MSGS)`.
+    pub fn hydrate_thread_for_local_request(
+        &self,
+        thread: &mut Thread,
+        target_msg_id: Option<&str>,
+    ) -> Result<()> {
+        if let Some(reference) = target_msg_id.map(str::trim).filter(|s| !s.is_empty()) {
+            if self.hydrate_thread_for_reference(thread, reference, 30)? {
+                return Ok(());
+            }
+        }
+        self.hydrate_thread_page(thread, Self::PRELOAD_MSGS)?;
+        Ok(())
+    }
+
     /// Look up a message in `thread.id` by exact `msg_id` or `cli_msg_id` in SQLite.
     ///
     /// If found, hydrates the thread down to (and including) `context_before` messages preceding
@@ -4597,7 +5092,10 @@ impl MessageStore {
     /// # Errors
     /// Returns an error if SQLite queries or the read transaction fail.
     pub fn hydrate_single_thread(&self, thread: &mut Thread, limit: usize) -> Result<usize> {
-        if let Some((st, st_contact_name)) = self.thread_with_contact_flag(&thread.id)? {
+        let (canonical_tid, is_group) =
+            Self::canonical_thread_id_and_group(&thread.id, thread.is_group);
+        thread.is_group = thread.is_group || is_group;
+        if let Some((st, st_contact_name)) = self.thread_with_contact_flag(&canonical_tid)? {
             if !st.name.trim().is_empty() {
                 if st_contact_name {
                     crate::chat::adopt_thread_name(thread, st.name.clone(), true);
@@ -4650,21 +5148,25 @@ impl MessageStore {
     ) -> Result<(usize, usize)> {
         let mut loaded_count = 0;
         let before = t.messages.len();
-        let tid = t.id.clone();
+        let (canonical_tid, _) = Self::canonical_thread_id_and_group(&t.id, t.is_group);
+        let raw_tid = t.id.clone();
         t.messages.retain(|m| {
             owner_of
                 .query_row(params![m.storage_message_id()], |r| r.get::<_, String>(0))
-                .map_or(true, |owner| owner == tid)
+                .map_or(true, |owner| owner == canonical_tid || owner == raw_tid)
         });
         if t.messages.len() != before && t.messages.is_empty() {
             t.preview.clear();
             t.time.clear();
             let _ = self.conn.execute(
-                "UPDATE threads SET last_ts = 0 WHERE thread_id = ?1",
-                params![t.id],
+                "UPDATE threads SET last_ts = 0 WHERE thread_id = ?1 OR thread_id = ?2",
+                params![canonical_tid, raw_tid],
             );
         }
-        let saved_msgs = self.messages_for(&t.id, limit_per_thread)?;
+        let mut saved_msgs = self.messages_for(&canonical_tid, limit_per_thread)?;
+        if saved_msgs.is_empty() && canonical_tid != raw_tid {
+            saved_msgs = self.messages_for(&raw_tid, limit_per_thread)?;
+        }
         let raw_rows = saved_msgs.len();
         let mut match_index = crate::hydrate_match::HydrateMatchIndex::new(&t.messages);
         for sm in saved_msgs {
@@ -5651,27 +6153,7 @@ fn apply_stored_vanish(thread: &mut Thread, st: &StoredThread, store: &MessageSt
 /// (#565): keep the max of stored vs existing, comparing numerically; either
 /// side absent or non-comparable leaves the other side intact.
 pub fn merge_stored_read_point(unread: &mut crate::unread::UnreadState, stored: &str) {
-    if stored.is_empty() {
-        return;
-    }
-    match unread.last_seen_id.clone() {
-        None => {
-            unread.last_seen_id = Some(stored.to_string());
-        }
-        Some(cur) if cur == stored => {}
-        Some(cur) => {
-            match crate::unread::compare_ids(stored, &cur) {
-                Some(std::cmp::Ordering::Greater) => {
-                    unread.last_seen_id = Some(stored.to_string());
-                }
-                None => {
-                    // Không so được (non-numeric): giữ read-point đã có trong RAM,
-                    // vốn mới hơn vì được advance sau hydrate.
-                }
-                _ => {}
-            }
-        }
-    }
+    unread.advance_seen(stored);
 }
 
 /// Persist threads and their messages to SQLite store, returning the count of newly inserted messages.

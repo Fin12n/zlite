@@ -269,6 +269,17 @@ pub(super) struct ColorEmoji {
 }
 
 impl ColorEmoji {
+    /// Release cached Twemoji GPU textures so they can be re-decoded lazily when visible again.
+    /// Returns `true` if any texture handle was dropped.
+    pub(super) fn clear(&mut self) -> bool {
+        let had_textures = self.textures.values().any(Option::is_some);
+        self.textures.clear();
+        self.textures.shrink_to_fit();
+        self.texture_order.clear();
+        self.texture_order.shrink_to_fit();
+        had_textures
+    }
+
     /// Replace monochrome emoji glyphs painted so far this frame with colour images.
     /// Call once, after all UI for the frame has been added.
     pub(super) fn paint(&mut self, ctx: &egui::Context) {

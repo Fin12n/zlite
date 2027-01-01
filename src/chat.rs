@@ -2230,8 +2230,37 @@ fn normalize_avatar_signature(avatar: &str) -> String {
     }
 }
 
-/// Decide whether `incoming` should replace `current` avatar without downgrading a rich
-/// `multi:` composite avatar (with member photo URLs) or flipping between `s120` and `s160` URLs.
+/// Extract the monotonic revision counter from a Zalo group avatar CDN URL
+/// (e.g. `https://ava-grp-talk.zadn.vn/2/7/a/c/78/360/<hash>.jpg` -> `Some(78)`).
+pub fn group_avatar_version(avatar: &str) -> Option<u64> {
+    let raw = avatar.trim();
+    let no_query = raw.split('?').next()?.trim_end_matches('/');
+    let after_scheme = no_query
+        .strip_prefix("https://")
+        .or_else(|| no_query.strip_prefix("http://"))?;
+    let segments: Vec<&str> = after_scheme.split('/').collect();
+    if segments.len() < 4 {
+        return None;
+    }
+    let host = segments.first()?.to_ascii_lowercase();
+    if !host.contains("ava-grp") {
+        return None;
+    }
+    avatar_file_key(Some(raw))?;
+    let size_seg = segments.get(segments.len().checked_sub(2)?)?;
+    let rev_seg = segments.get(segments.len().checked_sub(3)?)?;
+    if size_seg.is_empty() || !size_seg.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if rev_seg.is_empty() || !rev_seg.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    rev_seg.parse::<u64>().ok()
+}
+
+/// Decide whether `incoming` should replace `current` avatar without downgrading a real avatar
+/// to `/default`, overwriting a custom single avatar with an auto-generated `multi:` collage,
+/// or flipping between `s120` and `s160` URLs for the same underlying image file.
 pub fn should_replace_avatar(current: Option<&str>, incoming: Option<&str>) -> bool {
     let Some(inc) = incoming.map(str::trim).filter(|s| !s.is_empty()) else {
         return false;
@@ -2241,19 +2270,35 @@ pub fn should_replace_avatar(current: Option<&str>, incoming: Option<&str>) -> b
     };
     let cur_urls = avatar_http_url_count(Some(cur));
     let inc_urls = avatar_http_url_count(Some(inc));
-    if inc_urls < cur_urls {
+    if inc_urls == 0 {
         return false;
     }
-    if inc_urls > cur_urls {
+    if cur_urls == 0 {
         return true;
     }
-    if cur.starts_with("multi:") && inc.starts_with("multi:") && cur_urls > 0 {
+    let cur_multi = cur.starts_with("multi:");
+    let inc_multi = inc.starts_with("multi:");
+    if cur_multi && !inc_multi {
+        return true;
+    }
+    if !cur_multi && inc_multi {
         return false;
+    }
+    if cur_multi && inc_multi {
+        return inc_urls > cur_urls;
     }
     if normalize_avatar_signature(cur) == normalize_avatar_signature(inc) {
         return false;
     }
-    avatar_url_time(Some(inc)) > avatar_url_time(Some(cur))
+    let cur_t = avatar_url_time(Some(cur));
+    let inc_t = avatar_url_time(Some(inc));
+    if cur_t > 0 && inc_t > 0 {
+        return inc_t >= cur_t;
+    }
+    if let (Some(cur_v), Some(inc_v)) = (group_avatar_version(cur), group_avatar_version(inc)) {
+        return inc_v >= cur_v;
+    }
+    true
 }
 
 /// Return `true` if two `Thread` entries represent the same underlying contact or group,
@@ -2629,6 +2674,15 @@ pub fn merge_thread_into(
     incoming: Thread,
     incoming_id_is_authoritative: bool,
 ) {
+    merge_thread_into_inner(target, incoming, incoming_id_is_authoritative, false);
+}
+
+fn merge_thread_into_inner(
+    target: &mut Thread,
+    incoming: Thread,
+    incoming_id_is_authoritative: bool,
+    keep_delete_events: bool,
+) {
     let same_thread = !target.id.is_empty() && target.id == incoming.id;
     if incoming.presentation.posting_restricted.is_some() {
         target.presentation.posting_restricted = incoming.presentation.posting_restricted;
@@ -2681,7 +2735,9 @@ pub fn merge_thread_into(
     }
 
     for msg in incoming.messages {
-        if msg.text == "sendBubbleMessage" || is_hidden_deleted_or_empty_message(&msg) {
+        let skip_hidden = is_hidden_deleted_or_empty_message(&msg)
+            && !(keep_delete_events && msg.kind == crate::message_model::MessageKind::Delete);
+        if msg.text == "sendBubbleMessage" || skip_hidden {
             continue;
         }
         let found = identities
@@ -2778,6 +2834,9 @@ pub fn merge_thread_into(
                 {
                     existing_msg.oa_card = msg.oa_card;
                 }
+                if existing_msg.photo_original_url.is_none() && msg.photo_original_url.is_some() {
+                    existing_msg.photo_original_url = msg.photo_original_url;
+                }
                 if existing_msg.media_size.is_none() && msg.media_size.is_some() {
                     existing_msg.media_size = msg.media_size;
                 }
@@ -2790,16 +2849,13 @@ pub fn merge_thread_into(
                 if existing_msg.media_group.is_none() && msg.media_group.is_some() {
                     existing_msg.media_group = msg.media_group;
                 }
-                if existing_msg.kind == crate::message_model::MessageKind::Text
-                    && msg.kind != crate::message_model::MessageKind::Text
-                    && msg.kind != crate::message_model::MessageKind::Recall
+                if !is_location_tombstone_text(&existing_msg.text)
+                    && existing_msg.location.is_none()
+                    && msg.location.is_some()
                 {
-                    existing_msg.kind = msg.kind;
+                    existing_msg.location = msg.location;
+                    existing_msg.kind = crate::message_model::MessageKind::Location;
                 }
-            }
-            if existing_msg.location.is_none() && msg.location.is_some() {
-                existing_msg.location = msg.location;
-                existing_msg.kind = crate::message_model::MessageKind::Location;
             }
             if existing_msg.history_source.is_none() && msg.history_source.is_some() {
                 existing_msg.history_source = msg.history_source;
@@ -2830,6 +2886,7 @@ pub fn merge_thread_into(
     for m in target.messages.iter() {
         if !m.is_outgoing
             && m.kind != crate::message_model::MessageKind::System
+            && m.kind != crate::message_model::MessageKind::Delete
             && m.ts > latest_incoming_ts
         {
             latest_incoming_ts = m.ts;
@@ -2837,16 +2894,31 @@ pub fn merge_thread_into(
     }
     if latest_incoming_ts > 0 {
         for m in target.messages.iter_mut() {
-            if m.is_outgoing && m.ts > 0 && m.ts <= latest_incoming_ts {
+            if m.is_outgoing
+                && m.ts > 0
+                && m.ts <= latest_incoming_ts
+                && !matches!(
+                    m.delivery,
+                    crate::message_model::DeliveryState::Failed
+                        | crate::message_model::DeliveryState::Pending
+                        | crate::message_model::DeliveryState::DeliveryUnknown
+                )
+            {
                 m.delivery = crate::message_model::DeliveryState::Read;
             }
         }
     }
 
     repair_thread_quote_replies(&mut target.messages);
-    if let Some(newest) = target.messages.last() {
+    if let Some(newest) = target
+        .messages
+        .iter()
+        .rev()
+        .find(|m| !is_hidden_deleted_or_empty_message(m))
+    {
         if !newest.text.is_empty() {
-            target.preview = newest.text.replace('\n', " ");
+            let resolved = resolve_thread_preview_source(&newest.text, Some(newest));
+            target.preview = resolved.replace('\n', " ");
             target.time = newest.time.clone();
         }
     } else if !incoming.preview.is_empty() && target.preview.is_empty() {
@@ -3003,22 +3075,40 @@ pub(crate) fn has_saved_account_snapshots() -> bool {
     let Ok(entries) = std::fs::read_dir("accounts") else {
         return false;
     };
-    entries
-        .flatten()
-        .any(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("json"))
+    entries.flatten().any(|entry| {
+        matches!(
+            entry.path().extension().and_then(|ext| ext.to_str()),
+            Some("json" | "ctdo")
+        )
+    })
 }
 
-/// Load locally cached conversations scoped strictly to `uin` (`accounts/<uin>_threads.json`),
+/// Load locally cached conversations scoped strictly to `uin` (`accounts/<uin>_vault.ctdo`),
+/// migrating legacy `accounts/<uin>_threads.json` only after verified encrypted write, and
 /// falling back to legacy `threads_cache.json` ONLY when no saved account snapshots exist yet.
 pub fn load_threads_cache_for(uin: &str) -> Vec<Thread> {
     if crate::account_manager::is_safe_uin(uin) {
         return with_account_storage_lock(|| {
+            if let Ok(Some(mut threads)) = crate::ctdo_vault::load_account_threads(uin) {
+                deduplicate_threads(&mut threads, None);
+                repair_poll_notices(&mut threads);
+                prune_invalid_placeholder_threads(&mut threads);
+                return threads;
+            }
             let acc_path = crate::account_manager::threads_snapshot_path(uin);
             if let Ok(text) = std::fs::read_to_string(&acc_path) {
                 if let Ok(mut threads) = serde_json::from_str::<Vec<Thread>>(&text) {
                     deduplicate_threads(&mut threads, None);
                     repair_poll_notices(&mut threads);
                     prune_invalid_placeholder_threads(&mut threads);
+                    let slim: Vec<Thread> = threads
+                        .iter()
+                        .filter(|t| !t.id.trim().is_empty() && t.id.trim() != "0")
+                        .map(Thread::summary_clone)
+                        .collect();
+                    if crate::ctdo_vault::save_account_threads(uin, &slim).is_ok() {
+                        let _ = std::fs::remove_file(&acc_path);
+                    }
                     return threads;
                 }
             }
@@ -3046,6 +3136,7 @@ pub fn load_gui_thread_summaries(uin: &str, cloud_id: &str) -> anyhow::Result<Ve
     if !crate::account_manager::is_safe_uin(uin) {
         return Ok(Vec::new());
     }
+    crate::ctdo_vault::migrate_account_sync_keys_at_startup(uin);
 
     with_account_storage_lock(|| {
         let db_path = crate::store::db_path_for_account(uin);
@@ -3074,12 +3165,37 @@ pub fn load_gui_thread_summaries(uin: &str, cloud_id: &str) -> anyhow::Result<Ve
             }
         }
 
+        if let Ok(Some(vault_threads)) = crate::ctdo_vault::load_account_threads(uin) {
+            if summaries.is_empty() {
+                summaries = vault_threads;
+            } else {
+                for vt in vault_threads {
+                    if !summaries.iter().any(|existing| existing.id == vt.id) {
+                        summaries.push(vt);
+                    }
+                }
+            }
+        }
+
         store.hydrate_gui_thread_summaries(&mut summaries, cloud_id)?;
         prune_invalid_placeholder_threads(&mut summaries);
-        if has_pending {
-            let compact = serde_json::to_vec(&summaries)?;
-            crate::data_dir::write_private_atomic(&snapshot, &compact)?;
-            std::fs::remove_file(pending)?;
+        if has_pending || snapshot.exists() || !summaries.is_empty() {
+            match crate::ctdo_vault::save_account_threads(uin, &summaries) {
+                Ok(()) => {
+                    if pending.exists() {
+                        std::fs::remove_file(&pending)?;
+                    }
+                    if snapshot.exists() {
+                        std::fs::remove_file(&snapshot)?;
+                    }
+                }
+                Err(_) if has_pending => {
+                    let compact = serde_json::to_vec(&summaries)?;
+                    crate::data_dir::write_private_atomic(&snapshot, &compact)?;
+                    std::fs::remove_file(&pending)?;
+                }
+                Err(_) => {}
+            }
         }
         Ok(summaries)
     })
@@ -3164,7 +3280,7 @@ pub fn load_threads_cache() -> Vec<Thread> {
     Vec::new()
 }
 
-/// Persist summary-only thread-list metadata strictly to `accounts/<uin>_threads.json` when `uin` is valid.
+/// Persist summary-only thread-list metadata strictly to `accounts/<uin>_vault.ctdo` when `uin` is valid.
 pub fn save_threads_cache_for(uin: &str, threads: &[Thread]) {
     if !crate::account_manager::is_safe_uin(uin) {
         return;
@@ -3175,10 +3291,14 @@ pub fn save_threads_cache_for(uin: &str, threads: &[Thread]) {
         .map(Thread::summary_clone)
         .collect();
     with_account_storage_lock(|| {
+        let legacy_path = crate::account_manager::threads_snapshot_path(uin);
+        if crate::ctdo_vault::save_account_threads(uin, &slim).is_ok() {
+            let _ = std::fs::remove_file(&legacy_path);
+            return;
+        }
         if let Ok(text) = serde_json::to_string(&slim) {
             let _ = std::fs::create_dir_all("accounts");
-            let path = crate::account_manager::threads_snapshot_path(uin);
-            let _ = crate::data_dir::write_private_atomic(&path, text.as_bytes());
+            let _ = crate::data_dir::write_private_atomic(&legacy_path, text.as_bytes());
         }
     });
 }
@@ -4702,11 +4822,37 @@ struct ChunkUploadSpec {
     check_error_code: bool,
 }
 
+/// Progress snapshot emitted while uploading an attachment chunk by chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UploadProgressUpdate {
+    pub uploaded_bytes: u64,
+    pub total_bytes: u64,
+    pub completed_chunks: u64,
+    pub total_chunks: u64,
+    pub finalizing: bool,
+}
+
+/// Maps uploaded byte progress to a bounded fraction (`0.0..=0.96`) reserving room for server finalization.
+pub fn upload_progress_fraction(uploaded_bytes: u64, total_bytes: u64, finalizing: bool) -> f32 {
+    if finalizing {
+        return 0.96;
+    }
+    if total_bytes == 0 {
+        return 0.0;
+    }
+    let raw = (uploaded_bytes as f64 / total_bytes as f64) as f32;
+    raw.max(0.0).min(0.95)
+}
+
+/// Thread-safe callback invoked with chunk upload progress snapshots.
+pub type UploadProgressCallback =
+    std::sync::Arc<dyn Fn(UploadProgressUpdate) + Send + Sync + 'static>;
+
 async fn upload_single_chunk(
     s: &Session,
     spec: &ChunkUploadSpec,
     chunk_id: u64,
-) -> Result<Value> {
+) -> Result<(Value, u64)> {
     let offset = (chunk_id.saturating_sub(1)) * spec.chunk_size as u64;
     let path_owned = spec.file_path.clone();
     let chunk_size = spec.chunk_size;
@@ -4717,8 +4863,9 @@ async fn upload_single_chunk(
     .await
     .map_err(|e| anyhow::anyhow!("đọc phần {chunk_id}/{total_chunks} thất bại: {e}"))??;
     if chunk_buf.is_empty() {
-        return Ok(Value::Null);
+        return Ok((Value::Null, 0));
     }
+    let chunk_len = chunk_buf.len() as u64;
     let mut m = serde_json::Map::new();
     m.insert("totalChunk".into(), json!(spec.total_chunks));
     m.insert("fileName".into(), json!(&spec.file_name));
@@ -4757,10 +4904,25 @@ async fn upload_single_chunk(
             }
         }
     }
-    Ok(dec)
+    Ok((dec, chunk_len))
 }
 
-async fn upload_chunks_concurrently(s: &Session, spec: &ChunkUploadSpec) -> Result<Value> {
+async fn upload_chunks_concurrently(
+    s: &Session,
+    spec: &ChunkUploadSpec,
+    on_progress: Option<&UploadProgressCallback>,
+) -> Result<Value> {
+    if let Some(cb) = on_progress {
+        cb(UploadProgressUpdate {
+            uploaded_bytes: 0,
+            total_bytes: spec.total_size,
+            completed_chunks: 0,
+            total_chunks: spec.total_chunks,
+            finalizing: false,
+        });
+    }
+    let mut uploaded_bytes = 0_u64;
+    let mut completed_chunks = 0_u64;
     if spec.total_chunks > 1 {
         let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(UPLOAD_CHUNK_CONCURRENCY));
         let mut set = tokio::task::JoinSet::new();
@@ -4779,7 +4941,19 @@ async fn upload_chunks_concurrently(s: &Session, spec: &ChunkUploadSpec) -> Resu
         }
         while let Some(res) = set.join_next().await {
             match res {
-                Ok(Ok(_)) => {}
+                Ok(Ok((_, bytes))) => {
+                    uploaded_bytes = uploaded_bytes.saturating_add(bytes).min(spec.total_size);
+                    completed_chunks = completed_chunks.saturating_add(1).min(spec.total_chunks);
+                    if let Some(cb) = on_progress {
+                        cb(UploadProgressUpdate {
+                            uploaded_bytes,
+                            total_bytes: spec.total_size,
+                            completed_chunks,
+                            total_chunks: spec.total_chunks,
+                            finalizing: false,
+                        });
+                    }
+                }
                 Ok(Err(e)) => {
                     set.abort_all();
                     return Err(e);
@@ -4791,7 +4965,18 @@ async fn upload_chunks_concurrently(s: &Session, spec: &ChunkUploadSpec) -> Resu
             }
         }
     }
-    upload_single_chunk(s, spec, spec.total_chunks).await
+    let (last_dec, last_bytes) = upload_single_chunk(s, spec, spec.total_chunks).await?;
+    let _ = last_bytes;
+    if let Some(cb) = on_progress {
+        cb(UploadProgressUpdate {
+            uploaded_bytes: spec.total_size,
+            total_bytes: spec.total_size,
+            completed_chunks: spec.total_chunks,
+            total_chunks: spec.total_chunks,
+            finalizing: true,
+        });
+    }
+    Ok(last_dec)
 }
 
 /// How long `send_attachment` waits for the `file_done` control event of an async file upload.
@@ -5590,6 +5775,30 @@ pub async fn send_attachment_in_layout(
     is_original_hd: bool,
     layout: Option<&MediaGroupLayout>,
 ) -> Result<(Value, ChatMessage)> {
+    send_attachment_in_layout_with_progress(
+        s,
+        to_id,
+        is_group,
+        file_path,
+        caption,
+        is_original_hd,
+        layout,
+        None,
+    )
+    .await
+}
+
+/// Upload and send one attachment while reporting chunk progress to an optional callback.
+pub async fn send_attachment_in_layout_with_progress(
+    s: &Session,
+    to_id: &str,
+    is_group: bool,
+    file_path: &std::path::Path,
+    caption: &str,
+    is_original_hd: bool,
+    layout: Option<&MediaGroupLayout>,
+    on_progress: Option<UploadProgressCallback>,
+) -> Result<(Value, ChatMessage)> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
@@ -5662,7 +5871,7 @@ pub async fn send_attachment_in_layout(
             total_chunks,
             check_error_code: false,
         };
-        let last_up_dec = upload_chunks_concurrently(s, &photo_spec).await?;
+        let last_up_dec = upload_chunks_concurrently(s, &photo_spec, on_progress.as_ref()).await?;
 
         let data_node = last_up_dec.get("data").unwrap_or(&last_up_dec);
         let photo_id = pick_str(data_node, &["photoId", "clientFileId"]);
@@ -5958,7 +6167,7 @@ pub async fn send_attachment_in_layout(
         total_chunks,
         check_error_code: true,
     };
-    let last_up_dec = upload_chunks_concurrently(s, &file_spec).await?;
+    let last_up_dec = upload_chunks_concurrently(s, &file_spec, on_progress.as_ref()).await?;
     let checksum = md5_task
         .await
         .map_err(|e| anyhow::anyhow!("tính MD5 tập tin thất bại: {e}"))??;
@@ -10490,10 +10699,7 @@ pub async fn recall_message(
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = next_client_message_id();
     let body = build_recall_payload(to_id, is_group, msg, now, &s.imei)?;
     let params = s.encoded_params(&body)?;
 
@@ -12062,15 +12268,27 @@ pub async fn poll_new_messages(
     state: &mut PollState,
     threads: &mut Vec<Thread>,
 ) -> Result<()> {
-    poll_messages_and_previews(s, state, threads, true, true).await
+    poll_messages_and_previews(s, state, threads, true, true, None).await
 }
 
+/// Polls messages and previews while collecting raw `getChatFromPolling` payloads into `live_polled`.
+#[cfg(feature = "board-games")]
+pub(crate) async fn poll_gui_messages_with_live_delta(
+    s: &Session,
+    state: &mut PollState,
+    threads: &mut Vec<Thread>,
+    live_polled: &mut Vec<Thread>,
+) -> Result<()> {
+    poll_messages_and_previews(s, state, threads, false, false, Some(live_polled)).await
+}
+
+#[cfg(not(feature = "board-games"))]
 pub(crate) async fn poll_gui_messages(
     s: &Session,
     state: &mut PollState,
     threads: &mut Vec<Thread>,
 ) -> Result<()> {
-    poll_messages_and_previews(s, state, threads, false, false).await
+    poll_messages_and_previews(s, state, threads, false, false, None).await
 }
 
 pub(crate) async fn poll_gui_login_messages(
@@ -12078,7 +12296,7 @@ pub(crate) async fn poll_gui_login_messages(
     state: &mut PollState,
     threads: &mut Vec<Thread>,
 ) -> Result<()> {
-    poll_messages_and_previews(s, state, threads, true, false).await
+    poll_messages_and_previews(s, state, threads, true, false, None).await
 }
 
 async fn poll_messages_and_previews(
@@ -12087,6 +12305,7 @@ async fn poll_messages_and_previews(
     threads: &mut Vec<Thread>,
     preload_group_history: bool,
     persist_local: bool,
+    mut live_polled: Option<&mut Vec<Thread>>,
 ) -> Result<()> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
@@ -12101,6 +12320,9 @@ async fn poll_messages_and_previews(
         let Ok(lp_resp) = get_chat_from_polling(s, state).await else {
             break;
         };
+        if let Some(live_threads) = live_polled.as_deref_mut() {
+            merge_previews_for_account(live_threads, &lp_resp, self_uin.as_deref());
+        }
         merge_previews_for_account(threads, &lp_resp, self_uin.as_deref());
         let data_node = lp_resp.get("data").unwrap_or(&lp_resp);
         let more = data_node.get("more").and_then(Value::as_i64).unwrap_or(0);
@@ -13163,6 +13385,40 @@ pub fn is_allowed_zinstant_url(url: &str) -> bool {
 }
 
 /// Extract structured OA / MiniApp / ZInstant / ECard rich card metadata from a Zalo wire payload.
+/// Returns true when a Zalo wire message represents a shared contact card ("Danh thiếp").
+pub fn is_contact_card_wire(msg_type: &str, raw_content: Option<&Value>) -> bool {
+    if matches!(msg_type, "chat.contact" | "contact" | "38") {
+        return true;
+    }
+    let parsed_owned;
+    let obj = match raw_content {
+        Some(Value::Object(map)) => Some(map),
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.starts_with('{') && trimmed.ends_with('}') {
+                parsed_owned = serde_json::from_str::<Value>(trimmed).ok();
+                parsed_owned.as_ref().and_then(Value::as_object)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    obj.and_then(|o| o.get("action"))
+        .and_then(Value::as_str)
+        .is_some_and(|act| {
+            matches!(
+                act.to_ascii_lowercase().as_str(),
+                "recommened.user"
+                    | "recommened.vip"
+                    | "recommened.contact"
+                    | "recommended.user"
+                    | "recommended.vip"
+                    | "recommended.contact"
+            )
+        })
+}
+
 pub fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Value>) -> Option<OaRichCard> {
     let raw = raw_content_val?;
     let parsed = parse_embedded_json(raw)?;
@@ -13933,10 +14189,17 @@ pub(crate) fn parse_chat_message_for_account(
         link_thumb = None;
         link_src = None;
     }
+    let is_contact_msg = !is_voice_msg
+        && !is_video_msg
+        && !is_undo_type
+        && !is_location_msg
+        && sticker_meta.is_none()
+        && is_contact_card_wire(&msg_type, raw_content_val);
     let oa_card = if !is_voice_msg
         && !is_video_msg
         && !is_undo_type
         && !is_location_msg
+        && !is_contact_msg
         && sticker_meta.is_none()
     {
         extract_oa_rich_card(&msg_type, raw_content_val)
@@ -13946,6 +14209,7 @@ pub(crate) fn parse_chat_message_for_account(
     let is_link_card_msg = !is_voice_msg
         && !is_video_msg
         && !is_location_msg
+        && !is_contact_msg
         && oa_card.is_none()
         && (matches!(
             msg_type.as_str(),
@@ -13962,6 +14226,7 @@ pub(crate) fn parse_chat_message_for_account(
 
     let is_photo_msg = !is_video_msg
         && !is_location_msg
+        && !is_contact_msg
         && !is_link_card_msg
         && oa_card.is_none()
         && (matches!(msg_type.as_str(), "chat.photo" | "photo" | "2" | "11")
@@ -13972,6 +14237,7 @@ pub(crate) fn parse_chat_message_for_account(
     let is_file_msg = !is_voice_msg
         && !is_video_msg
         && !is_location_msg
+        && !is_contact_msg
         && !is_explicit_photo_type
         && oa_card.is_none()
         && (matches!(
@@ -14106,6 +14372,27 @@ pub(crate) fn parse_chat_message_for_account(
 
     if content.is_empty() && is_location_msg {
         content = "[Vị trí]".to_string();
+    }
+    if is_contact_msg && (content.is_empty() || content.trim().starts_with('{')) {
+        let name = link_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                raw_content_val
+                    .and_then(|v| match v {
+                        Value::Object(o) => o.get("title").and_then(Value::as_str),
+                        _ => None,
+                    })
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or("");
+        content = if name.is_empty() {
+            "[Danh thiếp]".to_string()
+        } else {
+            format!("[Danh thiếp] {name}")
+        };
     }
     if content.is_empty() {
         content = match msg_type.as_str() {
@@ -14452,6 +14739,8 @@ pub(crate) fn parse_chat_message_for_account(
         crate::message_model::MessageKind::File
     } else if is_location_msg {
         crate::message_model::MessageKind::Location
+    } else if is_contact_msg {
+        crate::message_model::MessageKind::Contact
     } else if msg_type == "chat.list.action"
         || oa_card.as_ref().is_some_and(|c| c.card_type == "oa_list")
     {
@@ -14749,16 +15038,13 @@ pub fn merge_previews_for_account(threads: &mut Vec<Thread>, resp: &Value, self_
         }
     }
 
-    let mut message_indices: Vec<MessageIdentityIndex> = threads
-        .iter()
-        .map(|thread| {
-            let mut index = MessageIdentityIndex::default();
-            for (row, message) in thread.messages.iter().enumerate() {
-                index.insert(message, row);
-            }
-            index
-        })
-        .collect();
+    let has_self_uin = self_uin
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty() && s != "0");
+    let mut reaction_events: Vec<(String, bool, crate::reactions::ReactionEvent)> = Vec::new();
+    let mut incoming_threads: Vec<Thread> = Vec::new();
+    let mut incoming_pos: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
 
     for (entry, is_grp_bucket, is_page_bucket) in entries {
         let mut raw_msgs: Vec<(&Value, bool, bool)> = Vec::new();
@@ -14797,19 +15083,48 @@ pub fn merge_previews_for_account(threads: &mut Vec<Thread>, resp: &Value, self_
         }
 
         for (m_val, is_grp, is_page) in raw_msgs {
+            let resolve_thread = |is_grp: bool, is_page: bool| -> Option<(String, bool)> {
+                if is_page {
+                    pick_str(m_val, &["uidFrom", "fromUid", "fromId", "senderId"])
+                        .or_else(|| pick_str(entry, &["uidFrom", "fromUid", "fromId", "senderId"]))
+                        .filter(|s| !s.is_empty() && s != "0" && Some(s.as_str()) != self_uin)
+                        .map(|u| (u, false))
+                        .or_else(|| {
+                            extract_message_thread_id_for_account(
+                                entry,
+                                m_val,
+                                is_grp,
+                                cloud_tid.as_deref(),
+                                self_uin,
+                            )
+                        })
+                } else {
+                    extract_message_thread_id_for_account(
+                        entry,
+                        m_val,
+                        is_grp,
+                        cloud_tid.as_deref(),
+                        self_uin,
+                    )
+                }
+            };
+
             if m_val.get("msgType").and_then(Value::as_str) == Some("chat.reaction") {
-                let events = crate::reactions::parse_reaction_events(m_val);
-                for ev in events {
-                    for t in threads.iter_mut() {
-                        for m in t.messages.iter_mut() {
-                            if (!ev.message_id.is_empty() && m.id == ev.message_id)
-                                || (!ev.client_message_id.is_empty()
-                                    && m.client_message_id == ev.client_message_id)
-                            {
-                                m.apply_reaction(&ev);
-                            }
-                        }
-                    }
+                let has_nested_params = m_val.get("content").and_then(|c| c.get("params")).is_some();
+                let (target_tid, allow_sender_fallback) = has_nested_params
+                    .then(|| pick_str(m_val, &["msgKey"]))
+                    .flatten()
+                    .filter(|k| !k.is_empty() && k != "0" && self_uin.map(str::trim) != Some(k.as_str()))
+                    .map(|k| (canonical_thread_id(&k, is_grp), false))
+                    .unwrap_or_else(|| match resolve_thread(is_grp, is_page) {
+                        Some((tid, grp)) => (
+                            canonical_thread_id(&tid, grp),
+                            !has_self_uin && !grp && !has_nested_params && !is_page,
+                        ),
+                        None => (String::new(), !has_self_uin && !is_grp && !has_nested_params && !is_page),
+                    });
+                for ev in crate::reactions::parse_reaction_events(m_val) {
+                    reaction_events.push((target_tid.clone(), allow_sender_fallback, ev));
                 }
                 continue;
             }
@@ -14822,29 +15137,7 @@ pub fn merge_previews_for_account(threads: &mut Vec<Thread>, resp: &Value, self_
                 continue;
             }
 
-            let Some((tid, thread_is_group)) = (if is_page {
-                pick_str(m_val, &["uidFrom", "fromUid", "fromId", "senderId"])
-                    .or_else(|| pick_str(entry, &["uidFrom", "fromUid", "fromId", "senderId"]))
-                    .filter(|s| !s.is_empty() && s != "0" && Some(s.as_str()) != self_uin)
-                    .map(|u| (u, false))
-                    .or_else(|| {
-                        extract_message_thread_id_for_account(
-                            entry,
-                            m_val,
-                            is_grp,
-                            cloud_tid.as_deref(),
-                            self_uin,
-                        )
-                    })
-            } else {
-                extract_message_thread_id_for_account(
-                    entry,
-                    m_val,
-                    is_grp,
-                    cloud_tid.as_deref(),
-                    self_uin,
-                )
-            }) else {
+            let Some((tid, thread_is_group)) = resolve_thread(is_grp, is_page) else {
                 continue;
             };
             if parsed.oa_card.is_none() {
@@ -14898,162 +15191,99 @@ pub fn merge_previews_for_account(threads: &mut Vec<Thread>, resp: &Value, self_
                 }
             }
 
-            if let Some(thread_index) = threads.iter().position(|thread| thread.id == tid) {
-                let t = &mut threads[thread_index];
-                let identities = &mut message_indices[thread_index];
-                if thread_is_group {
-                    t.is_group = true;
-                }
+            if let Some(&idx) = incoming_pos.get(&tid) {
+                let bucket = &mut incoming_threads[idx];
+                bucket.is_group = bucket.is_group || thread_is_group;
                 if is_page {
-                    t.presentation.is_oa = Some(true);
+                    bucket.presentation.is_oa = Some(true);
                 }
-                let is_incoming = !parsed.is_outgoing;
-                let parsed_ts = parsed.ts;
-                if let Some(row) = identities.find(&t.messages, &parsed) {
-                    let existing = &mut t.messages[row];
-                    identities.remove(existing, row);
-                    existing.merge_reaction_metadata(&parsed);
-                    merge_delivery_state(&mut existing.delivery, parsed.delivery);
-                    merge_reply_metadata(existing, &parsed);
-                    if existing.id.starts_with("out_")
-                        && !parsed.id.is_empty()
-                        && !parsed.id.starts_with("out_")
-                    {
-                        existing.id = parsed.id;
-                    }
-                    let is_undo_msg = parsed.text.trim() == "[Tin nhắn đã thu hồi]";
-                    if parsed.ts > 0
-                        && existing.ts != parsed.ts
-                        && (!is_undo_msg || existing.ts == 0)
-                    {
-                        existing.ts = parsed.ts;
-                        existing.time = parsed.time;
-                    }
-                    apply_recall_merge(existing, &parsed.text);
-                    if existing.sticker_id.is_none() && parsed.sticker_id.is_some() {
-                        existing.sticker_id = parsed.sticker_id;
-                        existing.sticker_cate_id = parsed.sticker_cate_id;
-                        existing.sticker_type = parsed.sticker_type;
-                    }
-                    if existing.link_url.is_none() && parsed.link_url.is_some() {
-                        existing.link_url = parsed.link_url;
-                        existing.link_title = parsed.link_title;
-                        existing.link_desc = parsed.link_desc;
-                        existing.link_thumb = parsed.link_thumb;
-                        existing.link_src = parsed.link_src;
-                        if !parsed.text.is_empty()
-                            && !existing.text.starts_with("[Đã thu hồi]")
-                            && existing.text.trim() != "[Tin nhắn đã thu hồi]"
-                        {
-                            existing.text = parsed.text;
-                        }
-                    } else if existing.link_url.is_none()
-                        && parsed.link_url.is_none()
-                        && existing.link_thumb.is_none()
-                        && parsed.link_thumb.is_some()
-                    {
-                        existing.link_thumb = parsed.link_thumb;
-                        if existing.link_title.is_none() {
-                            existing.link_title = parsed.link_title;
-                        }
-                        if existing.link_desc.is_none() {
-                            existing.link_desc = parsed.link_desc;
-                        }
-                        if existing.link_src.is_none() {
-                            existing.link_src = parsed.link_src;
-                        }
-                    }
-                    let cur_oa_richness = existing.oa_card.as_ref().map_or(0, OaRichCard::richness);
-                    if parsed
-                        .oa_card
-                        .as_ref()
-                        .is_some_and(|c| c.richness() > cur_oa_richness)
-                    {
-                        existing.oa_card = parsed.oa_card;
-                        if existing.kind == crate::message_model::MessageKind::Text
-                            && parsed.kind != crate::message_model::MessageKind::Text
-                        {
-                            existing.kind = parsed.kind;
-                        }
-                    }
-                    if existing.location.is_none() && parsed.location.is_some() {
-                        existing.location = parsed.location;
-                        existing.kind = crate::message_model::MessageKind::Location;
-                    }
-                    if !parsed.reactions.is_empty() {
-                        existing.reactions = parsed.reactions;
-                    }
-                    if !parsed.reaction_summaries.is_empty() {
-                        crate::reactions::trace_count_change(
-                            "merge_previews:overwrite_summaries",
-                            &existing.id,
-                            crate::reactions::total_count(&existing.reaction_summaries),
-                            crate::reactions::total_count(&parsed.reaction_summaries),
-                        );
-                        existing.reaction_summaries = parsed.reaction_summaries;
-                    }
-                    existing.is_pinned = existing.is_pinned || parsed.is_pinned;
-                    if existing.board_topic_id.is_empty() && !parsed.board_topic_id.is_empty() {
-                        existing.board_topic_id = parsed.board_topic_id;
-                    }
-                    if existing.text_effect.is_none() && parsed.text_effect.is_some() {
-                        existing.text_effect = parsed.text_effect;
-                    }
-                    existing.is_starred = existing.is_starred || parsed.is_starred;
-                    identities.insert(existing, row);
-                } else {
-                    identities.insert(&parsed, t.messages.len());
-                    t.messages.push(parsed);
-                }
-                if is_incoming {
-                    for em in t.messages.iter_mut() {
-                        if em.is_outgoing && em.ts > 0 && (em.ts <= parsed_ts || parsed_ts == 0) {
-                            em.delivery = crate::message_model::DeliveryState::Read;
-                        }
-                    }
-                }
+                bucket.messages.push(parsed);
             } else {
-                // New thread detected from incoming message!
-                let default_name = if thread_is_group {
-                    format!("Nhóm {}", tid)
-                } else {
-                    format!("Người dùng {}", tid)
-                };
-                let mut identities = MessageIdentityIndex::default();
-                identities.insert(&parsed, 0);
-                message_indices.push(identities);
-                threads.push(Thread {
+                incoming_pos.insert(tid.clone(), incoming_threads.len());
+                incoming_threads.push(Thread {
                     presentation: SidebarPresentation {
                         is_oa: if is_page { Some(true) } else { None },
                         ..Default::default()
                     },
-                    unread: Default::default(),
                     id: tid,
-                    name: default_name,
-                    preview: parsed.text.clone(),
-                    time: parsed.time.clone(),
-                    avatar: None,
                     is_group: thread_is_group,
                     messages: vec![parsed],
-                    vanish: None,
+                    ..Default::default()
                 });
             }
         }
     }
 
-    for t in threads.iter_mut() {
-        if !t.messages.is_empty() {
-            t.messages.sort_by_key(|m| m.ts);
-            repair_thread_quote_replies(&mut t.messages);
-            if let Some(newest) = t.messages.last() {
-                if !newest.text.is_empty() {
-                    let resolved = resolve_thread_preview_source(&newest.text, Some(newest));
-                    t.preview = resolved.replace('\n', " ");
-                    t.time = newest.time.clone();
+    for incoming in incoming_threads {
+        if let Some(existing) = threads.iter_mut().find(|t| t.id == incoming.id) {
+            merge_thread_into(existing, incoming, false);
+        } else {
+            let default_name = if incoming.is_group {
+                format!("Nhóm {}", incoming.id)
+            } else {
+                format!("Người dùng {}", incoming.id)
+            };
+            let mut created = Thread {
+                id: incoming.id.clone(),
+                name: default_name,
+                is_group: incoming.is_group,
+                presentation: incoming.presentation.clone(),
+                ..Default::default()
+            };
+            merge_thread_into(&mut created, incoming, false);
+            threads.push(created);
+        }
+    }
+
+    for (target_tid, allow_sender_fallback, ev) in reaction_events {
+        let ev_tid = (!target_tid.is_empty()).then_some(target_tid.as_str());
+        let alt_peer = allow_sender_fallback
+            .then(|| canonical_thread_id(&ev.sender_id, false))
+            .filter(|s| !s.is_empty());
+        for t in threads.iter_mut() {
+            let thread_canon = canonical_thread_id(&t.id, t.is_group);
+            let fallback = canonical_thread_id(&ev.thread_id, t.is_group);
+            if let Some(exp) = ev_tid.or_else(|| (!fallback.is_empty()).then_some(fallback.as_str())) {
+                if thread_canon != exp
+                    && !(!t.is_group && alt_peer.as_deref() == Some(thread_canon.as_str()))
+                {
+                    continue;
+                }
+            }
+            for m in t.messages.iter_mut() {
+                if reaction_event_matches_message(m, &ev) {
+                    m.apply_reaction(&ev);
                 }
             }
         }
     }
+}
+
+fn reaction_event_matches_message(
+    m: &ChatMessage,
+    ev: &crate::reactions::ReactionEvent,
+) -> bool {
+    let ev_srv = (!ev.message_id.is_empty() && ev.message_id != "0").then_some(ev.message_id.as_str());
+    let ev_cli = (!ev.client_message_id.is_empty() && ev.client_message_id != "0")
+        .then_some(ev.client_message_id.as_str());
+    let wire_srv = wire_identity(m.wire_ref.server_id.as_ref());
+    let msg_srv = wire_srv.clone().or_else(|| server_message_id(m));
+    let msg_cli = client_message_id(m);
+    if let Some(e_srv) = ev_srv {
+        if msg_srv.as_deref() == Some(e_srv) || (msg_srv.is_none() && m.id == e_srv) {
+            return true;
+        }
+        if msg_srv
+            .as_deref()
+            .is_some_and(|s| wire_srv.is_some() || msg_cli.is_some() || ev_cli != Some(s))
+        {
+            return false;
+        }
+    }
+    ev_cli.is_some_and(|e_cli| {
+        msg_cli.as_deref() == Some(e_cli)
+            || (msg_cli.is_none() && (m.id == e_cli || m.id.strip_prefix("out_") == Some(e_cli)))
+    })
 }
 
 /// Resolve sidebar preview source text, upgrading bare URLs to `[Link] <title>` and cached photo-as-file items to `[Hình ảnh]`.
@@ -15119,11 +15349,7 @@ pub fn merge_group_history(thread: &mut Thread, resp: &Value) {
         .trim_start_matches('G')
         .to_string();
 
-    let mut identities = MessageIdentityIndex::default();
-    for (row, message) in thread.messages.iter().enumerate() {
-        identities.insert(message, row);
-    }
-
+    let mut parsed_msgs = Vec::new();
     for it in raw_msgs {
         if !clean_thread_id.is_empty() {
             if let Some(id_to) = pick_str(it, &["idTo", "toId", "grid", "groupId"]) {
@@ -15137,73 +15363,24 @@ pub fn merge_group_history(thread: &mut Thread, resp: &Value) {
             }
         }
         if let Some(m) = parse_chat_message(it) {
-            if let Some(row) = identities.find(&thread.messages, &m) {
-                let existing = &mut thread.messages[row];
-                identities.remove(existing, row);
-                existing.merge_reaction_metadata(&m);
-                merge_delivery_state(&mut existing.delivery, m.delivery);
-                merge_reply_metadata(existing, &m);
-                if existing.id.starts_with("out_") && !m.id.is_empty() && !m.id.starts_with("out_")
-                {
-                    existing.id = m.id.clone();
-                }
-                let is_undo_msg = m.text.trim() == "[Tin nhắn đã thu hồi]";
-                if m.ts > 0 && existing.ts != m.ts && (!is_undo_msg || existing.ts == 0) {
-                    existing.ts = m.ts;
-                    existing.time = m.time;
-                }
-                apply_recall_merge(existing, &m.text);
-                if existing.sticker_id.is_none() && m.sticker_id.is_some() {
-                    existing.sticker_id = m.sticker_id;
-                    existing.sticker_cate_id = m.sticker_cate_id;
-                    existing.sticker_type = m.sticker_type;
-                }
-                if existing.link_url.is_none() && m.link_url.is_some() {
-                    existing.link_url = m.link_url;
-                    existing.link_title = m.link_title;
-                    existing.link_desc = m.link_desc;
-                    existing.link_thumb = m.link_thumb;
-                    existing.link_src = m.link_src;
-                    if !m.text.is_empty()
-                        && !existing.text.starts_with("[Đã thu hồi]")
-                        && existing.text.trim() != "[Tin nhắn đã thu hồi]"
-                    {
-                        existing.text = m.text;
-                    }
-                }
-                let cur_oa_richness = existing.oa_card.as_ref().map_or(0, OaRichCard::richness);
-                if m.oa_card
-                    .as_ref()
-                    .is_some_and(|c| c.richness() > cur_oa_richness)
-                {
-                    existing.oa_card = m.oa_card;
-                    if existing.kind == crate::message_model::MessageKind::Text
-                        && m.kind != crate::message_model::MessageKind::Text
-                    {
-                        existing.kind = m.kind;
-                    }
-                }
-                if existing.location.is_none() && m.location.is_some() {
-                    existing.location = m.location;
-                    existing.kind = crate::message_model::MessageKind::Location;
-                }
-                identities.insert(existing, row);
-            } else {
-                identities.insert(&m, thread.messages.len());
-                thread.messages.push(m);
-            }
+            parsed_msgs.push(m);
         }
     }
 
-    thread.messages.sort_by_key(|m| m.ts);
-    repair_thread_quote_replies(&mut thread.messages);
-
-    if let Some(newest) = thread.messages.last() {
-        if !newest.text.is_empty() {
-            thread.preview = newest.text.replace('\n', " ");
-            thread.time = newest.time.clone();
-        }
+    if parsed_msgs.is_empty() {
+        return;
     }
+    merge_thread_into_inner(
+        thread,
+        Thread {
+            id: thread.id.clone(),
+            is_group: thread.is_group,
+            messages: parsed_msgs,
+            ..Default::default()
+        },
+        false,
+        true,
+    );
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -19183,20 +19360,61 @@ pub struct SeenEvent {
 pub fn extract_typing_and_seen_controls(data_node: &Value) -> (Vec<TypingEvent>, Vec<SeenEvent>) {
     let mut typing_events = Vec::new();
     let mut seen_events = Vec::new();
+    let parsed_root: Value;
+    let root = if let Some(s) = data_node.as_str() {
+        match serde_json::from_str::<Value>(s) {
+            Ok(v) => {
+                parsed_root = v;
+                &parsed_root
+            }
+            Err(_) => return (typing_events, seen_events),
+        }
+    } else {
+        data_node
+    };
+    let parsed_inner: Value;
+    let data_node = if root.get("controls").is_none() && root.get("actions").is_none() {
+        match root.get("data") {
+            Some(Value::String(s)) => match serde_json::from_str::<Value>(s) {
+                Ok(v) => {
+                    parsed_inner = v;
+                    &parsed_inner
+                }
+                Err(_) => root,
+            },
+            Some(v) if v.is_object() || v.is_array() => v,
+            _ => root,
+        }
+    } else {
+        root
+    };
     let mut candidates: Vec<&Value> = Vec::new();
 
     if let Some(arr) = data_node.get("controls").and_then(Value::as_array) {
         candidates.extend(arr.iter());
-    } else if let Some(arr) = data_node.as_array() {
-        for item in arr {
-            if let Some(sub) = item.get("controls").and_then(Value::as_array) {
-                candidates.extend(sub.iter());
-            } else {
-                candidates.push(item);
+    }
+    if let Some(arr) = data_node.get("actions").and_then(Value::as_array) {
+        candidates.extend(arr.iter());
+    }
+    if candidates.is_empty() {
+        if let Some(arr) = data_node.as_array() {
+            for item in arr {
+                let mut pushed_nested = false;
+                if let Some(sub) = item.get("controls").and_then(Value::as_array) {
+                    candidates.extend(sub.iter());
+                    pushed_nested = true;
+                }
+                if let Some(sub) = item.get("actions").and_then(Value::as_array) {
+                    candidates.extend(sub.iter());
+                    pushed_nested = true;
+                }
+                if !pushed_nested {
+                    candidates.push(item);
+                }
             }
+        } else {
+            candidates.push(data_node);
         }
-    } else {
-        candidates.push(data_node);
     }
 
     for item in candidates {
@@ -19213,6 +19431,13 @@ pub fn extract_typing_and_seen_controls(data_node: &Value) -> (Vec<TypingEvent>,
             if let Ok(v) = serde_json::from_str::<Value>(s) {
                 parsed_data = v;
                 &parsed_data
+            } else if !s.trim_start().starts_with('{') {
+                if let Ok(v) = serde_json::from_str::<Value>(&format!("{{{s}}}")) {
+                    parsed_data = v;
+                    &parsed_data
+                } else {
+                    continue;
+                }
             } else {
                 continue;
             }
@@ -19220,7 +19445,7 @@ pub fn extract_typing_and_seen_controls(data_node: &Value) -> (Vec<TypingEvent>,
             raw_data
         };
 
-        if act_type == "typing" || act == "typing" {
+        if matches!(act_type, "typing" | "gtyping") || matches!(act, "typing" | "gtyping") {
             let from_uid = d
                 .get("fromUid")
                 .or_else(|| d.get("uid"))
@@ -19232,17 +19457,26 @@ pub fn extract_typing_and_seen_controls(data_node: &Value) -> (Vec<TypingEvent>,
                 })
                 .unwrap_or_default();
 
-            let grid = d.get("grid").and_then(|v| {
-                v.as_str()
-                    .map(str::to_owned)
-                    .or_else(|| v.as_i64().map(|n| n.to_string()))
-            });
+            let grid = d
+                .get("grid")
+                .or_else(|| d.get("gid"))
+                .or_else(|| d.get("groupId"))
+                .and_then(|v| {
+                    v.as_str()
+                        .map(str::to_owned)
+                        .or_else(|| v.as_i64().map(|n| n.to_string()))
+                })
+                .filter(|g| !g.trim().is_empty() && g.trim() != "0");
 
-            let to_id = d.get("toid").or_else(|| d.get("toId")).and_then(|v| {
-                v.as_str()
-                    .map(str::to_owned)
-                    .or_else(|| v.as_i64().map(|n| n.to_string()))
-            });
+            let to_id = d
+                .get("toid")
+                .or_else(|| d.get("toId"))
+                .and_then(|v| {
+                    v.as_str()
+                        .map(str::to_owned)
+                        .or_else(|| v.as_i64().map(|n| n.to_string()))
+                })
+                .filter(|t| !t.trim().is_empty() && t.trim() != "0");
 
             let thread_id = if let Some(g) = grid {
                 canonical_group_id(&g)
@@ -19261,6 +19495,7 @@ pub fn extract_typing_and_seen_controls(data_node: &Value) -> (Vec<TypingEvent>,
                 .get("status")
                 .and_then(Value::as_i64)
                 .map(|s| s != 0)
+                .or_else(|| d.get("isTyping").and_then(Value::as_bool))
                 .unwrap_or(true);
 
             typing_events.push(TypingEvent {
@@ -19269,10 +19504,11 @@ pub fn extract_typing_and_seen_controls(data_node: &Value) -> (Vec<TypingEvent>,
                 is_typing,
             });
         } else if act_type == "seen" || act_type == "read" || act == "seen" {
-            let from_uid = d
+            let mut from_uid = d
                 .get("fromUid")
                 .or_else(|| d.get("uid"))
                 .or_else(|| d.get("from"))
+                .or_else(|| d.get("seenUid"))
                 .and_then(|v| {
                     v.as_str()
                         .map(str::to_owned)
@@ -19280,17 +19516,26 @@ pub fn extract_typing_and_seen_controls(data_node: &Value) -> (Vec<TypingEvent>,
                 })
                 .unwrap_or_default();
 
-            let grid = d.get("grid").and_then(|v| {
-                v.as_str()
-                    .map(str::to_owned)
-                    .or_else(|| v.as_i64().map(|n| n.to_string()))
-            });
+            let grid = d
+                .get("grid")
+                .or_else(|| d.get("groupId"))
+                .and_then(|v| {
+                    v.as_str()
+                        .map(str::to_owned)
+                        .or_else(|| v.as_i64().map(|n| n.to_string()))
+                });
 
             let to_id = d.get("toid").or_else(|| d.get("toId")).and_then(|v| {
                 v.as_str()
                     .map(str::to_owned)
                     .or_else(|| v.as_i64().map(|n| n.to_string()))
             });
+
+            if from_uid.is_empty() && grid.is_none() {
+                if let Some(ref t) = to_id {
+                    from_uid = t.clone();
+                }
+            }
 
             let thread_id = if let Some(g) = grid {
                 canonical_group_id(&g)
@@ -19340,6 +19585,26 @@ fn value_as_i64(v: Option<&Value>) -> Option<i64> {
     })
 }
 
+fn collect_seen_uids(item: &Value) -> Vec<String> {
+    let mut uids: Vec<String> = Vec::new();
+    let mut push_uid = |raw: String| {
+        if !raw.is_empty() && raw != "0" && !uids.iter().any(|u| u == &raw) {
+            uids.push(raw);
+        }
+    };
+    for key in ["seenUids", "uids"] {
+        if let Some(arr) = item.get(key).and_then(Value::as_array) {
+            for entry in arr {
+                push_uid(value_as_id_string(Some(entry)));
+            }
+        }
+    }
+    for key in ["seenUid", "fromUid", "uid"] {
+        push_uid(value_as_id_string(item.get(key)));
+    }
+    uids
+}
+
 /// Extract partner read-receipt updates from WS status frames (`502`/`522`: `seens`, `groupSeens`,
 /// `delivereds` with `seen != 0`, or `statusMap.seen`).
 pub fn extract_status_seen_events(data_node: &Value, default_is_group: bool) -> Vec<SeenEvent> {
@@ -19380,11 +19645,35 @@ pub fn extract_status_seen_events(data_node: &Value, default_is_group: bool) -> 
                     .or_else(|| item.get("ts")),
             )
             .unwrap_or(0);
-            out.push(SeenEvent {
-                thread_id,
-                uid: from_uid,
-                seen_ts,
-            });
+            if !from_uid.is_empty() && from_uid != "0" {
+                out.push(SeenEvent {
+                    thread_id,
+                    uid: from_uid,
+                    seen_ts,
+                });
+            } else {
+                let array_uids = collect_seen_uids(item);
+                if !array_uids.is_empty() {
+                    for uid in array_uids {
+                        out.push(SeenEvent {
+                            thread_id: thread_id.clone(),
+                            uid,
+                            seen_ts,
+                        });
+                    }
+                } else {
+                    let uid = if !is_group {
+                        thread_id.clone()
+                    } else {
+                        String::new()
+                    };
+                    out.push(SeenEvent {
+                        thread_id,
+                        uid,
+                        seen_ts,
+                    });
+                }
+            }
         }
     }
     for item in data_node
@@ -19398,12 +19687,28 @@ pub fn extract_status_seen_events(data_node: &Value, default_is_group: bool) -> 
             continue;
         }
         let thread_id = canonical_group_id(&group_id);
-        let seen_ts = value_as_i64(item.get("seenTime").or_else(|| item.get("ts"))).unwrap_or(0);
-        out.push(SeenEvent {
-            thread_id,
-            uid: String::new(),
-            seen_ts,
-        });
+        let seen_ts = value_as_i64(
+            item.get("seenTime")
+                .or_else(|| item.get("lastSeenTime"))
+                .or_else(|| item.get("ts")),
+        )
+        .unwrap_or(0);
+        let uids = collect_seen_uids(item);
+        if uids.is_empty() {
+            out.push(SeenEvent {
+                thread_id,
+                uid: String::new(),
+                seen_ts,
+            });
+        } else {
+            for uid in uids {
+                out.push(SeenEvent {
+                    thread_id: thread_id.clone(),
+                    uid,
+                    seen_ts,
+                });
+            }
+        }
     }
     out
 }
@@ -21952,6 +22257,35 @@ pub fn is_stranger_thread(
     }
 }
 
+/// Returns `true` when `thread` belongs in **Danh bạ → Danh sách bạn bè**:
+/// a 1-1 confirmed friend (never a group, self, Cloud của tôi, OA/system account, or stranger).
+pub fn is_contacts_friend_thread(
+    thread: &Thread,
+    friend_ids: &std::collections::HashSet<String>,
+    send2me_id: &str,
+    own_uin: &str,
+) -> bool {
+    if thread.is_group || thread.id.is_empty() || thread.id == "0" {
+        return false;
+    }
+    if !own_uin.is_empty() && thread.id == own_uin {
+        return false;
+    }
+    if is_cloud_thread(thread, send2me_id) || is_oa_or_system_thread(thread) {
+        return false;
+    }
+    if thread.presentation.is_friend == Some(false) {
+        return false;
+    }
+    if thread.presentation.is_friend == Some(true) {
+        return true;
+    }
+    if !friend_ids.is_empty() {
+        return friend_ids.contains(&thread.id);
+    }
+    !is_stranger_thread(thread, friend_ids, send2me_id, own_uin)
+}
+
 /// Returns `true` when the local user has sent at least one message in `thread`.
 pub fn thread_responded_by_me(thread: &Thread) -> bool {
     thread.presentation.last_outgoing || thread.messages.iter().any(|m| m.is_outgoing)
@@ -22383,6 +22717,8 @@ pub struct GroupControlEvent {
     /// Actor user ID when reported by Zalo (`sourceId`); empty when absent or `"0"`.
     pub source_id: String,
     pub group_name: String,
+    /// Updated group avatar URL (`fullAvt`/`avt`) when carried by a group control event.
+    pub full_avt: String,
     pub update_members: Vec<GroupEventMember>,
     /// Event timestamp in epoch milliseconds (`0` when absent).
     pub ts_ms: i64,
@@ -22512,12 +22848,23 @@ pub fn extract_group_control_events(data_node: &Value) -> Vec<GroupControlEvent>
             .as_ref()
             .and_then(|e| e.get("prjName").or_else(|| e.get("prj_name")))
             .is_some_and(|v| !v.is_null());
+        let pick_group_avt = |node: &Value| -> Option<String> {
+            pick_str(node, &["fullAvt", "full_avt", "avt", "avatar", "groupAvatar"]).filter(|u| {
+                !u.is_empty()
+                    && !u.ends_with("/default")
+                    && (u.starts_with("http://") || u.starts_with("https://"))
+            })
+        };
+        let full_avt = pick_group_avt(d.as_ref())
+            .or_else(|| extra.as_ref().and_then(|e| pick_group_avt(e.as_ref())))
+            .unwrap_or_default();
         out.push(GroupControlEvent {
             group_id,
             act,
             sub_type,
             source_id,
             group_name,
+            full_avt,
             update_members,
             ts_ms,
             extra_has_feature_id,

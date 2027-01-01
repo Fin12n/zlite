@@ -10,7 +10,8 @@ use zalo_rust::chat::{
 };
 use zalo_rust::gui::{
     extract_active_mention_query, is_active_mention_already_committed,
-    parse_inline_md_runs_for_message, replace_active_mention_in_text, InlineMdRun,
+    parse_inline_md_runs_for_message, prepend_reply_mention_tag, replace_active_mention_in_text,
+    InlineMdRun,
 };
 use zalo_rust::store::MessageStore;
 use zalo_rust::unread::{
@@ -528,4 +529,223 @@ fn sqlite_draft_roundtrip_preserves_and_clears_selected_mentions() {
         .set_draft_with_mentions("group_8880001234", "", "", &mentions_json, 101)
         .expect("clear empty draft");
     assert!(store.get_draft("group_8880001234").is_none());
+}
+
+/// Regression harness: after choosing a mention, the composer TextEdit cursor
+/// must sit after the inserted `@Name ` on the NEXT frame (and the following
+/// typed character must land there), not before the tag name.
+#[test]
+fn composer_cursor_stays_after_inserted_mention_on_next_frame() {
+    use eframe::egui;
+
+    let ctx = egui::Context::default();
+    let composer_id = egui::Id::new("chat_composer_input_test");
+    let mut text = String::new();
+
+    let run_frame = |ctx: &egui::Context,
+                     text: &mut String,
+                     events: Vec<egui::Event>,
+                     after_widget: &dyn Fn(&egui::Context, &mut String)| {
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(400.0, 200.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw_input, |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| {
+                let _resp = ui.add(egui::TextEdit::multiline(text).id(composer_id));
+                after_widget(ui.ctx(), text);
+            });
+        });
+        out.textures_delta.clear();
+    };
+
+    // Frame 1: focus the composer.
+    run_frame(&ctx, &mut text, vec![], &|ctx, _| {
+        ctx.memory_mut(|mem| mem.request_focus(composer_id));
+    });
+    // Frame 2: user types the partial mention.
+    run_frame(
+        &ctx,
+        &mut text,
+        vec![egui::Event::Text("hi @qu".to_string())],
+        &|_, _| {},
+    );
+    assert_eq!(text, "hi @qu");
+
+    let cursor_before = egui::TextEdit::load_state(&ctx, composer_id)
+        .and_then(|st| st.cursor.char_range())
+        .map(|r| r.primary.index.0);
+    assert_eq!(cursor_before, Some("hi @qu".chars().count()));
+
+    // App logic (both Enter and click paths in workspace.rs): replace text,
+    // then persist a CCursor at the returned char position.
+    let (new_text, new_cursor_char) =
+        replace_active_mention_in_text(&text, cursor_before, "Minh Quân").unwrap();
+    text = new_text;
+    assert_eq!(text, "hi @Minh Quân ");
+    let expected_cursor = text.chars().count();
+    assert_eq!(new_cursor_char, expected_cursor);
+    run_frame(&ctx, &mut text, vec![], &|ctx, text| {
+        let _ = text;
+        if let Some(mut st) = egui::TextEdit::load_state(ctx, composer_id) {
+            let cc = egui::text::CCursor::new(new_cursor_char);
+            st.cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(cc)));
+            st.store(ctx, composer_id);
+        }
+    });
+
+    // Frame 3 (no input): cursor read back must still be after the tag.
+    run_frame(&ctx, &mut text, vec![], &|_, _| {});
+    let cursor_after = egui::TextEdit::load_state(&ctx, composer_id)
+        .and_then(|st| st.cursor.char_range())
+        .map(|r| r.primary.index.0);
+    assert_eq!(
+        cursor_after,
+        Some(expected_cursor),
+        "cursor must remain after the inserted mention on the next frame"
+    );
+
+    // Frame 4: typing must land after the tag, not before it.
+    run_frame(
+        &ctx,
+        &mut text,
+        vec![egui::Event::Text("X".to_string())],
+        &|_, _| {},
+    );
+    assert_eq!(text, "hi @Minh Quân X");
+}
+
+#[test]
+fn prepend_reply_mention_tag_places_cursor_after_tag() {
+    let (text, cursor) = prepend_reply_mention_tag("", "Minh Quân");
+    assert_eq!(text, "@Minh Quân ");
+    assert_eq!(cursor, text.chars().count());
+
+    let (text, cursor) = prepend_reply_mention_tag("  trả lời nè", "Minh Quân");
+    assert_eq!(text, "@Minh Quân trả lời nè");
+    assert_eq!(cursor, "@Minh Quân ".chars().count());
+}
+
+/// Regression harness for the Reply path: replying to another member's
+/// message prepends `@Name ` to the composer; the caret must land right
+/// after that tag (not at its old index 0 in front of the tag), and the
+/// next typed character must insert there.
+#[test]
+fn composer_cursor_after_reply_tag_insertion() {
+    use eframe::egui;
+
+    let ctx = egui::Context::default();
+    let composer_id = egui::Id::new("chat_composer_input_reply_test");
+    let mut text = String::new();
+
+    let run_frame = |ctx: &egui::Context,
+                     text: &mut String,
+                     events: Vec<egui::Event>,
+                     after_widget: &dyn Fn(&egui::Context, &mut String)| {
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(400.0, 200.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw_input, |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| {
+                let _resp = ui.add(egui::TextEdit::multiline(text).id(composer_id));
+                after_widget(ui.ctx(), text);
+            });
+        });
+        out.textures_delta.clear();
+    };
+
+    // Frame 1: focus composer (empty draft, cursor at 0).
+    run_frame(&ctx, &mut text, vec![], &|ctx, _| {
+        ctx.memory_mut(|mem| mem.request_focus(composer_id));
+    });
+
+    // Reply action (workspace.rs): prepend tag + persist cursor after it.
+    let (new_text, new_cursor_char) = prepend_reply_mention_tag(&text, "Minh Quân");
+    text = new_text;
+    assert_eq!(text, "@Minh Quân ");
+    run_frame(&ctx, &mut text, vec![], &|ctx, text| {
+        let _ = text;
+        if let Some(mut st) = egui::TextEdit::load_state(ctx, composer_id) {
+            let cc = egui::text::CCursor::new(new_cursor_char);
+            st.cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(cc)));
+            st.store(ctx, composer_id);
+        }
+    });
+
+    // Next frame: caret must still be after the tag, and typing lands there.
+    run_frame(&ctx, &mut text, vec![], &|_, _| {});
+    let cursor_after = egui::TextEdit::load_state(&ctx, composer_id)
+        .and_then(|st| st.cursor.char_range())
+        .map(|r| r.primary.index.0);
+    assert_eq!(cursor_after, Some(new_cursor_char));
+    run_frame(
+        &ctx,
+        &mut text,
+        vec![egui::Event::Text("X".to_string())],
+        &|_, _| {},
+    );
+    assert_eq!(text, "@Minh Quân X");
+}
+
+/// Review follow-up (#463): prepending a reply tag that shares the `@M`
+/// prefix with an existing committed mention must keep that mention's
+/// selected UID (shifted), not drop it as overlapping the edit region.
+#[test]
+fn reply_prepend_keeps_existing_mention_uid_with_cursor_aware_adjust() {
+    let prev = "@Mai xin chào";
+    let mut mentions = vec![cm_at("uid-mai", "Mai", 0)];
+    let (new_text, cursor) = prepend_reply_mention_tag(prev, "Minh");
+    assert_eq!(new_text, "@Minh @Mai xin chào");
+    adjust_composer_mentions_for_text_edit_with_cursor(
+        &mut mentions,
+        prev,
+        &new_text,
+        Some(cursor),
+    );
+    assert_eq!(mentions.len(), 1);
+    assert_eq!(mentions[0].uid, "uid-mai");
+    assert_eq!(mentions[0].char_start, Some(cursor));
+}
+
+/// Review follow-up (#463): accepting an emoji suggestion must reconcile
+/// mention offsets immediately, so a Reply prepend in the next frame keeps
+/// the mention after the emoji instead of dropping it.
+#[test]
+fn emoji_accept_then_reply_prepend_keeps_mention_offset() {
+    // ":smile @Mai" with Mai committed at char 7; accepting :smile replaces
+    // the token with a single glyph char, moving @Mai to char 2.
+    let prev = ":smile @Mai";
+    let mut mentions = vec![cm_at("uid-mai", "Mai", 7)];
+    let after_emoji = "😄 @Mai";
+    adjust_composer_mentions_for_text_edit_with_cursor(
+        &mut mentions,
+        prev,
+        after_emoji,
+        Some("😄".chars().count()),
+    );
+    assert_eq!(mentions.len(), 1);
+    assert_eq!(mentions[0].char_start, Some(2));
+
+    let (after_reply, cursor) = prepend_reply_mention_tag(after_emoji, "Minh");
+    assert_eq!(after_reply, "@Minh 😄 @Mai");
+    adjust_composer_mentions_for_text_edit_with_cursor(
+        &mut mentions,
+        after_emoji,
+        &after_reply,
+        Some(cursor),
+    );
+    assert_eq!(mentions.len(), 1);
+    assert_eq!(mentions[0].uid, "uid-mai");
+    assert_eq!(mentions[0].char_start, Some("@Minh 😄 ".chars().count()));
 }

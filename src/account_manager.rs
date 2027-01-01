@@ -67,6 +67,16 @@ fn threads_snapshot_path_in(data_dir: &Path, uin: &str) -> PathBuf {
     accounts_dir_in(data_dir).join(format!("{uin}_threads.json"))
 }
 
+/// Return the isolated encrypted `.ctdo` account vault path (`<data_dir>/accounts/<uin>_vault.ctdo`).
+pub fn account_vault_path_in(data_dir: &Path, uin: &str) -> PathBuf {
+    accounts_dir_in(data_dir).join(format!("{uin}_vault.ctdo"))
+}
+
+/// Return the isolated encrypted `.ctdo` account vault path (`accounts/<uin>_vault.ctdo`).
+pub fn account_vault_path(uin: &str) -> PathBuf {
+    account_vault_path_in(Path::new("."), uin)
+}
+
 /// Copy the live `session.json` under `data_dir` over the snapshot of `uin` without taking
 /// [`CREDENTIAL_WIPE_LOCK`]; callers must already hold it.
 fn refresh_session_snapshot_unlocked(data_dir: &Path, uin: &str) -> Result<bool> {
@@ -173,6 +183,95 @@ pub fn account_epoch() -> u64 {
 /// The account that currently owns the UI, or an empty string when signed out.
 pub fn active_uin() -> String {
     ACTIVE_UIN.read().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// Identifies a specific active account activation `(uin, epoch)`.
+///
+/// Carrying a non-empty `AccountScope` prevents stale async tasks or queued commands
+/// from mutating or logging out a newly switched account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountScope {
+    pub uin: String,
+    pub epoch: u64,
+}
+
+impl AccountScope {
+    /// Construct a scope for a non-empty `uin` at `epoch`.
+    pub fn new(uin: impl Into<String>, epoch: u64) -> Option<Self> {
+        let uin = uin.into();
+        (!uin.is_empty()).then_some(Self { uin, epoch })
+    }
+
+    /// Atomically capture the currently active account scope, or `None` when signed out.
+    pub fn current() -> Option<Self> {
+        let guard = ACTIVE_UIN.read().ok()?;
+        let uin = guard.clone();
+        let epoch = account_epoch();
+        (!uin.is_empty()).then_some(Self { uin, epoch })
+    }
+
+    /// Returns `true` iff this scope still matches the live active `(uin, epoch)`.
+    pub fn is_current(&self) -> bool {
+        if self.uin.is_empty() {
+            return false;
+        }
+        ACTIVE_UIN
+            .read()
+            .map(|guard| guard.as_str() == self.uin && account_epoch() == self.epoch)
+            .unwrap_or(false)
+    }
+
+    /// Returns `true` iff `epoch` still matches and the active account is either `self.uin`
+    /// or signed out (`""`), allowing authorized offline saved-history reads while still
+    /// blocking cross-account reads and post-switch stale requests.
+    pub fn is_current_or_signed_out(&self) -> bool {
+        if self.uin.is_empty() {
+            return false;
+        }
+        ACTIVE_UIN
+            .read()
+            .map(|guard| {
+                (guard.as_str() == self.uin || guard.is_empty()) && account_epoch() == self.epoch
+            })
+            .unwrap_or(false)
+    }
+
+    /// Returns `true` iff this scope matches `(uin, epoch)`.
+    pub fn matches(&self, uin: &str, epoch: u64) -> bool {
+        !self.uin.is_empty() && self.uin == uin && self.epoch == epoch
+    }
+
+    /// Returns `true` iff a session-expiry event for this scope applies to a logged-in UI state.
+    pub fn applies_to_logged_in_session(
+        &self,
+        is_logged_in: bool,
+        active_uin: &str,
+        active_epoch: u64,
+    ) -> bool {
+        is_logged_in && self.matches(active_uin, active_epoch)
+    }
+
+    /// Returns `true` iff a committed worker expiry for `self` should transition the GUI back
+    /// to QR recovery: either the GUI directly displays `self`, or this expiry is still the
+    /// latest worker transition (`ACTIVE_UIN == ""` at `self.epoch + 1`) while the GUI is
+    /// waiting on an account switch or displaying a workspace for `self.uin`.
+    pub fn applies_to_gui_expiry(
+        &self,
+        is_logged_in: bool,
+        gui_uin: &str,
+        gui_epoch: u64,
+        account_switch_in_flight: bool,
+    ) -> bool {
+        if self.applies_to_logged_in_session(is_logged_in, gui_uin, gui_epoch) {
+            return true;
+        }
+        let is_latest_worker_expiry = ACTIVE_UIN
+            .read()
+            .map(|guard| guard.is_empty() && account_epoch() == self.epoch.saturating_add(1))
+            .unwrap_or(false);
+        is_latest_worker_expiry
+            && (account_switch_in_flight || (is_logged_in && gui_uin == self.uin))
+    }
 }
 
 /// Per-account Sync V2 Curve25519 identity key path (`accounts/<uin>/sync_identity.json`).
@@ -351,6 +450,7 @@ pub fn has_any_saved_credentials() -> bool {
 pub fn wipe_all_saved_session_credentials_in(data_dir: &Path) -> Result<usize> {
     let _wipe_guard = lock_credential_wipe();
     CREDENTIAL_WIPE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    crate::ctdo_vault::clear_all_cached_db_keys();
     let mut removed = 0usize;
     for target in [
         data_dir.join("session.json"),
@@ -468,7 +568,7 @@ fn any_account_history_db_exists(dir: &Path) -> bool {
         e.path()
             .file_name()
             .and_then(|s| s.to_str())
-            .is_some_and(|n| n.ends_with("_history.db"))
+            .is_some_and(|n| n.ends_with("_history.db") || n.ends_with("_history.ctdo"))
     })
 }
 
@@ -631,7 +731,16 @@ pub fn delete_saved_account_in(data_dir: &Path, uin: &str) -> Result<()> {
         errors.push(format!("{}: {e}", session_file.display()));
     }
 
-    for suffix in ["_threads.json", "_history.db", "_history.db-wal", "_history.db-shm"] {
+    for suffix in [
+        "_threads.json",
+        "_vault.ctdo",
+        "_history.db",
+        "_history.db-wal",
+        "_history.db-shm",
+        "_history.ctdo",
+        "_history.ctdo-wal",
+        "_history.ctdo-shm",
+    ] {
         let target = dir.join(format!("{uin}{suffix}"));
         if let Err(e) = remove_file_if_exists(&target) {
             errors.push(format!("{}: {e}", target.display()));
@@ -643,6 +752,8 @@ pub fn delete_saved_account_in(data_dir: &Path, uin: &str) -> Result<()> {
     if let Err(e) = remove_file_if_exists(&pending) {
         errors.push(format!("{}: {e}", pending.display()));
     }
+
+    crate::ctdo_vault::clear_cached_db_key(uin);
 
     let account_subdir = dir.join(uin);
     if let Err(e) = remove_dir_all_if_exists(&account_subdir) {

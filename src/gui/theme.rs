@@ -66,6 +66,33 @@ impl ThemePalette {
         accent.gamma_multiply(if self.is_dark { 0.42 } else { 0.30 })
     }
 
+    /// Semantic colors for active navigation rows in Contacts and Feed sidebars (#473).
+    /// Returns `(bg_fill, border_color, icon_fg, label_fg)`.
+    pub(super) fn contacts_active_nav_colors(&self) -> (Color32, Color32, Color32, Color32) {
+        let icon_fg = if self.is_dark {
+            self.primary_hover
+        } else {
+            self.primary
+        };
+        let label_fg = if contrast_ratio(self.text_primary, self.bg_selected) >= 4.5 {
+            self.text_primary
+        } else {
+            let dark = Color32::from_rgb(15, 23, 42);
+            let light = Color32::WHITE;
+            if contrast_ratio(dark, self.bg_selected) >= contrast_ratio(light, self.bg_selected) {
+                dark
+            } else {
+                light
+            }
+        };
+        (
+            self.bg_selected,
+            self.soft_stroke(self.primary),
+            icon_fg,
+            label_fg,
+        )
+    }
+
     pub(super) fn stranger_fg(&self) -> Color32 {
         if self.is_dark {
             Color32::from_rgb(251, 146, 60)
@@ -552,6 +579,18 @@ impl ThemePalette {
                 } else {
                     Color32::from_rgb(15, 23, 42)
                 };
+                let tint_alpha = if self.is_dark { 0.22_f32 } else { 0.14_f32 };
+                let eff_alpha = (c.a() as f32 / 255.0) * tint_alpha;
+                let mix = |f: u8, b: u8| -> u8 {
+                    ((f as f32 * eff_alpha) + (b as f32 * (1.0 - eff_alpha)))
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                };
+                self.bg_selected = Color32::from_rgb(
+                    mix(c.r(), self.bg_sidebar.r()),
+                    mix(c.g(), self.bg_sidebar.g()),
+                    mix(c.b(), self.bg_sidebar.b()),
+                );
             }
         }
         if let Some(hex) = accent_hex {
@@ -1383,7 +1422,7 @@ fn circular_image_mesh(
 }
 
 
-fn paint_single_circle_avatar(
+pub(super) fn paint_single_circle_avatar(
     painter: &egui::Painter,
     center: Pos2,
     radius: f32,
@@ -1405,7 +1444,7 @@ fn paint_single_circle_avatar(
                 );
                 return;
             }
-            if loading.insert(key.clone()) {
+            if crate::gui::is_media_fetch_allowed() && loading.insert(key.clone()) {
                 if let Some(tx) = WORKER_TX.get() {
                     let hash = key.strip_prefix("avt_").unwrap_or(&key);
                     let cache_dir = crate::account_manager::media_cache_dir();
@@ -1419,6 +1458,8 @@ fn paint_single_circle_avatar(
                     let _ = tx.send(WorkerCmd::FetchStickerImage {
                         key,
                         url: fetch_url,
+                        force_retry: false,
+                        account_epoch: crate::account_manager::account_epoch(),
                     });
                 }
             }
@@ -1703,6 +1744,168 @@ pub(super) fn draw_lucide_icon(
         FontId::proportional(size),
         color,
     );
+}
+
+/// Samples clockwise perimeter points along a rounded rectangle starting at top-center.
+pub fn rounded_rect_perimeter_points(rect: Rect, radius: f32, fraction: f32) -> Vec<Pos2> {
+    if fraction <= 0.0 || !fraction.is_finite() || rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return Vec::new();
+    }
+    let f = fraction.max(0.0).min(1.0);
+    let r = radius
+        .max(0.0)
+        .min(rect.width() * 0.5)
+        .min(rect.height() * 0.5);
+    let left = rect.left();
+    let right = rect.right();
+    let top = rect.top();
+    let bottom = rect.bottom();
+    let cx = rect.center().x;
+
+    let mut path: Vec<Pos2> = Vec::with_capacity(34);
+    let mut push_pt = |pt: Pos2| {
+        if path.last().is_none_or(|prev| prev.distance(pt) > 0.01) {
+            path.push(pt);
+        }
+    };
+    let push_arc = |push_pt: &mut dyn FnMut(Pos2), center: Pos2, start_a: f32, end_a: f32| {
+        if r <= 0.01 {
+            return;
+        }
+        let steps = 6usize;
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let a = start_a + (end_a - start_a) * t;
+            push_pt(Pos2::new(center.x + a.cos() * r, center.y + a.sin() * r));
+        }
+    };
+
+    push_pt(Pos2::new(cx, top));
+    push_pt(Pos2::new(right - r, top));
+    push_arc(
+        &mut push_pt,
+        Pos2::new(right - r, top + r),
+        -std::f32::consts::FRAC_PI_2,
+        0.0,
+    );
+    push_pt(Pos2::new(right, bottom - r));
+    push_arc(
+        &mut push_pt,
+        Pos2::new(right - r, bottom - r),
+        0.0,
+        std::f32::consts::FRAC_PI_2,
+    );
+    push_pt(Pos2::new(left + r, bottom));
+    push_arc(
+        &mut push_pt,
+        Pos2::new(left + r, bottom - r),
+        std::f32::consts::FRAC_PI_2,
+        std::f32::consts::PI,
+    );
+    push_pt(Pos2::new(left, top + r));
+    push_arc(
+        &mut push_pt,
+        Pos2::new(left + r, top + r),
+        std::f32::consts::PI,
+        3.0 * std::f32::consts::FRAC_PI_2,
+    );
+    push_pt(Pos2::new(cx, top));
+
+    if path.len() < 2 {
+        return Vec::new();
+    }
+    let mut total_len = 0.0_f32;
+    for pair in path.windows(2) {
+        total_len += pair[0].distance(pair[1]);
+    }
+    if total_len <= 0.001 {
+        return Vec::new();
+    }
+    if f >= 0.9999 {
+        return path;
+    }
+
+    let target = f * total_len;
+    let mut acc = 0.0_f32;
+    let mut out = vec![path[0]];
+    for pair in path.windows(2) {
+        let seg = pair[0].distance(pair[1]);
+        if acc + seg >= target {
+            let t = if seg > 0.0001 {
+                ((target - acc) / seg).max(0.0).min(1.0)
+            } else {
+                0.0
+            };
+            let end_pt = Pos2::new(
+                pair[0].x + (pair[1].x - pair[0].x) * t,
+                pair[0].y + (pair[1].y - pair[0].y) * t,
+            );
+            if out.last().is_none_or(|prev| prev.distance(end_pt) > 0.01) {
+                out.push(end_pt);
+            }
+            break;
+        }
+        out.push(pair[1]);
+        acc += seg;
+    }
+    out
+}
+
+/// Draws a rounded-rectangle border track with a clockwise progress stroke (FluentFlyout style).
+pub(super) fn paint_rounded_rect_progress_border(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    fraction: f32,
+    stroke_width: f32,
+    track_color: Color32,
+    active_color: Color32,
+) {
+    let rad_u8 = radius.max(0.0).min(255.0).round() as u8;
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(rad_u8),
+        Stroke::new(stroke_width, track_color),
+        egui::StrokeKind::Middle,
+    );
+    let pts = rounded_rect_perimeter_points(rect, radius, fraction);
+    if pts.len() >= 2 {
+        painter.add(egui::Shape::line(pts, Stroke::new(stroke_width, active_color)));
+    }
+}
+
+/// Draws a sliding indeterminate segment around a rounded rectangle border.
+pub(super) fn paint_rounded_rect_indeterminate_arc(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    phase: f32,
+    stroke_width: f32,
+    track_color: Color32,
+    active_color: Color32,
+) {
+    let rad_u8 = radius.max(0.0).min(255.0).round() as u8;
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(rad_u8),
+        Stroke::new(stroke_width, track_color),
+        egui::StrokeKind::Middle,
+    );
+    let full = rounded_rect_perimeter_points(rect, radius, 1.0);
+    if full.len() < 3 {
+        return;
+    }
+    let n = full.len() - 1;
+    let start_f = phase.rem_euclid(1.0);
+    let start_i = ((start_f * n as f32).floor() as usize) % n;
+    let seg_len = ((n as f32 * 0.28).round() as usize).max(2).min(n);
+    let mut arc: Vec<Pos2> = Vec::with_capacity(seg_len + 1);
+    for step in 0..=seg_len {
+        arc.push(full[(start_i + step) % n]);
+    }
+    if arc.len() >= 2 {
+        painter.add(egui::Shape::line(arc, Stroke::new(stroke_width, active_color)));
+    }
 }
 
 pub(super) fn draw_icon_search(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
@@ -2277,8 +2480,8 @@ pub(crate) fn is_cjk(c: char) -> bool {
         | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF)
 }
 
-/// Load the CJK fallback the first time Han / Kana / Hangul text shows up. msyh.ttc alone is
-/// ~20 MB held in memory for the whole run, which a Vietnamese-only user never needs.
+/// Load the CJK fallback the first time Han / Kana / Hangul text shows up; a Vietnamese-only
+/// user never needs it.
 pub(super) fn ensure_cjk_font<'a>(ctx: &egui::Context, mut texts: impl Iterator<Item = &'a str>) {
     use std::sync::atomic::Ordering;
     if CJK_LOADED.load(Ordering::Relaxed) || !texts.any(|t| t.chars().any(is_cjk)) {
@@ -2298,6 +2501,36 @@ pub(super) fn setup_custom_fonts_with_choice(ctx: &egui::Context, font_choice: &
     }
     let with_cjk = CJK_LOADED.load(std::sync::atomic::Ordering::Relaxed);
     build_fonts(ctx, font_choice, with_cjk);
+}
+
+/// Load a system font, mapped instead of copied to the heap when only root can change the file.
+/// Only the glyphs in use are then loaded, the pages are shared with other programs, and the OS
+/// can drop them under memory pressure.
+pub fn load_system_font(path: impl AsRef<std::path::Path>) -> Option<egui::FontData> {
+    let mut file = std::fs::File::open(path).ok()?;
+    #[cfg(unix)]
+    if let Some(map) = map_root_only_file(&file) {
+        return Some(egui::FontData::from_blob(std::sync::Arc::new(map), 0));
+    }
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut bytes).ok()?;
+    Some(egui::FontData::from_owned(bytes))
+}
+
+/// Rewriting or truncating a mapped file in place is undefined behavior or a SIGBUS crash, so a
+/// file that this user or any other non-root user can write to is never mapped.
+#[cfg(unix)]
+fn map_root_only_file(file: &std::fs::File) -> Option<memmap2::Mmap> {
+    use std::os::unix::fs::MetadataExt;
+    const GROUP_OR_OTHER_WRITE: u32 = 0o022;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.uid() != 0 || meta.mode() & GROUP_OR_OTHER_WRITE != 0 {
+        return None;
+    }
+    // SAFETY: the mapping is read-only and only root can write to the file. Package managers
+    // replace fonts with a new file, which leaves this mapping intact; root rewriting the font in
+    // place while the app runs is the remaining risk, and we accept it.
+    unsafe { memmap2::Mmap::map(file) }.ok()
 }
 
 /// Build egui fonts; the bundled sans bytes are shared with `screen_capture`.
@@ -2340,10 +2573,10 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 "/usr/share/fonts/truetype/segoeui.ttf",
             ];
             for path in candidates {
-                if let Ok(font_data) = std::fs::read(path) {
+                if let Some(font_data) = load_system_font(path) {
                     fonts.font_data.insert(
                         "selected_font".to_owned(),
-                        std::sync::Arc::new(egui::FontData::from_owned(font_data)),
+                        std::sync::Arc::new(font_data),
                     );
                     selected_font_loaded = true;
                     break;
@@ -2359,10 +2592,10 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             ];
             for path in candidates {
-                if let Ok(font_data) = std::fs::read(path) {
+                if let Some(font_data) = load_system_font(path) {
                     fonts.font_data.insert(
                         "selected_font".to_owned(),
-                        std::sync::Arc::new(egui::FontData::from_owned(font_data)),
+                        std::sync::Arc::new(font_data),
                     );
                     selected_font_loaded = true;
                     break;
@@ -2375,10 +2608,10 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 "/System/Library/Fonts/Supplemental/Tahoma.ttf",
             ];
             for path in candidates {
-                if let Ok(font_data) = std::fs::read(path) {
+                if let Some(font_data) = load_system_font(path) {
                     fonts.font_data.insert(
                         "selected_font".to_owned(),
-                        std::sync::Arc::new(egui::FontData::from_owned(font_data)),
+                        std::sync::Arc::new(font_data),
                     );
                     selected_font_loaded = true;
                     break;
@@ -2433,10 +2666,10 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
     ];
 
     for path in font_candidates {
-        if let Ok(font_data) = std::fs::read(path) {
+        if let Some(font_data) = load_system_font(path) {
             fonts.font_data.insert(
                 "vietnamese_font".to_owned(),
-                std::sync::Arc::new(egui::FontData::from_owned(font_data)),
+                std::sync::Arc::new(font_data),
             );
             break;
         }
@@ -2456,10 +2689,10 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         "/usr/share/fonts/wqy-zenhei/wqy-zenhei.ttc",
     ];
     for path in cjk_candidates.into_iter().filter(|_| with_cjk) {
-        if let Ok(font_data) = std::fs::read(path) {
+        if let Some(font_data) = load_system_font(path) {
             fonts
                 .font_data
-                .insert("cjk_font".to_owned(), std::sync::Arc::new(egui::FontData::from_owned(font_data)));
+                .insert("cjk_font".to_owned(), std::sync::Arc::new(font_data));
             break;
         }
     }
@@ -2552,10 +2785,8 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
 
     let load_os_font_first = |fonts: &mut egui::FontDefinitions, key: &str, paths: &[&str]| {
         for p in paths {
-            if let Ok(bytes) = std::fs::read(p) {
-                fonts
-                    .font_data
-                    .insert(key.to_owned(), egui::FontData::from_owned(bytes).into());
+            if let Some(font_data) = load_system_font(p) {
+                fonts.font_data.insert(key.to_owned(), font_data.into());
                 return true;
             }
         }
@@ -2840,3 +3071,31 @@ mod emoji_layout_tests {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod system_font_tests {
+    use eframe::egui;
+
+    /// Checks whichever of these fonts the machine has; both are first in their candidate list.
+    /// GitHub runners make /usr/share world-writable, so there the fonts must be copied.
+    #[test]
+    fn build_fonts_maps_only_root_only_system_fonts() {
+        use std::os::unix::fs::MetadataExt;
+        let ctx = egui::Context::default();
+        super::build_fonts(&ctx, "default", true);
+        let maps = std::fs::read_to_string("/proc/self/maps").expect("read memory maps");
+        for path in [
+            "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        ] {
+            let Ok(meta) = std::fs::metadata(path) else {
+                continue;
+            };
+            let root_only = meta.uid() == 0 && meta.mode() & 0o022 == 0;
+            assert_eq!(
+                maps.contains(path),
+                root_only,
+                "{path}: map it only if root alone can write to it; use load_system_font()"
+            );
+        }
+    }
+}
